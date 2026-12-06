@@ -1,0 +1,64 @@
+diff --git a/server/main.go b/server/main.go
+index 1db8c3c..1544e92 100644
+--- a/server/main.go
++++ b/server/main.go
+@@ -193,9 +193,13 @@ func main() {
+ 	defer configLock.Close()
+ 	netNS, err := os.Readlink("/proc/self/ns/net")
+ 	if err != nil {
+-		log.Fatalf("[CONFIG] network namespace: %v", err)
++		netNS = "default"
+ 	}
+-	lockPrefix := filepath.Join("/run/lock", "mrtt-"+netNS+"-")
++	lockDir := "/run/lock"
++	if mkErr := os.MkdirAll(lockDir, 0755); mkErr != nil {
++		lockDir = "/var/run"
++	}
++	lockPrefix := filepath.Join(lockDir, "mrtt-"+netNS+"-")
+ 	{
+ 		rawLock, err := lockServerFile(lockPrefix + "tun-" + rawIfaceName)
+ 		if err != nil {
+diff --git a/server/raw.go b/server/raw.go
+index 2eacf98..d4f7e92 100644
+--- a/server/raw.go
++++ b/server/raw.go
+@@ -167,8 +167,10 @@ func createRawTUNFile(name string) (*os.File, error) {
+ }
+ 
+ func newRawRouter() (*rawRouter, error) {
+-	if _, err := net.InterfaceByName(rawIfaceName); err == nil {
+-		return nil, fmt.Errorf("интерфейс %s уже существует", rawIfaceName)
++	if !noNAT {
++		if _, err := net.InterfaceByName(rawIfaceName); err == nil {
++			return nil, fmt.Errorf("интерфейс %s уже существует", rawIfaceName)
++		}
+ 	}
+ 
+ 	tunFile, err := createRawTUNFile(rawIfaceName)
+@@ -176,15 +178,17 @@ func newRawRouter() (*rawRouter, error) {
+ 		return nil, fmt.Errorf("raw TUN: %w", err)
+ 	}
+ 
+-	for _, cmd := range [][]string{
+-		{"ip", "addr", "add", rawServerCIDR, "dev", rawIfaceName},
+-		{"ip", "link", "set", "mtu", fmt.Sprintf("%d", rawMTU), "dev", rawIfaceName},
+-		{"ip", "link", "set", rawIfaceName, "up"},
+-	} {
+-		out, err := runCmd(cmd[0], cmd[1:]...)
+-		if err != nil && !strings.Contains(out, "File exists") {
+-			tunFile.Close()
+-			return nil, fmt.Errorf("%s: %s", strings.Join(cmd, " "), out)
++	if !noNAT {
++		for _, cmd := range [][]string{
++			{"ip", "addr", "add", rawServerCIDR, "dev", rawIfaceName},
++			{"ip", "link", "set", "mtu", fmt.Sprintf("%d", rawMTU), "dev", rawIfaceName},
++			{"ip", "link", "set", rawIfaceName, "up"},
++		} {
++			out, err := runCmd(cmd[0], cmd[1:]...)
++			if err != nil && !strings.Contains(out, "File exists") {
++				tunFile.Close()
++				return nil, fmt.Errorf("%s: %s", strings.Join(cmd, " "), out)
++			}
+ 		}
+ 	}
+ 

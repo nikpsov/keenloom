@@ -1,0 +1,170 @@
+diff --git a/server/core.go b/server/core.go
+index b745846..72e029d 100644
+--- a/server/core.go
++++ b/server/core.go
+@@ -10,7 +10,6 @@ const (
+ 
+ 	// Raw-IP роутер (без WireGuard) — отдельный TUN/подсеть/NAT, полностью
+ 	// параллельно WG-пути. Подсеть намеренно не пересекается с wgServerCIDR.
+-	rawIfaceName  = "wdttraw0"
+ 	rawServerAddr = "10.70.66.1"
+ 	rawServerCIDR = rawServerAddr + "/16"
+ 	// Raw-режим не несёт WG data header (~32 байта) — только RTP-obfs (12 байт
+@@ -22,4 +21,8 @@ const (
+ 	rawMTU = 1300
+ )
+ 
+-var dns = "8.8.8.8"
++var (
++	dns          = "8.8.8.8"
++	rawIfaceName = "wdttraw0"
++	noNAT        = false
++)
+diff --git a/server/main.go b/server/main.go
+index 80bc74d..26fa7d0 100644
+--- a/server/main.go
++++ b/server/main.go
+@@ -38,8 +38,14 @@ func main() {
+ 	botToken := flag.String("bot-token", "", "Telegram Bot Token")
+ 	botTokenFile := flag.String("bot-token-file", "", "файл Telegram Bot Token")
+ 	dnsFlag := flag.String("dns", "8.8.8.8", "DNS серверы для клиентов")
++	rawIfaceFlag := flag.String("raw-iface", "", "имя TUN-интерфейса для raw-режима (например opkgtun3)")
++	rawOnly := flag.Bool("raw-only", false, "только raw-IP режим (без WireGuard и DTLS)")
++	flag.BoolVar(&noNAT, "no-nat", false, "не менять sysctl, NAT и сетевые адреса TUN (управляется роутером)")
+ 	flag.Parse()
+ 	dns = *dnsFlag
++	if *rawIfaceFlag != "" {
++		rawIfaceName = *rawIfaceFlag
++	}
+ 	mainPasswordValue, err := loadOptionalSecret(*mainPass, *mainPassFile)
+ 	if err != nil {
+ 		log.Fatalf("[CONFIG] Пароль владельца: %v", err)
+@@ -102,13 +108,62 @@ func main() {
+ 		serverDiag.setPort("raw", *listenRaw)
+ 	}
+ 
++	if !noNAT {
++		enableBBR()
++	} else {
++		natType = "настроен оператором"
++	}
++
++	if *rawOnly {
++		if *listenRaw == "" {
++			log.Fatal("[RAW] --raw-only требует -listen-raw")
++		}
++		if serverWrapKeys.Count() == 0 {
++			log.Fatal("[WRAP] нет активных паролей — добавьте хотя бы одного пользователя")
++		}
++		router, err := newRawRouter()
++		if err != nil {
++			log.Fatalf("[RAW] %v", err)
++		}
++		defer router.file.Close()
++		rawAddr, err := net.ResolveUDPAddr("udp", *listenRaw)
++		if err != nil {
++			log.Fatalf("[RAW] адрес: %v", err)
++		}
++		rawWrapListener, err := listenWrapped("raw", rawAddr, serverWrapKeys)
++		if err != nil {
++			log.Fatalf("[RAW] %v", err)
++		}
++		context.AfterFunc(ctx, func() { rawWrapListener.Close() })
++		log.Printf("   RAW-ONLY (без WireGuard, без DTLS): %s | TUN: %s | keys: %d | NAT: %s", *listenRaw, rawIfaceName, serverWrapKeys.Count(), natType)
++		log.Println("[SERVER] Готов")
++		var wg sync.WaitGroup
++		for {
++			pc, remoteAddr, acceptErr := rawWrapListener.Accept()
++			if acceptErr != nil {
++				select {
++				case <-ctx.Done():
++					wg.Wait()
++					return
++				default:
++				}
++				continue
++			}
++			wg.Add(1)
++			go func(pc net.PacketConn, addr net.Addr) {
++				defer wg.Done()
++				c := &directConn{pc: pc, addr: addr}
++				defer c.Close()
++				handleConnRaw(ctx, c, router)
++			}(pc, remoteAddr)
++		}
++	}
++
+ 	keys, err := loadOrGenerateKeys(*configDir)
+ 	if err != nil {
+ 		log.Fatalf("[WG] Ключи: %v", err)
+ 	}
+ 
+-	enableBBR()
+-
+ 	wgDev, err = startUserspaceWG(keys, *wgPort)
+ 	if err != nil {
+ 		log.Fatalf("[WG] Запуск: %v", err)
+@@ -120,7 +175,9 @@ func main() {
+ 	syncPersistedPeersToWG(wgDev)
+ 	defer func() {
+ 		wgDev.Close()
+-		runCmdSilent("ip", "link", "del", wgIfaceName)
++		if !noNAT {
++			runCmdSilent("ip", "link", "del", wgIfaceName)
++		}
+ 	}()
+ 
+ 	go statsLoop(ctx, *configDir)
+diff --git a/server/raw.go b/server/raw.go
+index 294ff2d..dfc5f45 100644
+--- a/server/raw.go
++++ b/server/raw.go
+@@ -167,29 +167,33 @@ func createRawTUNFile(name string) (*os.File, error) {
+ }
+ 
+ func newRawRouter() (*rawRouter, error) {
+-	runCmdSilent("ip", "link", "del", rawIfaceName)
+-	time.Sleep(100 * time.Millisecond)
++	if !noNAT {
++		runCmdSilent("ip", "link", "del", rawIfaceName)
++		time.Sleep(100 * time.Millisecond)
++	}
+ 
+ 	tunFile, err := createRawTUNFile(rawIfaceName)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("raw TUN: %w", err)
+ 	}
+ 
+-	for _, cmd := range [][]string{
+-		{"ip", "addr", "add", rawServerCIDR, "dev", rawIfaceName},
+-		{"ip", "link", "set", "mtu", fmt.Sprintf("%d", rawMTU), "dev", rawIfaceName},
+-		{"ip", "link", "set", rawIfaceName, "up"},
+-	} {
+-		out, err := runCmd(cmd[0], cmd[1:]...)
+-		if err != nil && !strings.Contains(out, "File exists") {
+-			tunFile.Close()
+-			return nil, fmt.Errorf("%s: %s", strings.Join(cmd, " "), out)
++	if !noNAT {
++		for _, cmd := range [][]string{
++			{"ip", "addr", "add", rawServerCIDR, "dev", rawIfaceName},
++			{"ip", "link", "set", "mtu", fmt.Sprintf("%d", rawMTU), "dev", rawIfaceName},
++			{"ip", "link", "set", rawIfaceName, "up"},
++		} {
++			out, err := runCmd(cmd[0], cmd[1:]...)
++			if err != nil && !strings.Contains(out, "File exists") {
++				tunFile.Close()
++				return nil, fmt.Errorf("%s: %s", strings.Join(cmd, " "), out)
++			}
+ 		}
+-	}
+ 
+-	if err := setupRawNAT(rawIfaceName); err != nil {
+-		tunFile.Close()
+-		return nil, err
++		if err := setupRawNAT(rawIfaceName); err != nil {
++			tunFile.Close()
++			return nil, err
++		}
+ 	}
+ 
+ 	r := &rawRouter{file: tunFile, sessions: make(map[string]*rawClientSessions)}

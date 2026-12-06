@@ -3,7 +3,7 @@
     "repo": "ttrroyy/MRTT",
     "branch": "stable",
     "revision": "b99c4e3",
-    "version": "1.5.0",
+    "version": "1.5.0-kl1",
     "binaries": ["mrtt-client", "mrtt-server", "mdtt-client"],
     "watchPaths": [
       "server/vk_binding.go",
@@ -18,7 +18,7 @@
     "repo": "SpaceNeuroX/proxy-turn-vk-android",
     "branch": "master",
     "revision": "5964f7f3524aa40accdb771ccab51f0aa1e41a6b",
-    "version": "1.4.6",
+    "version": "1.4.6-kl1",
     "binaries": ["qwdtt-client", "qwdtt-server"],
     "watchPaths": [
       "server/",
