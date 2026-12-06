@@ -97,12 +97,16 @@ func (a *Adapter) EncodeUserLink(inst *engines.Instance, user *engines.ServerUse
 		workers = cfg.DefaultWorkers
 	}
 	workers = engines.NormalizeWorkers(workers, goRuntime.GOARCH)
+	dtlsPort := cfg.UDPPort
+	if dtlsPort <= 0 {
+		dtlsPort = 56100
+	}
 	return EncodeLink(LinkPayload{
 		Scheme:     "qwdtt",
 		Name:       user.Name,
 		Host:       cfg.ExternalHost,
-		DTLSPort:   cfg.UDPPort,
-		RawPort:    cfg.UDPPort,
+		DTLSPort:   dtlsPort,
+		RawPort:    dtlsPort + 1,
 		ClientPort: 9000,
 		Workers:    workers,
 		Mode:       "raw",
@@ -213,11 +217,13 @@ func (a *Adapter) BuildServerSpec(
 		return nil, engines.ServerFirewallPorts{}, err
 	}
 
+	rawPort := cfg.UDPPort + 1
 	bin := bins("qwdtt", "qwdtt-server")
 	args := []string{
 		"-no-nat",
 		"-raw-only",
-		"-listen-raw", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort),
+		"-listen", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort),
+		"-listen-raw", fmt.Sprintf("0.0.0.0:%d", rawPort),
 		"-raw-iface", inst.KernelIface,
 		"-tun-addr", cfg.Subnet,
 		"-config-dir", stateDir,
@@ -225,9 +231,10 @@ func (a *Adapter) BuildServerSpec(
 	}
 
 	fw := engines.ServerFirewallPorts{
-		UDPPort:     cfg.UDPPort,
-		Subnet:      cfg.Subnet,
-		NATOutIface: cfg.NATOutIface,
+		UDPPort:       cfg.UDPPort,
+		ExtraUDPPorts: []int{rawPort},
+		Subnet:        cfg.Subnet,
+		NATOutIface:   cfg.NATOutIface,
 	}
 	return &runtime.ProcessSpec{
 		ID:              inst.ID,

@@ -23,8 +23,9 @@ type ServerFirewallRule struct {
 	KernelIface string // "opkgtun4"
 	Subnet      string // "10.77.66.1/24" или "10.77.66.0/24"
 	NATOutIface string // "" = любой WAN (авто), иначе имя интерфейса ("ppp0")
-	UDPPort     int    // основной порт (56000)
-	TCPPort     int    // порт binding API (56002, опционально)
+	UDPPort       int    // основной порт (56000)
+	ExtraUDPPorts []int  // дополнительные UDP-порты (например, qWDTT RAW = UDPPort+1)
+	TCPPort       int    // порт binding API (56002, опционально)
 }
 
 // normalizeSubnet превращает "10.77.66.1/24" в networkCIDR="10.77.66.0/24" и gatewayIP="10.77.66.1".
@@ -88,6 +89,11 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 			tag := "KEENLOOM_" + sanitizeTag(r.ID)
 			if r.UDPPort > 0 {
 				fmt.Fprintf(&b, "        ensure_rule filter INPUT -p udp --dport %d -m comment --comment %s -j ACCEPT\n", r.UDPPort, tag)
+			}
+			for _, ep := range r.ExtraUDPPorts {
+				if ep > 0 && ep != r.UDPPort {
+					fmt.Fprintf(&b, "        ensure_rule filter INPUT -p udp --dport %d -m comment --comment %s -j ACCEPT\n", ep, tag)
+				}
 			}
 			if r.TCPPort > 0 {
 				fmt.Fprintf(&b, "        ensure_rule filter INPUT -p tcp --dport %d -m comment --comment %s -j ACCEPT\n", r.TCPPort, tag)

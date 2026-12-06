@@ -8,11 +8,12 @@ import (
 func TestRenderNetfilterHook(t *testing.T) {
 	script := RenderNetfilterHook([]ServerFirewallRule{
 		{
-			ID:          "mrtt-s1",
-			KernelIface: "opkgtun4",
-			Subnet:      "10.77.66.1/24",
-			UDPPort:     56000,
-			TCPPort:     56002,
+			ID:            "mrtt-s1",
+			KernelIface:   "opkgtun4",
+			Subnet:        "10.77.66.1/24",
+			UDPPort:       56000,
+			ExtraUDPPorts: []int{56001},
+			TCPPort:       56002,
 		},
 	}, "/var/run/keenloom/netfilter.lock")
 
@@ -20,6 +21,7 @@ func TestRenderNetfilterHook(t *testing.T) {
 		`[ "$type" = "ip6tables" ] && exit 0`,
 		`xt_comment.ko`,
 		`--dport 56000`,
+		`--dport 56001`,
 		`--dport 56002`,
 		`--dport 53 -m comment --comment KEENLOOM_mrtt_s1 -j DNAT --to-destination 10.77.66.1:53`,
 		`-s 10.77.66.0/24 ! -o opkgtun4`,

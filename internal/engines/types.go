@@ -95,10 +95,11 @@ type EngineAdapter interface {
 }
 
 type ServerFirewallPorts struct {
-	UDPPort     int
-	TCPPort     int
-	Subnet      string
-	NATOutIface string
+	UDPPort       int
+	ExtraUDPPorts []int
+	TCPPort       int
+	Subnet        string
+	NATOutIface   string
 }
 
 type Registry struct {
