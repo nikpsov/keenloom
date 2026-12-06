@@ -66,3 +66,64 @@ func TestVKQRManagerFullFlow(t *testing.T) {
 		t.Fatalf("poll 3: %+v err=%v", p3, err)
 	}
 }
+
+func TestVKQRManagerNeedOTPFlow(t *testing.T) {
+	var validated atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Query().Get("act") == "get_anonym_token":
+			_, _ = w.Write([]byte(`{"type":"okay","data":{"access_token":"anonym.mock"}}`))
+		case strings.HasPrefix(r.URL.Path, "/method/auth.getAuthCode"):
+			_, _ = w.Write([]byte(`{"response":{"auth_code":"AbCd12","auth_hash":"hashOTP","auth_url":"https://qr.vk.ru/ca?q=AbCd12","expires_in":180}}`))
+		case strings.HasPrefix(r.URL.Path, "/method/auth.checkAuthCode"):
+			if !validated.Load() {
+				_, _ = w.Write([]byte(`{"response":{"status":5}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"response":{"status":2,"access_token":"vk1.a.otp-ok","user_id":777888}}`))
+		case strings.HasPrefix(r.URL.Path, "/method/auth.validateAuthCode"):
+			_ = r.ParseForm()
+			if r.FormValue("auth_hash") != "hashOTP" {
+				t.Errorf("unexpected auth_hash: %q", r.FormValue("auth_hash"))
+			}
+			if r.FormValue("validation_code") == "654321" {
+				validated.Store(true)
+				_, _ = w.Write([]byte(`{"response":{"status":0}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"response":{"status":1}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mgr := NewVKQRManager(srv.Client().Transport)
+	mgr.loginBase = srv.URL
+	mgr.apiBase = srv.URL
+
+	started, err := mgr.Start(context.Background(), "OTP VK", "", "keenloom-test")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	p1, err := mgr.Poll(context.Background(), started.SessionID)
+	if err != nil || p1.Status != "need_otp" {
+		t.Fatalf("expected need_otp, got %+v err=%v", p1, err)
+	}
+
+	vBad, err := mgr.ValidateCode(context.Background(), started.SessionID, "111111")
+	if err != nil || vBad.Status != "incorrect" {
+		t.Fatalf("expected incorrect, got %+v err=%v", vBad, err)
+	}
+
+	vOk, err := mgr.ValidateCode(context.Background(), started.SessionID, "654 321")
+	if err != nil || vOk.Status != "ok" {
+		t.Fatalf("expected ok, got %+v err=%v", vOk, err)
+	}
+
+	p2, err := mgr.Poll(context.Background(), started.SessionID)
+	if err != nil || p2.Status != "confirmed" || p2.Token != "vk1.a.otp-ok" || p2.UserID != 777888 {
+		t.Fatalf("expected confirmed after OTP, got %+v err=%v", p2, err)
+	}
+}

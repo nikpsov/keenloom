@@ -232,7 +232,38 @@ func (h *AccountHandlers) VKQRPoll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
+	h.finishVKQRConfirmed(w, r, res)
+}
 
+func (h *AccountHandlers) VKQRValidate(w http.ResponseWriter, r *http.Request) {
+	if h.vault == nil || h.broker == nil || h.vkQR == nil {
+		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
+		return
+	}
+	sid := r.PathValue("sid")
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный JSON", "BAD_REQUEST")
+		return
+	}
+
+	res, err := h.vkQR.ValidateCode(r.Context(), sid, req.Code)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "VK_QR_VALIDATE_FAILED")
+		return
+	}
+	if res.Status == "ok" {
+		if pollRes, perr := h.vkQR.Poll(r.Context(), sid); perr == nil && pollRes.Status == "confirmed" {
+			h.finishVKQRConfirmed(w, r, pollRes)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *AccountHandlers) finishVKQRConfirmed(w http.ResponseWriter, r *http.Request, res turnbroker.VKQRPollResult) {
 	label := res.Label
 	if label == "" {
 		if res.UserID > 0 {

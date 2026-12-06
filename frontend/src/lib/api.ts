@@ -271,6 +271,11 @@ export const api = {
 		request<{ status: string; message?: string; account?: AccountMeta }>(
 			`/api/accounts/vk-qr/${encodeURIComponent(sid)}`
 		),
+	vkQRValidate: (sid: string, code: string) =>
+		request<{ status: string; message?: string; account?: AccountMeta }>(
+			`/api/accounts/vk-qr/${encodeURIComponent(sid)}/validate`,
+			{ method: 'POST', body: JSON.stringify({ code }) }
+		),
 	testVKTeams: () =>
 		request<{ ok: boolean; error?: string; urls?: string[]; expiresAt?: string }>('/api/accounts/vkteams/test', {
 			method: 'POST'

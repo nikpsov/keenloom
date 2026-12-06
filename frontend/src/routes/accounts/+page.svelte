@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { api, APIError, type AccountMeta } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 
@@ -18,9 +18,15 @@
 	let qrSessionId = $state('');
 	let qrDataUrl = $state('');
 	let qrAuthUrl = $state('');
-	let qrStatus = $state<'idle' | 'loading' | 'pending' | 'scanned' | 'confirmed' | 'declined' | 'expired' | 'error'>('idle');
+	let qrStatus = $state<'idle' | 'loading' | 'pending' | 'scanned' | 'need_otp' | 'confirmed' | 'declined' | 'expired' | 'error'>('idle');
 	let qrMessage = $state('');
+	let qrOtpCode = $state('');
+	let qrOtpBusy = $state(false);
+	let qrOtpErr = $state('');
+	let qrOtpInput: HTMLInputElement | undefined = $state();
 	let qrTimer: ReturnType<typeof setInterval> | null = null;
+	let isMobileBrowser = $state(false);
+	let isIOSBrowser = $state(false);
 
 	let importDlg: HTMLDialogElement | undefined;
 	let impLabel = $state('');
@@ -71,6 +77,9 @@
 		qrSessionId = '';
 		qrDataUrl = '';
 		qrAuthUrl = '';
+		qrOtpCode = '';
+		qrOtpErr = '';
+		qrOtpBusy = false;
 		qrStatus = 'loading';
 		qrMessage = 'Запрос QR-кода у VK…';
 		qrDlg?.showModal();
@@ -83,6 +92,9 @@
 		qrMessage = 'Запрос QR-кода у VK…';
 		qrDataUrl = '';
 		qrAuthUrl = '';
+		qrOtpCode = '';
+		qrOtpErr = '';
+		qrOtpBusy = false;
 		try {
 			const res = await api.vkQRStart({ label: qrLabel.trim() || undefined, targetId: qrTargetId });
 			qrSessionId = res.sessionId;
@@ -97,29 +109,46 @@
 		}
 	}
 
+	async function handleQRConfirmed(acc?: AccountMeta) {
+		stopQRPoll();
+		qrStatus = 'confirmed';
+		qrOtpErr = '';
+		qrMessage = 'Вход в VK подтверждён';
+		app.notify(
+			acc
+				? `VK ${acc.id} добавлен (${acc.status === 'ok' ? 'TURN OK' : acc.lastError || acc.status})`
+				: 'Аккаунт VK добавлен'
+		);
+		await load();
+		setTimeout(() => qrDlg?.close(), 700);
+	}
+
 	async function pollVKQR() {
 		if (!qrSessionId) return;
 		try {
 			const res = await api.vkQRPoll(qrSessionId);
-			qrMessage = res.message || '';
 			if (res.status === 'pending') {
 				qrStatus = 'pending';
+				qrMessage = res.message || '';
 			} else if (res.status === 'scanned') {
 				qrStatus = 'scanned';
+				qrMessage = res.message || '';
+			} else if (res.status === 'need_otp') {
+				const enteringOtp = qrStatus !== 'need_otp';
+				qrStatus = 'need_otp';
+				if (!qrOtpBusy) {
+					qrMessage = res.message || 'Введите 6-значный код, который появился в приложении VK';
+				}
+				if (enteringOtp) {
+					await tick();
+					qrOtpInput?.focus();
+				}
 			} else if (res.status === 'confirmed') {
-				stopQRPoll();
-				qrStatus = 'confirmed';
-				const acc = res.account;
-				app.notify(
-					acc
-						? `VK ${acc.id} добавлен (${acc.status === 'ok' ? 'TURN OK' : acc.lastError || acc.status})`
-						: 'Аккаунт VK добавлен'
-				);
-				await load();
-				setTimeout(() => qrDlg?.close(), 700);
+				await handleQRConfirmed(res.account);
 			} else {
 				stopQRPoll();
 				qrStatus = (res.status as typeof qrStatus) || 'error';
+				qrMessage = res.message || '';
 			}
 		} catch (err) {
 			stopQRPoll();
@@ -128,12 +157,69 @@
 		}
 	}
 
+	async function submitVKQROtp(e: SubmitEvent) {
+		e.preventDefault();
+		if (!qrSessionId || qrOtpBusy) return;
+		const clean = qrOtpCode.replace(/\D/g, '');
+		if (clean.length < 6) {
+			qrOtpErr = 'Введите все 6 цифр кода из приложения VK';
+			return;
+		}
+		qrOtpBusy = true;
+		qrOtpErr = '';
+		qrMessage = 'Проверка кода в VK…';
+		try {
+			const res = await api.vkQRValidate(qrSessionId, clean);
+			if (res.status === 'confirmed') {
+				await handleQRConfirmed(res.account);
+				return;
+			}
+			if (res.status === 'ok') {
+				qrMessage = res.message || 'Код принят — завершаем вход в VK…';
+				void pollVKQR();
+				return;
+			}
+			if (res.status === 'incorrect') {
+				qrOtpErr = res.message || 'Неверный код — проверьте цифры в приложении VK';
+				qrOtpCode = '';
+				qrMessage = 'Введите 6-значный код, который появился в приложении VK';
+				await tick();
+				qrOtpInput?.focus();
+				return;
+			}
+			stopQRPoll();
+			qrStatus = res.status === 'expired' ? 'expired' : 'error';
+			qrMessage = res.message || 'Не удалось подтвердить код';
+		} catch (err) {
+			qrOtpErr = err instanceof APIError ? err.message : 'Ошибка отправки кода в VK';
+		} finally {
+			qrOtpBusy = false;
+		}
+	}
+
+	function mobileVKAppUrl(rawUrl: string): string {
+		if (!rawUrl) return '';
+		if (isIOSBrowser) {
+			// Официальный формат VK ID для iOS: vk://id.vk.ru/code_auth?auth_code=...
+			return rawUrl
+				.replace(/^https?:\/\//i, 'vk://')
+				.replace('qr.vk.', 'id.vk.')
+				.replace('/ca?', '/code_auth?')
+				.replace('?q=', '?auth_code=')
+				.replace('&q=', '&auth_code=');
+		}
+		return rawUrl;
+	}
+
 	function closeVKQR() {
 		stopQRPoll();
 		qrDlg?.close();
 	}
 
 	onMount(() => {
+		const ua = navigator.userAgent || '';
+		isIOSBrowser = /iPhone|iPad|iPod/i.test(ua);
+		isMobileBrowser = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
 		void load();
 
 		const onMsg = async (event: MessageEvent) => {
@@ -438,7 +524,49 @@
 			</div>
 		{/if}
 
-		{#if qrDataUrl}
+		{#if qrStatus === 'need_otp'}
+			<form onsubmit={submitVKQROtp} class="w-full flex flex-col gap-3 text-left">
+				<div class="flex flex-col gap-1.5">
+					<label for="qrOtpInput" class="text-[13.5px] font-semibold">Код подтверждения с телефона</label>
+					<p id="qrOtpHint" class="text-[12.5px] m-0" style="color: var(--text-muted);">
+						Введите 6-значный код, который отобразился в приложении VK после сканирования QR-кода.
+					</p>
+					<input
+						bind:this={qrOtpInput}
+						id="qrOtpInput"
+						name="otp"
+						type="text"
+						inputmode="numeric"
+						autocomplete="one-time-code"
+						pattern={'\\d{6}'}
+						maxlength="6"
+						placeholder="000000"
+						aria-describedby="qrOtpHint"
+						required
+						disabled={qrOtpBusy}
+						class="kl-input mono text-center"
+						style="font-size: 1.35rem; letter-spacing: 0.35em; min-height: 48px; padding-left: 1rem;"
+						value={qrOtpCode}
+						oninput={(e) => {
+							qrOtpCode = (e.currentTarget as HTMLInputElement).value.replace(/\D/g, '').slice(0, 6);
+							if (qrOtpErr) qrOtpErr = '';
+						}}
+					/>
+				</div>
+				{#if qrOtpErr}
+					<div class="text-[12.5px] px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
+						{qrOtpErr}
+					</div>
+				{/if}
+				<button
+					type="submit"
+					class="kl-btn kl-btn-primary w-full"
+					disabled={qrOtpBusy || qrOtpCode.replace(/\D/g, '').length < 6}
+				>
+					{qrOtpBusy ? 'Проверка кода…' : 'Подтвердить вход'}
+				</button>
+			</form>
+		{:else if qrDataUrl}
 			<div class="p-3 rounded-lg bg-white border" style="border-color: var(--border);">
 				<img src={qrDataUrl} alt="VK QR код для входа" class="w-56 h-56 block" />
 			</div>
@@ -449,19 +577,30 @@
 		{/if}
 
 		<div
-			class="text-xs px-3 py-2 rounded-md w-full"
+			class="text-[12.5px] px-3 py-2 rounded-md w-full"
 			style="
-				background: {qrStatus === 'confirmed' ? 'var(--ok-soft)' : qrStatus === 'scanned' ? 'var(--accent-soft)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err-soft)' : 'var(--surface-2)'};
-				color: {qrStatus === 'confirmed' ? 'var(--ok)' : qrStatus === 'scanned' ? 'var(--accent)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err)' : 'var(--text)'};
+				background: {qrStatus === 'confirmed' ? 'var(--ok-soft)' : qrStatus === 'scanned' || qrStatus === 'need_otp' ? 'var(--accent-soft)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err-soft)' : 'var(--surface-2)'};
+				color: {qrStatus === 'confirmed' ? 'var(--ok)' : qrStatus === 'scanned' || qrStatus === 'need_otp' ? 'var(--accent)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err)' : 'var(--text)'};
 			"
 		>
 			{qrMessage || 'Ожидание…'}
 		</div>
 
 		{#if qrAuthUrl && (qrStatus === 'pending' || qrStatus === 'scanned')}
-			<a href={qrAuthUrl} target="_blank" rel="noopener noreferrer" class="text-xs underline" style="color: var(--accent);">
-				Открыть ссылку подтверждения на этом устройстве
-			</a>
+			{#if isMobileBrowser}
+				<a
+					href={mobileVKAppUrl(qrAuthUrl)}
+					target={isIOSBrowser ? undefined : '_blank'}
+					rel={isIOSBrowser ? undefined : 'noopener noreferrer'}
+					class="kl-btn kl-btn-primary kl-btn-sm no-underline"
+				>
+					Открыть в приложении VK
+				</a>
+			{:else}
+				<p class="text-[12px] m-0" style="color: var(--text-muted);">
+					Отсканируйте код камерой смартфона или сканером внутри приложения VK.
+				</p>
+			{/if}
 		{/if}
 
 		<div class="flex justify-end gap-2 w-full pt-1">

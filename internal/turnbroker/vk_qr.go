@@ -35,12 +35,17 @@ type VKQRStartResult struct {
 }
 
 type VKQRPollResult struct {
-	Status   string `json:"status"` // pending | scanned | confirmed | declined | expired | error
+	Status   string `json:"status"` // pending | scanned | need_otp | confirmed | declined | expired | error
 	Message  string `json:"message,omitempty"`
 	Token    string `json:"-"`
 	UserID   int64  `json:"userId,omitempty"`
 	Label    string `json:"-"`
 	TargetID string `json:"-"`
+}
+
+type VKQRValidateResult struct {
+	Status  string `json:"status"` // ok | incorrect | expired | error
+	Message string `json:"message,omitempty"`
 }
 
 type vkQRSession struct {
@@ -247,7 +252,9 @@ func (m *VKQRManager) Poll(ctx context.Context, sid string) (VKQRPollResult, err
 	case 0:
 		return VKQRPollResult{Status: "pending", Message: "Отсканируйте QR-код камерой или в приложении VK"}, nil
 	case 1:
-		return VKQRPollResult{Status: "scanned", Message: "QR-код отсканирован — нажмите «Подтвердить вход» в приложении VK"}, nil
+		return VKQRPollResult{Status: "scanned", Message: "QR-код отсканирован — подтвердите вход в приложении VK"}, nil
+	case 5:
+		return VKQRPollResult{Status: "need_otp", Message: "Введите 6-значный код, который появился в приложении VK"}, nil
 	case 3:
 		m.deleteSession(sid)
 		return VKQRPollResult{Status: "declined", Message: "Вход отклонён в приложении VK"}, nil
@@ -284,6 +291,67 @@ func (m *VKQRManager) Poll(ctx context.Context, sid string) (VKQRPollResult, err
 		}, nil
 	default:
 		return VKQRPollResult{Status: "pending", Message: fmt.Sprintf("Ожидание подтверждения (статус %d)", checkResp.Response.Status)}, nil
+	}
+}
+
+// ValidateCode отправляет 6-значный код подтверждения из мобильного приложения VK
+// в auth.validateAuthCode, когда auth.checkAuthCode вернул status=5 (NEED_OTP).
+func (m *VKQRManager) ValidateCode(ctx context.Context, sid, code string) (VKQRValidateResult, error) {
+	cleanCode := strings.Join(strings.Fields(code), "")
+	if cleanCode == "" {
+		return VKQRValidateResult{Status: "incorrect", Message: "Введите код из приложения VK"}, nil
+	}
+
+	m.mu.Lock()
+	sess, ok := m.sessions[sid]
+	m.mu.Unlock()
+	if !ok {
+		return VKQRValidateResult{Status: "expired", Message: "QR-сессия не найдена или истекла — сгенерируйте новый QR-код"}, nil
+	}
+	if time.Now().After(sess.expiresAt) {
+		m.deleteSession(sid)
+		return VKQRValidateResult{Status: "expired", Message: "Время ввода кода истекло — сгенерируйте новый QR-код"}, nil
+	}
+
+	form := url.Values{
+		"client_id":       {m.clientID},
+		"auth_hash":       {sess.authHash},
+		"validation_code": {cleanCode},
+		"anonymous_token": {sess.anonToken},
+		"access_token":    {sess.anonToken},
+	}
+	endpoint := fmt.Sprintf("%s/method/auth.validateAuthCode?v=5.207&client_id=%s", m.apiBase, url.QueryEscape(m.clientID))
+	raw, err := vkQRPostForm(ctx, sess.httpClient, endpoint, form)
+	if err != nil {
+		return VKQRValidateResult{}, fmt.Errorf("auth.validateAuthCode: %w", err)
+	}
+
+	var valResp struct {
+		Response struct {
+			Status int `json:"status"`
+		} `json:"response"`
+		Error *struct {
+			ErrorCode int    `json:"error_code"`
+			ErrorMsg  string `json:"error_msg"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &valResp); err != nil {
+		return VKQRValidateResult{}, fmt.Errorf("разбор ответа auth.validateAuthCode: %w", err)
+	}
+	if valResp.Error != nil {
+		return VKQRValidateResult{}, fmt.Errorf("VK API %d: %s", valResp.Error.ErrorCode, valResp.Error.ErrorMsg)
+	}
+
+	switch valResp.Response.Status {
+	case 0: // OK
+		return VKQRValidateResult{Status: "ok", Message: "Код принят — завершаем авторизацию VK…"}, nil
+	case 1: // INCORRECT_CODE
+		return VKQRValidateResult{Status: "incorrect", Message: "Неверный код — проверьте цифры в приложении VK и введите снова"}, nil
+	case 2: // SESSION_ERROR
+		m.deleteSession(sid)
+		return VKQRValidateResult{Status: "expired", Message: "Время ввода кода истекло — сгенерируйте новый QR-код"}, nil
+	default:
+		return VKQRValidateResult{Status: "error", Message: fmt.Sprintf("Не удалось подтвердить код (статус %d)", valResp.Response.Status)}, nil
 	}
 }
 
