@@ -28,18 +28,18 @@ jobs:
           go tool cover -func=coverage.out | tail -n 1
 
       - name: Build frontend
-        run: ./scripts/build-frontend.sh
+        run: bash ./scripts/build-frontend.sh
 
       - name: Cross-compile & package IPK (3 Entware arches)
         run: |
           VER="0.1.0-ci.${GITHUB_RUN_NUMBER}"
           for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
-            ./scripts/build-backend.sh "$VER" "$ARCH"
-            ./scripts/build-ipk.sh "$VER" "$ARCH"
+            bash ./scripts/build-backend.sh "$VER" "$ARCH"
+            bash ./scripts/build-ipk.sh "$VER" "$ARCH"
           done
 
       - name: Generate opkg index check
-        run: ./scripts/build-opkg-index.sh dist/ipk dist/site
+        run: bash ./scripts/build-opkg-index.sh dist/ipk dist/site
 
       - name: Upload IPK artifacts
         uses: actions/upload-artifact@v4

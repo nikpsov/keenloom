@@ -10,6 +10,10 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
   build-release:
     runs-on: ubuntu-latest
@@ -30,19 +34,19 @@ jobs:
         run: go test -race ./...
 
       - name: Build frontend
-        run: ./scripts/build-frontend.sh
+        run: bash ./scripts/build-frontend.sh
 
       - name: Build & package all architectures
         run: |
           VER="${GITHUB_REF_NAME#v}"
           for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
-            ./scripts/build-backend.sh "$VER" "$ARCH"
-            ./scripts/build-ipk.sh "$VER" "$ARCH"
+            bash ./scripts/build-backend.sh "$VER" "$ARCH"
+            bash ./scripts/build-ipk.sh "$VER" "$ARCH"
           done
           (cd dist/ipk && sha256sum *.ipk > SHA256SUMS.txt)
 
       - name: Build OPKG repository for GitHub Pages
-        run: ./scripts/build-opkg-index.sh dist/ipk dist/site
+        run: bash ./scripts/build-opkg-index.sh dist/ipk dist/site
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

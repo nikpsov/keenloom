@@ -28,7 +28,7 @@ jobs:
         run: |
           ENGINE="${{ github.event.inputs.engine || 'all' }}"
           BASE_URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}"
-          ./scripts/build-cores.sh "$ENGINE" "$BASE_URL"
+          bash ./scripts/build-cores.sh "$ENGINE" "$BASE_URL"
 
       - name: Generate cores-manifest.json
         run: |
