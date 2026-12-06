@@ -72,11 +72,17 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 	b.WriteString("    insmod \"/lib/modules/${KVER}/xt_comment.ko\" 2>/dev/null || true\n")
 	b.WriteString("fi\n\n")
 
-	b.WriteString("ensure_rule() {\n")
-	b.WriteString("    tbl=\"$1\"; shift\n")
-	b.WriteString("    if ! \"$IPT\" -w -t \"$tbl\" -C \"$@\" 2>/dev/null; then\n")
-	b.WriteString("        \"$IPT\" -w -t \"$tbl\" -I \"$@\" 2>/dev/null || true\n")
-	b.WriteString("    fi\n")
+	b.WriteString("ipt() {\n")
+	b.WriteString("    \"$IPT\" -w \"$@\" 2>/dev/null || \"$IPT\" \"$@\" 2>/dev/null\n")
+	b.WriteString("}\n\n")
+
+	// На Keenetic NDMS при пересборке фаервола может опустить существующие правила ниже
+	// терминального REJECT/DROP в _NDM_INPUT, и обычный `-C || -I` оставит правило нерабочим.
+	// Поэтому удаляем все старые копии правила и всегда вставляем его в позицию 1.
+	b.WriteString("ensure_top_rule() {\n")
+	b.WriteString("    tbl=\"$1\"; chain=\"$2\"; shift 2\n")
+	b.WriteString("    while ipt -t \"$tbl\" -D \"$chain\" \"$@\"; do :; done\n")
+	b.WriteString("    ipt -t \"$tbl\" -I \"$chain\" 1 \"$@\" || true\n")
 	b.WriteString("}\n\n")
 
 	b.WriteString("apply_all() {\n")
@@ -88,21 +94,21 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 		for _, r := range rules {
 			tag := "KEENLOOM_" + sanitizeTag(r.ID)
 			if r.UDPPort > 0 {
-				fmt.Fprintf(&b, "        ensure_rule filter INPUT -p udp --dport %d -m comment --comment %s -j ACCEPT\n", r.UDPPort, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -p udp --dport %d -m comment --comment %s -j ACCEPT\n", r.UDPPort, tag)
 			}
 			for _, ep := range r.ExtraUDPPorts {
 				if ep > 0 && ep != r.UDPPort {
-					fmt.Fprintf(&b, "        ensure_rule filter INPUT -p udp --dport %d -m comment --comment %s -j ACCEPT\n", ep, tag)
+					fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -p udp --dport %d -m comment --comment %s -j ACCEPT\n", ep, tag)
 				}
 			}
 			if r.TCPPort > 0 {
-				fmt.Fprintf(&b, "        ensure_rule filter INPUT -p tcp --dport %d -m comment --comment %s -j ACCEPT\n", r.TCPPort, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -p tcp --dport %d -m comment --comment %s -j ACCEPT\n", r.TCPPort, tag)
 			}
 			if r.KernelIface != "" {
-				fmt.Fprintf(&b, "        ensure_rule filter INPUT -i %s -p udp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
-				fmt.Fprintf(&b, "        ensure_rule filter INPUT -i %s -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
-				fmt.Fprintf(&b, "        ensure_rule filter FORWARD -i %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
-				fmt.Fprintf(&b, "        ensure_rule filter FORWARD -o %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -p udp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -i %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -o %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
 			}
 		}
 		b.WriteString("    fi\n")
@@ -114,16 +120,16 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 			// DNS Hijack (:53 -> шлюз роутера): мобильные клиенты (Tele2/МТС/Билайн) шлют DNS
 			// на операторские IP, которые отвечают REFUSED с домашнего WAN — перехватываем на Keenetic DNS.
 			if r.KernelIface != "" && gwIP != "" {
-				fmt.Fprintf(&b, "        ensure_rule nat PREROUTING -i %s -p udp --dport 53 -m comment --comment %s -j DNAT --to-destination %s:53\n", r.KernelIface, tag, gwIP)
-				fmt.Fprintf(&b, "        ensure_rule nat PREROUTING -i %s -p tcp --dport 53 -m comment --comment %s -j DNAT --to-destination %s:53\n", r.KernelIface, tag, gwIP)
+				fmt.Fprintf(&b, "        ensure_top_rule nat PREROUTING -i %s -p udp --dport 53 -m comment --comment %s -j DNAT --to-destination %s:53\n", r.KernelIface, tag, gwIP)
+				fmt.Fprintf(&b, "        ensure_top_rule nat PREROUTING -i %s -p tcp --dport 53 -m comment --comment %s -j DNAT --to-destination %s:53\n", r.KernelIface, tag, gwIP)
 			}
 			if netCIDR == "" {
 				continue
 			}
 			if r.NATOutIface != "" {
-				fmt.Fprintf(&b, "        ensure_rule nat POSTROUTING -s %s -o %s -m comment --comment %s -j MASQUERADE\n", netCIDR, r.NATOutIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule nat POSTROUTING -s %s -o %s -m comment --comment %s -j MASQUERADE\n", netCIDR, r.NATOutIface, tag)
 			} else {
-				fmt.Fprintf(&b, "        ensure_rule nat POSTROUTING -s %s ! -o %s -m comment --comment %s -j MASQUERADE\n", netCIDR, r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule nat POSTROUTING -s %s ! -o %s -m comment --comment %s -j MASQUERADE\n", netCIDR, r.KernelIface, tag)
 			}
 		}
 		b.WriteString("    fi\n")
@@ -135,8 +141,8 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 				continue
 			}
 			tag := "KEENLOOM_" + sanitizeTag(r.ID)
-			fmt.Fprintf(&b, "        ensure_rule mangle FORWARD -s %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", netCIDR, tag)
-			fmt.Fprintf(&b, "        ensure_rule mangle FORWARD -d %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", netCIDR, tag)
+			fmt.Fprintf(&b, "        ensure_top_rule mangle FORWARD -s %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", netCIDR, tag)
+			fmt.Fprintf(&b, "        ensure_top_rule mangle FORWARD -d %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", netCIDR, tag)
 		}
 		b.WriteString("    fi\n")
 	}

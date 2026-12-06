@@ -20,6 +20,8 @@ func TestRenderNetfilterHook(t *testing.T) {
 	mustContain := []string{
 		`[ "$type" = "ip6tables" ] && exit 0`,
 		`xt_comment.ko`,
+		`while ipt -t "$tbl" -D "$chain" "$@"; do :; done`,
+		`ipt -t "$tbl" -I "$chain" 1 "$@"`,
 		`--dport 56000`,
 		`--dport 56001`,
 		`--dport 56002`,

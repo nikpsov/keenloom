@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	goRuntime "runtime"
@@ -595,5 +596,7 @@ func (m *Manager) syncFirewall() {
 		}
 	}
 	m.mu.Unlock()
-	_ = netctrl.ApplyNetfilterHook(netctrl.DefaultNetfilterHook, filepath.Join(m.paths.RunDir, "netfilter.lock"), rules)
+	if err := netctrl.ApplyNetfilterHook(netctrl.DefaultNetfilterHook, filepath.Join(m.paths.RunDir, "netfilter.lock"), rules); err != nil {
+		log.Printf("[keenloom] syncFirewall: %v", err)
+	}
 }
