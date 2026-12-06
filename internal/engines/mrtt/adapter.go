@@ -3,11 +3,14 @@ package mrtt
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,18 +123,21 @@ func (a *Adapter) EncodeUserLink(inst *engines.Instance, user *engines.ServerUse
 		workers = cfg.DefaultWorkers
 	}
 	workers = engines.NormalizeWorkers(workers, goRuntime.GOARCH)
-	return EncodeLink(LinkPayload{
+	payload := LinkPayload{
 		Name:     user.Name,
 		Host:     cfg.ExternalHost,
 		PeerPort: cfg.UDPPort,
 		Password: user.Password,
 		Workers:  workers,
-		SA: &ServerAccess{
+	}
+	if len(inst.AccountIDs) > 0 {
+		payload.SA = &ServerAccess{
 			Pin:      pin,
 			Provider: prov,
 			BindPort: bindPort,
-		},
-	})
+		}
+	}
+	return EncodeLink(payload)
 }
 
 func (a *Adapter) BuildClientSpec(
@@ -257,6 +263,11 @@ func (a *Adapter) BuildServerSpec(
 		cfg.DNS = "8.8.8.8"
 	}
 
+	if goRuntime.GOOS == "linux" {
+		// mrtt-server создаёт lock-файл в /run/lock; на части прошивок Entware каталога нет.
+		_ = os.MkdirAll("/run/lock", 0o755)
+	}
+
 	certPath, keyPath, tokenPath, _, err := EnsureServerTLS(stateDir, cfg.ExternalHost)
 	if err != nil {
 		return nil, engines.ServerFirewallPorts{}, err
@@ -265,20 +276,15 @@ func (a *Adapter) BuildServerSpec(
 	accDir := filepath.Join(stateDir, "accounts")
 	accKey := filepath.Join(stateDir, "accounts.key")
 	bindingsPath := filepath.Join(stateDir, "turn-bindings.json")
-	desiredPath := filepath.Join(stateDir, "desired.json")
+	passwordsPath := filepath.Join(stateDir, "passwords.json")
 
-	// Записываем декларативный desired.json пользователей.
-	type desiredUser struct {
-		Password string `json:"password"`
-		Active   bool   `json:"active"`
-		Comment  string `json:"comment,omitempty"`
+	// mrtt-server требует 0700 для accDir, 32-байтный base64 ключ (0600) и валидный JSON реестр привязок (0600).
+	if err := ensureMRTTBindingFiles(accDir, accKey, bindingsPath); err != nil {
+		return nil, engines.ServerFirewallPorts{}, err
 	}
-	var desired []desiredUser
-	for _, u := range inst.Users {
-		desired = append(desired, desiredUser{Password: u.Password, Active: u.Enabled, Comment: u.Name})
-	}
-	desiredRaw, _ := json.MarshalIndent(desired, "", "  ")
-	if err := config.WriteFileAtomic(desiredPath, append(desiredRaw, '\n'), 0o600); err != nil {
+
+	// Записываем passwords.json в родном формате mrtt-server (initDB), сохраняя существующие devices.
+	if err := syncMRTTPasswordsDB(passwordsPath, inst.Users); err != nil {
 		return nil, engines.ServerFirewallPorts{}, err
 	}
 
@@ -288,9 +294,10 @@ func (a *Adapter) BuildServerSpec(
 		_ = syncMRTTProviderAccounts(ctx, bin, stateDir, accDir, accKey, bindingsPath, inst, cfg, accs)
 	}
 
+	// ВАЖНО: не передавать -no-web и -desired одновременно с -turn-bindings —
+	// mrtt-server взаимоисключает эти режимы (--turn-bindings требует HTTPS admin API).
 	args := []string{
 		"-no-nat",
-		"-no-web",
 		"-listen", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort),
 		"-admin-listen", fmt.Sprintf("0.0.0.0:%d", cfg.BindPort),
 		"-admin-cert", certPath,
@@ -300,7 +307,6 @@ func (a *Adapter) BuildServerSpec(
 		"-iface", inst.KernelIface,
 		"-tun-addr", cfg.Subnet,
 		"-dns", cfg.DNS,
-		"-desired", desiredPath,
 		"-provider-accounts-dir", accDir,
 		"-provider-key-file", accKey,
 		"-turn-bindings", bindingsPath,
@@ -321,6 +327,72 @@ func (a *Adapter) BuildServerSpec(
 	}, fw, nil
 }
 
+func ensureMRTTBindingFiles(accDir, accKey, bindingsPath string) error {
+	if err := os.MkdirAll(accDir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(accDir, 0o700)
+	if _, err := os.Stat(accKey); errors.Is(err, os.ErrNotExist) {
+		key := make([]byte, 32)
+		if _, rerr := rand.Read(key); rerr != nil {
+			return rerr
+		}
+		encoded := base64.StdEncoding.EncodeToString(key) + "\n"
+		if werr := config.WriteFileAtomic(accKey, []byte(encoded), 0o600); werr != nil {
+			return werr
+		}
+	}
+	if _, err := os.Stat(bindingsPath); errors.Is(err, os.ErrNotExist) {
+		if werr := config.WriteFileAtomic(bindingsPath, []byte("{\"sockets\":{},\"grants\":{}}\n"), 0o600); werr != nil {
+			return werr
+		}
+	}
+	return nil
+}
+
+func syncMRTTPasswordsDB(passwordsPath string, users []engines.ServerUser) error {
+	var db struct {
+		Passwords map[string]map[string]any `json:"passwords"`
+		Devices   map[string]any            `json:"devices"`
+	}
+	if existing, err := os.ReadFile(passwordsPath); err == nil {
+		_ = json.Unmarshal(existing, &db)
+	}
+	if db.Devices == nil {
+		db.Devices = map[string]any{}
+	}
+	prev := db.Passwords
+	next := make(map[string]map[string]any, len(users))
+	for _, u := range users {
+		entry := map[string]any{
+			"label":          u.Name,
+			"max_devices":    -1,
+			"is_deactivated": !u.Enabled,
+		}
+		if old, ok := prev[u.Password]; ok {
+			if devID, ok := old["device_id"]; ok {
+				entry["device_id"] = devID
+			}
+			if devIDs, ok := old["device_ids"]; ok {
+				entry["device_ids"] = devIDs
+			}
+			if down, ok := old["down_bytes"]; ok {
+				entry["down_bytes"] = down
+			}
+			if up, ok := old["up_bytes"]; ok {
+				entry["up_bytes"] = up
+			}
+		}
+		next[u.Password] = entry
+	}
+	db.Passwords = next
+	raw, err := json.MarshalIndent(db, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(passwordsPath, append(raw, '\n'), 0o600)
+}
+
 func syncMRTTProviderAccounts(
 	ctx context.Context,
 	bin, stateDir, accDir, accKey, bindingsPath string,
@@ -331,7 +403,39 @@ func syncMRTTProviderAccounts(
 	_ = os.MkdirAll(accDir, 0o700)
 	var accIDs []string
 	for _, a := range accs {
-		raw, _ := json.Marshal(a.Secret)
+		devID := strings.TrimSpace(a.Secret.DeviceID)
+		if devID == "" {
+			b := make([]byte, 8)
+			_, _ = rand.Read(b)
+			devID = "kl-" + hex.EncodeToString(b)
+		}
+		// Формируем структуру maxAccount в строгом соответствии с MRTT/server/provider_accounts.go
+		var payload map[string]any
+		if a.Meta.Provider == "vk" || a.Secret.Transport == "vk" {
+			tok := strings.TrimSpace(a.Secret.Token)
+			if tok == "" {
+				continue
+			}
+			payload = map[string]any{
+				"transport": "vk",
+				"token":     tok,
+				"device_id": devID,
+			}
+		} else {
+			tr := a.Secret.Transport
+			if tr != "web" && tr != "app" {
+				tr = "web"
+			}
+			payload = map[string]any{
+				"transport":       tr,
+				"token":           a.Secret.Token,
+				"device_id":       devID,
+				"user_agent":      a.Secret.UserAgent,
+				"conversation_id": a.Secret.ConversationID,
+				"group_id":        a.Secret.GroupID,
+			}
+		}
+		raw, _ := json.Marshal(payload)
 		cmd := exec.CommandContext(ctx, bin,
 			"-provider-accounts-dir", accDir,
 			"-provider-key-file", accKey,
@@ -339,7 +443,10 @@ func syncMRTTProviderAccounts(
 			"-provider-import", a.Meta.ID,
 		)
 		cmd.Stdin = bytes.NewReader(raw)
-		_ = cmd.Run()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			log.Printf("[mrtt] provider-import %s failed: %v (%s)", a.Meta.ID, err, strings.TrimSpace(string(out)))
+			continue
+		}
 		accIDs = append(accIDs, a.Meta.ID)
 	}
 
@@ -369,7 +476,9 @@ func syncMRTTProviderAccounts(
 			"-issue-turn-binding",
 		)
 		cmd.Stdin = bytes.NewReader(grantReq)
-		_ = cmd.Run()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			log.Printf("[mrtt] issue-turn-binding user=%s failed: %v (%s)", u.ID, err, strings.TrimSpace(string(out)))
+		}
 
 		limit := u.MaxWorkers
 		if limit <= 0 {

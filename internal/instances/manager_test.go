@@ -38,17 +38,18 @@ func TestInstanceManagerServerUsersAndMRTTLink(t *testing.T) {
 		Subnet:       "10.77.66.1/24",
 	})
 	inst, err := mgr.Create(context.Background(), engines.Instance{
-		Name:     "home-host",
-		Role:     engines.RoleServer,
-		Engine:   "mrtt",
-		Provider: "vk",
-		Config:   srvCfg,
+		Name:       "home-host",
+		Role:       engines.RoleServer,
+		Engine:     "mrtt",
+		Provider:   "vk",
+		AccountIDs: []string{"vk-main"},
+		Config:     srvCfg,
 	})
 	if err != nil {
 		t.Fatalf("Create server: %v", err)
 	}
 
-	user, err := mgr.AddUser(inst.ID, engines.ServerUser{Name: "Дача KN-1713", MaxWorkers: 6})
+	user, err := mgr.AddUser(context.Background(), inst.ID, engines.ServerUser{Name: "Дача KN-1713", MaxWorkers: 9})
 	if err != nil {
 		t.Fatalf("AddUser: %v", err)
 	}

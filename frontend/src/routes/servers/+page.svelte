@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { api, APIError, type AccountMeta, type InstanceView } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 
@@ -13,6 +13,12 @@
 	let accounts = $state<AccountMeta[]>([]);
 	let loading = $state(true);
 
+	// Живые логи прямо под карточкой каждого сервера (через SSE /api/events + начальный tail).
+	let openLogs = $state<Record<string, boolean>>({});
+	let logsByServer = $state<Record<string, string[]>>({});
+	let logEls = $state<Record<string, HTMLPreElement | null>>({});
+	let es: EventSource | null = null;
+
 	let addDlg: HTMLDialogElement | undefined;
 	let srvName = $state('home-mrtt');
 	let srvEngine = $state('mrtt');
@@ -21,6 +27,7 @@
 	let srvBind = $state(56002);
 	let srvSubnet = $state('10.77.66.1/24');
 	let srvDefaultWorkers = $state(27);
+	let srvDefaultVkHash = $state('');
 	let srvAccIds = $state<string[]>([]);
 	let creating = $state(false);
 
@@ -33,6 +40,7 @@
 	let editBind = $state(56002);
 	let editSubnet = $state('10.77.66.1/24');
 	let editDefaultWorkers = $state(27);
+	let editDefaultVkHash = $state('');
 	let editAccIds = $state<string[]>([]);
 	let savingEdit = $state(false);
 
@@ -60,9 +68,58 @@
 		}
 	}
 
+	async function loadServerLogs(id: string) {
+		try {
+			const res = await api.instanceLogs(id, 200);
+			logsByServer = { ...logsByServer, [id]: res.lines ?? [] };
+			await tick();
+			const el = logEls[id];
+			if (el) el.scrollTop = el.scrollHeight;
+		} catch {
+			logsByServer = { ...logsByServer, [id]: [] };
+		}
+	}
+
+	async function toggleLogs(id: string) {
+		const next = !openLogs[id];
+		openLogs = { ...openLogs, [id]: next };
+		if (next) {
+			await loadServerLogs(id);
+		}
+	}
+
+	function connectSSE() {
+		if (typeof EventSource === 'undefined') return;
+		es = new EventSource('/api/events');
+		es.addEventListener('log.line', (ev) => {
+			try {
+				const msg = JSON.parse((ev as MessageEvent).data) as { instanceId: string; ts: string; line: string };
+				if (!msg.instanceId || !openLogs[msg.instanceId]) return;
+				const prev = logsByServer[msg.instanceId] ?? [];
+				const next = [...prev, `${msg.ts} ${msg.line}`].slice(-300);
+				logsByServer = { ...logsByServer, [msg.instanceId]: next };
+				void tick().then(() => {
+					const el = logEls[msg.instanceId];
+					if (el) el.scrollTop = el.scrollHeight;
+				});
+			} catch {
+				// ignore malformed event
+			}
+		});
+		es.addEventListener('instance.state', () => {
+			void load();
+		});
+	}
+
 	onMount(() => {
 		srvDefaultWorkers = archDefaultWorkers();
 		void load();
+		connectSSE();
+	});
+
+	onDestroy(() => {
+		es?.close();
+		es = null;
 	});
 
 	function openAdd() {
@@ -99,7 +156,8 @@
 					bindPort: Number(srvBind),
 					subnet: srvSubnet.trim(),
 					dns: '8.8.8.8',
-					defaultWorkers: Number(srvDefaultWorkers)
+					defaultWorkers: Number(srvDefaultWorkers),
+					defaultVkHash: srvDefaultVkHash.trim() || undefined
 				}
 			});
 			addDlg?.close();
@@ -121,6 +179,7 @@
 		editBind = Number(s.config?.bindPort ?? 56002);
 		editSubnet = String(s.config?.subnet ?? (s.engine === 'qwdtt' ? '10.73.0.1/24' : '10.77.66.1/24'));
 		editDefaultWorkers = Number(s.config?.defaultWorkers ?? archDefaultWorkers());
+		editDefaultVkHash = String(s.config?.defaultVkHash ?? '');
 		editAccIds = [...(s.accountIds ?? [])];
 		editDlg?.showModal();
 	}
@@ -137,7 +196,8 @@
 					udpPort: Number(editUdp),
 					bindPort: Number(editBind),
 					subnet: editSubnet.trim(),
-					defaultWorkers: Number(editDefaultWorkers)
+					defaultWorkers: Number(editDefaultWorkers),
+					defaultVkHash: editDefaultVkHash.trim()
 				}
 			});
 			editDlg?.close();
@@ -147,6 +207,22 @@
 			app.notify(err instanceof APIError ? err.message : 'Ошибка сохранения сервера');
 		} finally {
 			savingEdit = false;
+		}
+	}
+
+	async function toggleStartStop(s: InstanceView) {
+		try {
+			if (s.enabled) {
+				await api.stopInstance(s.id);
+			} else {
+				await api.startInstance(s.id);
+				openLogs = { ...openLogs, [s.id]: true };
+				void loadServerLogs(s.id);
+			}
+			await load();
+		} catch (e) {
+			app.notify(e instanceof APIError ? e.message : 'Ошибка управления сервером');
+			await load();
 		}
 	}
 
@@ -224,13 +300,32 @@
 						<span class="kl-badge" style="background: var(--accent-soft); color: var(--accent);">{s.engine.toUpperCase()}</span>
 						{#if s.ndmsIface}<span class="kl-badge mono" style="background: var(--surface-2); color: var(--text-muted);">{s.ndmsIface}</span>{/if}
 						<span class="kl-badge mono" style="background: var(--surface-2); color: var(--text-muted);">потоки: {Number(s.config?.defaultWorkers ?? archDefaultWorkers())}</span>
-						<span class="kl-badge" style="background: {s.runtime.state === 'up' ? 'var(--ok-soft)' : 'var(--surface-2)'}; color: {s.runtime.state === 'up' ? 'var(--ok)' : 'var(--text-muted)'};">
-							{s.runtime.state}
+						<span
+							class="kl-badge"
+							style="
+								background: {s.runtime.state === 'up' ? 'var(--ok-soft)' : s.runtime.state === 'error' ? 'var(--err-soft)' : 'var(--surface-2)'};
+								color: {s.runtime.state === 'up' ? 'var(--ok)' : s.runtime.state === 'error' ? 'var(--err)' : 'var(--text-muted)'};
+							"
+						>
+							{s.runtime.state}{s.runtime.pid ? ` · pid ${s.runtime.pid}` : ''}
 						</span>
 					</div>
 					<div class="flex items-center gap-2 flex-wrap">
-						<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" onclick={() => (s.enabled ? api.stopInstance(s.id) : api.startInstance(s.id)).then(load)}>
+						<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" onclick={() => toggleStartStop(s)}>
 							{s.enabled ? 'Остановить' : 'Запустить'}
+						</button>
+						{#if s.enabled}
+							<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" onclick={() => api.restartInstance(s.id).then(load)}>
+								Перезапустить
+							</button>
+						{/if}
+						<button
+							type="button"
+							class="kl-btn !py-1 !px-2.5 !text-xs"
+							style={openLogs[s.id] ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+							onclick={() => toggleLogs(s.id)}
+						>
+							{openLogs[s.id] ? 'Скрыть логи' : 'Логи (live)'}
 						</button>
 						<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" onclick={() => openEdit(s)}>
 							Изменить
@@ -244,6 +339,19 @@
 					</div>
 				</div>
 
+				{#if s.engine === 'mrtt' && (!s.accountIds || s.accountIds.length === 0)}
+					<div class="px-4 py-2.5 border-b text-xs" style="background: var(--warn-soft); color: var(--warn); border-color: var(--border);">
+						<strong>Аккаунт VK / MAX не привязан:</strong> ссылки выдаются без Server-Binding (клиентам потребуется собственный аккаунт VK/MAX).
+						Чтобы клиенты подключались без логина, добавьте аккаунт в разделе «Аккаунты» и выберите его в «Изменить».
+					</div>
+				{/if}
+
+				{#if s.runtime.lastError}
+					<div class="px-4 py-2.5 border-b text-xs" style="background: var(--err-soft); color: var(--err); border-color: var(--border);">
+						Ошибка: {s.runtime.lastError}
+					</div>
+				{/if}
+
 				<div class="p-4 border-b text-xs grid grid-cols-1 sm:grid-cols-3 gap-3" style="border-color: var(--border);">
 					<div>
 						<div style="color: var(--text-muted);">Внешний хост</div>
@@ -251,7 +359,11 @@
 					</div>
 					<div>
 						<div style="color: var(--text-muted);">Порты / Подсеть</div>
-						<div class="mono font-medium mt-0.5">UDP {String(s.config?.udpPort ?? 56000)} · TCP {String(s.config?.bindPort ?? 56002)} · {String(s.config?.subnet ?? '')}</div>
+						<div class="mono font-medium mt-0.5">
+							UDP {String(s.config?.udpPort ?? (s.engine === 'qwdtt' ? 56100 : 56000))}
+							{#if s.engine === 'mrtt'} · TCP {String(s.config?.bindPort ?? 56002)}{/if}
+							· {String(s.config?.subnet ?? '')}
+						</div>
 					</div>
 					<div>
 						<div style="color: var(--text-muted);">Пул VK / MAX</div>
@@ -280,6 +392,30 @@
 					</div>
 				{:else}
 					<div class="px-4 py-3 text-xs" style="color: var(--text-muted);">Пользователей пока нет — нажмите «+ Пользователь».</div>
+				{/if}
+
+				{#if openLogs[s.id]}
+					<div class="border-t p-3" style="background: var(--surface-2); border-color: var(--border);">
+						<div class="flex items-center justify-between mb-2">
+							<span class="text-xs font-semibold flex items-center gap-1.5">
+								<span class="inline-block w-2 h-2 rounded-full" style="background: var(--ok);"></span>
+								Живой лог: {s.name} ({s.engine})
+							</span>
+							<div class="flex gap-1.5">
+								<button type="button" class="kl-btn !py-0.5 !px-2 !text-[11px]" onclick={() => loadServerLogs(s.id)}>Обновить</button>
+								<button
+									type="button"
+									class="kl-btn !py-0.5 !px-2 !text-[11px]"
+									onclick={() => (logsByServer = { ...logsByServer, [s.id]: [] })}
+								>Очистить экран</button>
+							</div>
+						</div>
+						<pre
+							bind:this={logEls[s.id]}
+							class="mono text-[11.5px] leading-relaxed p-3 rounded-md overflow-auto max-h-[280px] m-0 whitespace-pre-wrap break-all"
+							style="background: #0b0f17; color: #e2e8f0;"
+						>{logsByServer[s.id]?.length ? logsByServer[s.id].join('\n') : 'Лог пока пуст — запустите сервер, чтобы увидеть вывод процесса в реальном времени.'}</pre>
+					</div>
 				{/if}
 			</article>
 		{/each}
@@ -317,10 +453,17 @@
 				<label for="srvUdp" class="text-xs font-semibold">UDP порт</label>
 				<input id="srvUdp" class="kl-input mono" type="number" bind:value={srvUdp} required />
 			</div>
-			<div class="flex flex-col gap-1">
-				<label for="srvBind" class="text-xs font-semibold">TCP порт Binding API</label>
-				<input id="srvBind" class="kl-input mono" type="number" bind:value={srvBind} />
-			</div>
+			{#if srvEngine === 'mrtt'}
+				<div class="flex flex-col gap-1">
+					<label for="srvBind" class="text-xs font-semibold">TCP порт Binding API</label>
+					<input id="srvBind" class="kl-input mono" type="number" bind:value={srvBind} />
+				</div>
+			{:else}
+				<div class="flex flex-col gap-1">
+					<label for="srvVkHash" class="text-xs font-semibold">VK-хеш звонка по ум. (опц.)</label>
+					<input id="srvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={srvDefaultVkHash} />
+				</div>
+			{/if}
 			<div class="flex flex-col gap-1">
 				<label for="srvSubnet" class="text-xs font-semibold">Подсеть туннеля (CIDR)</label>
 				<input id="srvSubnet" class="kl-input mono" type="text" bind:value={srvSubnet} required />
@@ -387,10 +530,17 @@
 				<label for="editSrvUdp" class="text-xs font-semibold">UDP порт</label>
 				<input id="editSrvUdp" class="kl-input mono" type="number" bind:value={editUdp} required />
 			</div>
-			<div class="flex flex-col gap-1">
-				<label for="editSrvBind" class="text-xs font-semibold">TCP порт Binding API</label>
-				<input id="editSrvBind" class="kl-input mono" type="number" bind:value={editBind} />
-			</div>
+			{#if editEngine === 'mrtt'}
+				<div class="flex flex-col gap-1">
+					<label for="editSrvBind" class="text-xs font-semibold">TCP порт Binding API</label>
+					<input id="editSrvBind" class="kl-input mono" type="number" bind:value={editBind} />
+				</div>
+			{:else}
+				<div class="flex flex-col gap-1">
+					<label for="editSrvVkHash" class="text-xs font-semibold">VK-хеш звонка по ум. (опц.)</label>
+					<input id="editSrvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={editDefaultVkHash} />
+				</div>
+			{/if}
 			<div class="flex flex-col gap-1">
 				<label for="editSrvSubnet" class="text-xs font-semibold">Подсеть туннеля (CIDR)</label>
 				<input id="editSrvSubnet" class="kl-input mono" type="text" bind:value={editSubnet} required />

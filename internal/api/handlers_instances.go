@@ -135,7 +135,7 @@ func (h *InstanceHandlers) AddUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "некорректный JSON пользователя", "BAD_REQUEST")
 		return
 	}
-	created, err := h.mgr.AddUser(id, user)
+	created, err := h.mgr.AddUser(r.Context(), id, user)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "ADD_USER_FAILED")
 		return
@@ -146,7 +146,7 @@ func (h *InstanceHandlers) AddUser(w http.ResponseWriter, r *http.Request) {
 func (h *InstanceHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	uid := r.PathValue("uid")
-	if err := h.mgr.DeleteUser(id, uid); err != nil {
+	if err := h.mgr.DeleteUser(r.Context(), id, uid); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "DEL_USER_FAILED")
 		return
 	}

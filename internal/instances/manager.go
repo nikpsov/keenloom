@@ -229,7 +229,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-func (m *Manager) AddUser(id string, user engines.ServerUser) (engines.ServerUser, error) {
+func (m *Manager) AddUser(ctx context.Context, id string, user engines.ServerUser) (engines.ServerUser, error) {
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return engines.ServerUser{}, ErrNotFound
@@ -257,10 +257,13 @@ func (m *Manager) AddUser(id string, user engines.ServerUser) (engines.ServerUse
 	if _, err := m.store.Save(inst); err != nil {
 		return engines.ServerUser{}, err
 	}
+	if inst.Enabled {
+		_ = m.Start(ctx, inst.ID)
+	}
 	return user, nil
 }
 
-func (m *Manager) DeleteUser(id, uid string) error {
+func (m *Manager) DeleteUser(ctx context.Context, id, uid string) error {
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return ErrNotFound
@@ -272,8 +275,13 @@ func (m *Manager) DeleteUser(id, uid string) error {
 		}
 	}
 	inst.Users = next
-	_, err := m.store.Save(inst)
-	return err
+	if _, err := m.store.Save(inst); err != nil {
+		return err
+	}
+	if inst.Enabled {
+		_ = m.Start(ctx, inst.ID)
+	}
+	return nil
 }
 
 func (m *Manager) UserLink(id, uid string) (string, error) {
