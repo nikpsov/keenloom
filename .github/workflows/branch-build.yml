@@ -1,0 +1,119 @@
+name: Branch Build (Test Pre-Release)
+
+on:
+  push:
+    branches-ignore:
+      - main
+      - gh-pages
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: branch-build-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Compute branch slug & version
+        id: meta
+        run: |
+          BRANCH="${GITHUB_REF_NAME}"
+          SLUG="$(python3 - "$BRANCH" <<'PY'
+          import re, sys
+          s = sys.argv[1].strip().lower()
+          s = re.sub(r'[^a-z0-9._-]+', '-', s)
+          s = re.sub(r'-+', '-', s).strip('-.')
+          if len(s) > 40:
+              s = s[:40].rstrip('-.')
+          print(s or "branch")
+          PY
+          )"
+          VER_SLUG="$(echo "$SLUG" | cut -c1-16 | sed 's/[.-]*$//')"
+          VERSION="0.0.10-${VER_SLUG}.${GITHUB_RUN_NUMBER}"
+          TAG="branch-${SLUG}"
+          SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "slug=${SLUG}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Run Go tests
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Build frontend
+        run: bash ./scripts/build-frontend.sh
+
+      - name: Build & package all architectures
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
+            bash ./scripts/build-backend.sh "$VER" "$ARCH"
+            bash ./scripts/build-ipk.sh "$VER" "$ARCH"
+          done
+          (cd dist/ipk && sha256sum *.ipk > SHA256SUMS.txt)
+          bash ./scripts/build-branch-manifest.sh \
+            "${{ steps.meta.outputs.branch }}" \
+            "${{ steps.meta.outputs.slug }}" \
+            "${{ steps.meta.outputs.tag }}" \
+            "${{ steps.meta.outputs.version }}" \
+            "${{ steps.meta.outputs.short_sha }}" \
+            "${{ github.repository }}" \
+            "dist/ipk"
+
+      - name: Clean stale .ipk assets from previous build of this branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name | select(endswith(".ipk"))')"
+            for a in $ASSETS; do
+              gh release delete-asset "$TAG" "$a" --yes || true
+            done
+          fi
+
+      - name: Update rolling branch tag
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          git tag -f "$TAG" "${GITHUB_SHA}"
+          git push -f origin "refs/tags/${TAG}"
+
+      - name: Publish branch pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Branch ${{ steps.meta.outputs.branch }} (${{ steps.meta.outputs.version }})"
+          prerelease: true
+          make_latest: false
+          body: |
+            Автоматическая тестовая сборка ветки **`${{ steps.meta.outputs.branch }}`** (коммит `${{ steps.meta.outputs.short_sha }}`, версия `${{ steps.meta.outputs.version }}`).
+
+            ### Переход с роутера (если текущая версия ещё не поддерживает выбор веток в UI)
+            ```sh
+            wget -qO- https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/install-branch.sh | sh
+            ```
+            После установки ветку можно выбирать и переключать обратно на `main` прямо в Web UI: **Настройки → Обновления**.
+          files: |
+            dist/ipk/*.ipk
+            dist/ipk/SHA256SUMS.txt
+            dist/ipk/branch-manifest.json
+            dist/ipk/install-branch.sh

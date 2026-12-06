@@ -45,7 +45,7 @@ func TestSuggestAvoidsSystemAndExistingConflicts(t *testing.T) {
 
 	// 1. Подбор для qwdtt: 56100 занят -> должен выбрать 56110 (и rawPort=56111), подсеть 10.77.67.1/24.
 	s1 := m.Suggest(context.Background(), "qwdtt")
-	if s1.Name != "home-qwdtt" || s1.UDPPort != 56110 || s1.RawPort != 56111 || s1.Subnet != "10.77.67.1/24" {
+	if s1.Name != "server-qwdtt" || s1.UDPPort != 56110 || s1.RawPort != 56111 || s1.Subnet != "10.77.67.1/24" {
 		t.Fatalf("unexpected qwdtt suggestion #1: %+v", s1)
 	}
 
@@ -65,15 +65,15 @@ func TestSuggestAvoidsSystemAndExistingConflicts(t *testing.T) {
 		t.Fatalf("Create server #1: %v", err)
 	}
 
-	// 2. Повторный подбор для qwdtt: имя -> home-qwdtt-2, порт -> 56120/56121, подсеть -> 10.77.68.1/24, хост переиспользован.
+	// 2. Повторный подбор для qwdtt: имя -> server-qwdtt-2, порт -> 56120/56121, подсеть -> 10.77.68.1/24, хост переиспользован.
 	s2 := m.Suggest(context.Background(), "qwdtt")
-	if s2.Name != "home-qwdtt-2" || s2.UDPPort != 56120 || s2.RawPort != 56121 || s2.Subnet != "10.77.68.1/24" || s2.ExternalHost != "109.106.138.237" {
+	if s2.Name != "server-qwdtt-2" || s2.UDPPort != 56120 || s2.RawPort != 56121 || s2.Subnet != "10.77.68.1/24" || s2.ExternalHost != "109.106.138.237" {
 		t.Fatalf("unexpected qwdtt suggestion #2: %+v", s2)
 	}
 
 	// 3. Подбор для mrtt: UDP 56120 свободен, TCP 56120 свободен -> bindPort == udpPort == 56120!
 	sM := m.Suggest(context.Background(), "mrtt")
-	if sM.Name != "home-mrtt" || sM.UDPPort != 56120 || sM.BindPort != 56120 || sM.Subnet != "10.77.68.1/24" {
+	if sM.Name != "server-mrtt" || sM.UDPPort != 56120 || sM.BindPort != 56120 || sM.Subnet != "10.77.68.1/24" {
 		t.Fatalf("unexpected mrtt suggestion: %+v", sM)
 	}
 }

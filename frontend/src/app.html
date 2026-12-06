@@ -3,16 +3,19 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<meta name="color-scheme" content="light dark" />
+		<meta name="color-scheme" content="dark light" />
 		<script>
 			try {
 				var s = localStorage.getItem('keenloom-color-scheme');
 				if (s === 'light' || s === 'dark') {
 					document.querySelector('meta[name="color-scheme"]').content = s;
 				}
+				if (!('switch' in HTMLInputElement.prototype)) {
+					document.documentElement.classList.add('no-native-switch');
+				}
 			} catch (_) {}
 		</script>
-		<title>keenloom</title>
+		<title>KEENLOOM</title>
 		%sveltekit.head%
 	</head>
 	<body>

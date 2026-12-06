@@ -14,6 +14,7 @@ const (
 	DefaultListenPort       = 7780
 	DefaultFeedURL          = "https://nikpsov.github.io/keenloom"
 	DefaultCoresManifestURL = "https://github.com/nikpsov/keenloom/releases/download/cores-latest/cores-manifest.json"
+	DefaultGitHubRepo       = "nikpsov/keenloom"
 )
 
 // Settings — персистентные настройки keenloom (settings.json).
@@ -21,7 +22,9 @@ type Settings struct {
 	ListenPort       int    `json:"listenPort"`
 	FeedURL          string `json:"feedUrl"`
 	CoresManifestURL string `json:"coresManifestUrl"`
-	UpdateViaExit    string `json:"updateViaExit"` // "" = прямой WAN, иначе ID клиента
+	UpdateViaExit    string `json:"updateViaExit"`          // "" = прямой WAN, иначе ID клиента
+	UpdateBranch     string `json:"updateBranch,omitempty"` // "" или "main" = стабильный feed, иначе ветка GitHub
+	GitHubRepo       string `json:"githubRepo,omitempty"`   // "owner/repo" для списка веток и сборок
 }
 
 func DefaultSettings() Settings {
@@ -30,6 +33,8 @@ func DefaultSettings() Settings {
 		FeedURL:          DefaultFeedURL,
 		CoresManifestURL: DefaultCoresManifestURL,
 		UpdateViaExit:    "",
+		UpdateBranch:     "",
+		GitHubRepo:       DefaultGitHubRepo,
 	}
 }
 
@@ -42,6 +47,17 @@ func (s Settings) Validate() error {
 	}
 	if err := validateHTTPURL("coresManifestUrl", s.CoresManifestURL); err != nil {
 		return err
+	}
+	if b := strings.TrimSpace(s.UpdateBranch); b != "" {
+		if len(b) > 120 || strings.ContainsAny(b, " \t\r\n\\") || strings.Contains(b, "..") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") {
+			return fmt.Errorf("некорректное имя ветки updateBranch")
+		}
+	}
+	if repo := strings.TrimSpace(s.GitHubRepo); repo != "" {
+		parts := strings.Split(repo, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.ContainsAny(repo, " \t\r\n") {
+			return fmt.Errorf("поле githubRepo должно иметь формат owner/repo")
+		}
 	}
 	return nil
 }
@@ -87,6 +103,9 @@ func (s *SettingsStore) load() error {
 	if err := json.Unmarshal(raw, &loaded); err != nil {
 		return fmt.Errorf("parse settings: %w", err)
 	}
+	if strings.TrimSpace(loaded.GitHubRepo) == "" {
+		loaded.GitHubRepo = DefaultGitHubRepo
+	}
 	if err := loaded.Validate(); err != nil {
 		return fmt.Errorf("invalid settings on disk: %w", err)
 	}
@@ -109,6 +128,11 @@ func (s *SettingsStore) Update(fn func(*Settings)) (Settings, error) {
 	next.FeedURL = strings.TrimRight(strings.TrimSpace(next.FeedURL), "/")
 	next.CoresManifestURL = strings.TrimSpace(next.CoresManifestURL)
 	next.UpdateViaExit = strings.TrimSpace(next.UpdateViaExit)
+	next.UpdateBranch = strings.TrimSpace(next.UpdateBranch)
+	next.GitHubRepo = strings.TrimSpace(next.GitHubRepo)
+	if next.GitHubRepo == "" {
+		next.GitHubRepo = DefaultGitHubRepo
+	}
 
 	if err := next.Validate(); err != nil {
 		return s.data, err
