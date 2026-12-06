@@ -27,10 +27,16 @@ wget -qO- https://nikpsov.github.io/keenloom/install.sh | sh
 
 ## Обновление и удаление
 
-Обновление через `opkg`:
+Обновление доступно прямо из Web UI (**Настройки → Обновление keenloom**) либо через `opkg`:
 
 ```sh
 opkg update && opkg upgrade keenloom
+```
+
+Ручная установка локального `.ipk` (например, для тестирования сборки):
+
+```sh
+opkg install --force-reinstall ./keenloom_0.1.0_<arch>.ipk
 ```
 
 Удаление пакета (пользовательские конфиги в `/opt/etc/keenloom` сохраняются, системные правила и `OpkgTun` очищаются автоматически):
@@ -44,6 +50,11 @@ opkg remove keenloom
 ```sh
 /opt/etc/init.d/S99keenloom start|stop|restart|status
 ```
+
+## Документация для разработчиков
+
+- Архитектура, сборка, тесты и обновления ядер: [DEVELOPMENT.md](DEVELOPMENT.md)
+- Правила участия и оформления PR: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Лицензия
 
