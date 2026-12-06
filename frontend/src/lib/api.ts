@@ -82,6 +82,8 @@ export interface ServerUser {
 	vkHash?: string;
 }
 
+export type AuthMode = 'server_binding' | 'local_account' | 'vk_teams';
+
 export interface InstanceView {
 	id: string;
 	name: string;
@@ -92,7 +94,7 @@ export interface InstanceView {
 	ndmsIface?: string;
 	kernelIface?: string;
 	policies?: string[];
-	authMode: 'server_binding' | 'local_account';
+	authMode: AuthMode;
 	accountIds?: string[];
 	provider?: string;
 	config: Record<string, unknown>;
@@ -117,7 +119,7 @@ export interface DecodedLink {
 	bindingProvider?: string;
 	hasMdtt: boolean;
 	needsLocalAccount: boolean;
-	suggestedAuthMode: 'server_binding' | 'local_account';
+	suggestedAuthMode: AuthMode;
 	suggestedClientConf: Record<string, unknown>;
 }
 
@@ -241,6 +243,10 @@ export const api = {
 		request<{ status: string; message?: string; account?: AccountMeta }>(
 			`/api/accounts/vk-qr/${encodeURIComponent(sid)}`
 		),
+	testVKTeams: () =>
+		request<{ ok: boolean; error?: string; urls?: string[]; expiresAt?: string }>('/api/accounts/vkteams/test', {
+			method: 'POST'
+		}),
 	checkAccount: (id: string) =>
 		request<{ account: AccountMeta; ok: boolean; error?: string; urls?: string[] }>(
 			`/api/accounts/${encodeURIComponent(id)}/check`,

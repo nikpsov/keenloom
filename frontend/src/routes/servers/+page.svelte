@@ -28,6 +28,7 @@
 	let srvBind = $state(56100);
 	let srvSubnet = $state('10.77.66.1/24');
 	let srvDefaultWorkers = $state(27);
+	let srvAccessMode = $state<'full' | 'internet'>('full');
 	let srvDefaultVkHash = $state('');
 	let srvAccIds = $state<string[]>([]);
 	let creating = $state(false);
@@ -44,6 +45,7 @@
 	let editBind = $state(56100);
 	let editSubnet = $state('10.77.66.1/24');
 	let editDefaultWorkers = $state(27);
+	let editAccessMode = $state<'full' | 'internet'>('full');
 	let editDefaultVkHash = $state('');
 	let editAccIds = $state<string[]>([]);
 	let savingEdit = $state(false);
@@ -179,6 +181,7 @@
 
 	async function openAdd() {
 		srvDefaultWorkers = archDefaultWorkers();
+		srvAccessMode = 'full';
 		srvDefaultVkHash = '';
 		hostInfo = null;
 		addDlg?.showModal();
@@ -217,6 +220,7 @@
 					bindPort: Number(srvBind),
 					subnet: srvSubnet.trim(),
 					dns: '8.8.8.8',
+					accessMode: srvAccessMode,
 					defaultWorkers: Number(srvDefaultWorkers),
 					defaultVkHash: srvDefaultVkHash.trim() || undefined
 				}
@@ -240,6 +244,7 @@
 		editBind = Number(s.config?.bindPort ?? editUdp);
 		editSubnet = String(s.config?.subnet ?? '10.77.66.1/24');
 		editDefaultWorkers = Number(s.config?.defaultWorkers ?? archDefaultWorkers());
+		editAccessMode = s.config?.accessMode === 'internet' ? 'internet' : 'full';
 		editDefaultVkHash = String(s.config?.defaultVkHash ?? '');
 		editAccIds = [...(s.accountIds ?? [])];
 		hostInfo = null;
@@ -258,6 +263,7 @@
 					udpPort: Number(editUdp),
 					bindPort: Number(editBind),
 					subnet: editSubnet.trim(),
+					accessMode: editAccessMode,
 					defaultWorkers: Number(editDefaultWorkers),
 					defaultVkHash: editDefaultVkHash.trim()
 				}
@@ -369,6 +375,9 @@
 						<span class="kl-badge" style="background: var(--accent-soft); color: var(--accent);">{s.engine.toUpperCase()}</span>
 						{#if s.ndmsIface}<span class="kl-badge mono" style="background: var(--surface-2); color: var(--text-muted);">{s.ndmsIface}</span>{/if}
 						<span class="kl-badge mono" style="background: var(--surface-2); color: var(--text-muted);">потоки: {Number(s.config?.defaultWorkers ?? archDefaultWorkers())}</span>
+						{#if s.config?.accessMode === 'internet'}
+							<span class="kl-badge" style="background: var(--warn-soft); color: var(--warn);">Только интернет</span>
+						{/if}
 						<span
 							class="kl-badge"
 							style="
@@ -519,7 +528,7 @@
 					onchange={() => applySuggestion(srvEngine, true)}
 				>
 					<option value="mrtt">MRTT 1.5 (Server-Binding VK / MAX)</option>
-					<option value="qwdtt">qWDTT / WDTT (VK Creator)</option>
+					<option value="qwdtt">qWDTT (Raw-IP + DTLS пинг)</option>
 				</select>
 			</div>
 			<div class="flex flex-col gap-1 sm:col-span-2">
@@ -597,6 +606,13 @@
 					{/each}
 				</div>
 				<span class="text-[11px]" style="color: var(--text-muted);">MIPS: 9 · ARM64: 27 (для 30+ Мбит/с)</span>
+			</div>
+			<div class="flex flex-col gap-1 sm:col-span-2">
+				<label for="srvAccessMode" class="text-xs font-semibold">Доступ клиентов сервера</label>
+				<select id="srvAccessMode" class="kl-input" bind:value={srvAccessMode}>
+					<option value="full">Полный доступ (Интернет + домашняя сеть LAN)</option>
+					<option value="internet">Только интернет (изоляция LAN 192.168/172.16 и сервисов роутера)</option>
+				</select>
 			</div>
 		</div>
 
@@ -708,6 +724,13 @@
 					{/each}
 				</div>
 				<span class="text-[11px]" style="color: var(--text-muted);">Запущенный сервер перезапустится после сохранения.</span>
+			</div>
+			<div class="flex flex-col gap-1 sm:col-span-2">
+				<label for="editSrvAccessMode" class="text-xs font-semibold">Доступ клиентов сервера</label>
+				<select id="editSrvAccessMode" class="kl-input" bind:value={editAccessMode}>
+					<option value="full">Полный доступ (Интернет + домашняя сеть LAN)</option>
+					<option value="internet">Только интернет (изоляция LAN 192.168/172.16 и сервисов роутера)</option>
+				</select>
 			</div>
 		</div>
 

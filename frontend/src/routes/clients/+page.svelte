@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, APIError, type AccountMeta, type DecodedLink, type InstanceView, type PolicyInfo } from '$lib/api';
+	import { api, APIError, type AccountMeta, type AuthMode, type DecodedLink, type InstanceView, type PolicyInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 
 	const WORKER_PRESETS = [9, 18, 27, 36];
@@ -20,15 +20,20 @@
 	let decodeErr = $state('');
 	let cliName = $state('');
 	let cliWorkers = $state(27);
+	let cliAuthMode = $state<AuthMode>('vk_teams');
 	let selectedAccId = $state('');
 	let selectedPolicies = $state<string[]>([]);
 	let creating = $state(false);
+	let testingTeams = $state(false);
+	let teamsTestMsg = $state('');
+	let teamsTestOk = $state<boolean | null>(null);
 
 	let editDlg: HTMLDialogElement | undefined;
 	let editId = $state('');
 	let editName = $state('');
 	let editWorkers = $state(27);
-	let editAuthMode = $state<'server_binding' | 'local_account'>('server_binding');
+	let editAuthMode = $state<AuthMode>('server_binding');
+	let editHasSA = $state(false);
 	let editAccId = $state('');
 	let editPolicies = $state<string[]>([]);
 	let savingEdit = $state(false);
@@ -63,7 +68,27 @@
 
 	function openAdd() {
 		cliWorkers = archDefaultWorkers();
+		teamsTestMsg = '';
+		teamsTestOk = null;
 		addDlg?.showModal();
+	}
+
+	async function runVKTeamsTest() {
+		testingTeams = true;
+		teamsTestMsg = '';
+		teamsTestOk = null;
+		try {
+			const res = await api.testVKTeams();
+			teamsTestOk = res.ok;
+			teamsTestMsg = res.ok
+				? `VK Teams доступен · получено TURN: ${res.urls?.length ?? 0}`
+				: res.error || 'VK Teams недоступен';
+		} catch (e) {
+			teamsTestOk = false;
+			teamsTestMsg = e instanceof APIError ? e.message : 'Ошибка проверки VK Teams';
+		} finally {
+			testingTeams = false;
+		}
 	}
 
 	async function handleDecode() {
@@ -77,6 +102,13 @@
 			if (!cliName) cliName = `${decoded.engine}-${decoded.host.split('.')[0]}`;
 			const suggestedW = Number(decoded.suggestedClientConf?.workers ?? 0);
 			cliWorkers = suggestedW > 0 ? suggestedW : archDefaultWorkers();
+			if (decoded.hasServerBinding) {
+				cliAuthMode = 'server_binding';
+			} else if (accounts.length === 0) {
+				cliAuthMode = 'vk_teams';
+			} else {
+				cliAuthMode = decoded.suggestedAuthMode;
+			}
 		} catch (e) {
 			decodeErr = e instanceof APIError ? e.message : 'Не удалось разобрать ссылку';
 		}
@@ -111,8 +143,8 @@
 				enabled: true,
 				ifaceMode: 'rawtun',
 				policies: selectedPolicies,
-				authMode: decoded.suggestedAuthMode,
-				accountIds: decoded.needsLocalAccount && selectedAccId ? [selectedAccId] : [],
+				authMode: cliAuthMode,
+				accountIds: cliAuthMode === 'local_account' && selectedAccId ? [selectedAccId] : [],
 				config: cfg
 			});
 			addDlg?.close();
@@ -134,8 +166,11 @@
 		editName = c.name;
 		editWorkers = Number(c.config?.workers ?? archDefaultWorkers());
 		editAuthMode = c.authMode;
+		editHasSA = Boolean(c.config?.sa);
 		editAccId = c.accountIds?.[0] ?? accounts[0]?.id ?? '';
 		editPolicies = [...(c.policies ?? [])];
+		teamsTestMsg = '';
+		teamsTestOk = null;
 		editDlg?.showModal();
 	}
 
@@ -146,7 +181,8 @@
 			await api.updateInstance(editId, {
 				name: editName.trim(),
 				policies: editPolicies,
-				accountIds: editAuthMode === 'local_account' && editAccId ? [editAccId] : undefined,
+				authMode: editAuthMode,
+				accountIds: editAuthMode === 'local_account' && editAccId ? [editAccId] : [],
 				config: { workers: Number(editWorkers) }
 			});
 			editDlg?.close();
@@ -234,7 +270,15 @@
 				<div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
 					<div>
 						<div style="color: var(--text-muted);">Авторизация TURN</div>
-						<div class="font-medium mt-0.5">{c.authMode === 'server_binding' ? 'Server-Binding (без аккаунта)' : `Локальный TURN Broker (${c.accountIds?.join(', ') || '—'})`}</div>
+						<div class="font-medium mt-0.5">
+							{#if c.authMode === 'server_binding'}
+								Server-Binding (без аккаунта)
+							{:else if c.authMode === 'vk_teams'}
+								VK Teams (анонимно, без аккаунта VK)
+							{:else}
+								Локальный TURN Broker ({c.accountIds?.join(', ') || '—'})
+							{/if}
+						</div>
 					</div>
 					<div>
 						<div style="color: var(--text-muted);">Интерфейс / IP</div>
@@ -287,9 +331,9 @@
 				<div class="font-semibold">
 					{decoded.engine.toUpperCase()} · {decoded.host}:{decoded.peerPort}
 					{#if decoded.hasServerBinding}
-						— Серверная привязка (локальный аккаунт не нужен)
+						— Поддерживает Server-Binding
 					{:else}
-						— Требуется локальный аккаунт VK / MAX
+						— Можно использовать VK Teams (без аккаунта) или локальный VK/MAX
 					{/if}
 				</div>
 			</div>
@@ -320,7 +364,32 @@
 				</div>
 			</div>
 
-			{#if decoded.needsLocalAccount}
+			<div class="flex flex-col gap-1">
+				<label for="cliAuthMode" class="text-xs font-semibold">Источник TURN-кредов</label>
+				<div class="flex gap-2">
+					<select id="cliAuthMode" class="kl-input flex-1" bind:value={cliAuthMode}>
+						{#if decoded.hasServerBinding}
+							<option value="server_binding">Server-Binding (от сервера, без аккаунта)</option>
+						{/if}
+						<option value="vk_teams">VK Teams (анонимно, без аккаунта VK)</option>
+						<option value="local_account" disabled={accounts.length === 0}>
+							Локальный аккаунт VK / MAX из Vault{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
+						</option>
+					</select>
+					{#if cliAuthMode === 'vk_teams'}
+						<button type="button" class="kl-btn !py-1.5 !px-3 !text-xs whitespace-nowrap" disabled={testingTeams} onclick={runVKTeamsTest}>
+							{testingTeams ? 'Проверка…' : 'Проверить'}
+						</button>
+					{/if}
+				</div>
+				{#if cliAuthMode === 'vk_teams'}
+					<span class="text-[11px]" style="color: {teamsTestOk === true ? 'var(--ok)' : teamsTestOk === false ? 'var(--err)' : 'var(--text-muted)'};">
+						{teamsTestMsg || 'Гостевой звонок VK Teams (~8 ч), не требует аккаунта VK и ссылок на звонки.'}
+					</span>
+				{/if}
+			</div>
+
+			{#if cliAuthMode === 'local_account'}
 				<div class="flex flex-col gap-1">
 					<label for="cliAcc" class="text-xs font-semibold">Аккаунт VK / MAX из Vault</label>
 					<select id="cliAcc" class="kl-input" bind:value={selectedAccId} required>
@@ -386,6 +455,28 @@
 			<span class="text-[11px]" style="color: var(--text-muted);">
 				Рекомендуется для этого роутера: {archDefaultWorkers()} (MIPS → 9, ARM64 → 27). Запущенный клиент перезапустится.
 			</span>
+		</div>
+		<div class="flex flex-col gap-1">
+			<label for="editCliAuthMode" class="text-xs font-semibold">Источник TURN-кредов</label>
+			<div class="flex gap-2">
+				<select id="editCliAuthMode" class="kl-input flex-1" bind:value={editAuthMode}>
+					{#if editHasSA || editAuthMode === 'server_binding'}
+						<option value="server_binding">Server-Binding (от сервера)</option>
+					{/if}
+					<option value="vk_teams">VK Teams (анонимно, без аккаунта VK)</option>
+					<option value="local_account" disabled={accounts.length === 0}>
+						Локальный аккаунт VK / MAX из Vault{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
+					</option>
+				</select>
+				{#if editAuthMode === 'vk_teams'}
+					<button type="button" class="kl-btn !py-1.5 !px-3 !text-xs whitespace-nowrap" disabled={testingTeams} onclick={runVKTeamsTest}>
+						{testingTeams ? 'Проверка…' : 'Проверить'}
+					</button>
+				{/if}
+			</div>
+			{#if editAuthMode === 'vk_teams' && teamsTestMsg}
+				<span class="text-[11px]" style="color: {teamsTestOk ? 'var(--ok)' : 'var(--err)'};">{teamsTestMsg}</span>
+			{/if}
 		</div>
 		{#if editAuthMode === 'local_account' && accounts.length > 0}
 			<div class="flex flex-col gap-1">
