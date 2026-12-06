@@ -2,8 +2,8 @@
   "mrtt": {
     "repo": "ttrroyy/MRTT",
     "branch": "stable",
-    "revision": "b99c4e3",
-    "version": "1.5.0-kl1",
+    "revision": "7d7f50c67268777e51c3a805fb8170def0bf5dcd",
+    "version": "1.6.0-kl1",
     "binaries": ["mrtt-client", "mrtt-server", "mdtt-client"],
     "watchPaths": [
       "server/vk_binding.go",
@@ -17,8 +17,8 @@
   "qwdtt": {
     "repo": "SpaceNeuroX/proxy-turn-vk-android",
     "branch": "master",
-    "revision": "3c5ccb6ae0e80c04a81c5177e4e2d8eb0d4cc649",
-    "version": "1.5.0-kl1",
+    "revision": "81179e5476d5a761872479383e82a7404f64beb0",
+    "version": "1.5.1-kl1",
     "binaries": ["qwdtt-client", "qwdtt-server"],
     "watchPaths": [
       "server/",
@@ -28,7 +28,7 @@
   "extension_ref": {
     "repo": "ttrroyy/wdtt-panel",
     "branch": "main",
-    "revision": "69270c6",
+    "revision": "be4081f0196664e5c3d2b539ec02b823025280ab",
     "watchPaths": [
       "panel/web/extension/",
       "scripts/protocol-sources.json"

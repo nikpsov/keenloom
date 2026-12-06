@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "keenloom: логин VK и MAX",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Безопасный вход в VK и MAX для роутера keenloom (привязан к origin панели).",
   "background": {"service_worker": "background.js"},
   "permissions": ["storage", "scripting", "browsingData", "cookies"],

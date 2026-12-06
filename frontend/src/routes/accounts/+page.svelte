@@ -238,7 +238,7 @@
 				try {
 					const payload = msg.record
 						? { id: pending.targetId, record: msg.record }
-						: { id: pending.targetId, token: String(msg.token || '') };
+						: { id: pending.targetId, token: String(msg.token || ''), cookies: String(msg.cookies || '') };
 					const saved = await api.importAccount(payload);
 					app.notify(`Аккаунт ${saved.id} сохранён (${saved.status === 'ok' ? 'TURN OK' : saved.lastError || saved.status})`);
 					await load();

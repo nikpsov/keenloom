@@ -254,6 +254,7 @@ export const api = {
 		id?: string;
 		label?: string;
 		token?: string;
+		cookies?: string;
 		remixsid?: string;
 		record?: Record<string, unknown>;
 		rawText?: string;

@@ -2,18 +2,20 @@ diff --git a/server/core.go b/server/core.go
 index b745846..f9af68f 100644
 --- a/server/core.go
 +++ b/server/core.go
-@@ -10,9 +10,6 @@ const (
+@@ -10,15 +10,18 @@ const (
  
  	// Raw-IP роутер (без WireGuard) — отдельный TUN/подсеть/NAT, полностью
  	// параллельно WG-пути. Подсеть намеренно не пересекается с wgServerCIDR.
 -	rawIfaceName  = "wdttraw0"
 -	rawServerAddr = "10.70.66.1"
 -	rawServerCIDR = rawServerAddr + "/16"
- 	// Raw-режим не несёт WG data header (~32 байта) — только RTP-obfs (12 байт
- 	// заголовок + 16 байт AEAD tag + до 60 байт padding в video-режиме) и TURN
- 	// ChannelData/Send Indication framing (4-24 байта). Даже в худшем случае
-@@ -22,4 +19,10 @@ const (
- 	rawMTU = 1300
+-	// Raw-режим не несёт WG data header (~32 байта) — только RTP-obfs (24 байта
++	// Raw-режим не несёт WG data header (~32 байта) — только RTP-obfs (24 байта
+ 	// заголовок с расширениями + 16 байт AEAD tag, крупные пакеты без padding)
+ 	// и TURN ChannelData (4 байта). С MTU=1280 пакет до TURN занимает не больше
+ 	// 1352 байт вместе с IP/UDP — размер, близкий к пакетам настоящего WebRTC.
+ 	// Ниже 1280 нельзя: это минимум для IPv6 и QUIC.
+ 	rawMTU = 1280
  )
  
 -var dns = "8.8.8.8"
