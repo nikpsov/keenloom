@@ -10,7 +10,7 @@ import (
 )
 
 func TestBuildZipOriginBinding(t *testing.T) {
-	raw, err := BuildZip("http://192.168.1.1:2223")
+	raw, err := BuildZip("http://192.168.1.1:7780")
 	if err != nil {
 		t.Fatalf("BuildZip: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestBuildZipOriginBinding(t *testing.T) {
 	if strings.Contains(manifestStr, "__PANEL_MATCH__") {
 		t.Fatal("placeholder __PANEL_MATCH__ not replaced")
 	}
-	if !strings.Contains(manifestStr, "http://192.168.1.1:2223/*") {
+	if !strings.Contains(manifestStr, "http://192.168.1.1:7780/*") {
 		t.Fatalf("expected bound match pattern in manifest:\n%s", manifestStr)
 	}
 	var parsed map[string]any
@@ -47,7 +47,7 @@ func TestBuildZipOriginBinding(t *testing.T) {
 	}
 
 	cfgStr := found["keenloom-login/config.js"]
-	if !strings.Contains(cfgStr, `KEENLOOM_PANEL_ORIGIN = "http://192.168.1.1:2223"`) {
+	if !strings.Contains(cfgStr, `KEENLOOM_PANEL_ORIGIN = "http://192.168.1.1:7780"`) {
 		t.Fatalf("unexpected config.js:\n%s", cfgStr)
 	}
 }

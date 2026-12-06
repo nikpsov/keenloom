@@ -64,7 +64,7 @@ do_start() {
     i=0
     while [ "$i" -lt 10 ]; do
         if pid="$(is_running)"; then
-            echo "$NAME started (pid $pid) — http://$(get_lan_ip):2223"
+            echo "$NAME started (pid $pid) — http://$(get_lan_ip):7780"
             return 0
         fi
         sleep 1

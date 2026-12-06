@@ -3,7 +3,7 @@
 	import { app } from '$lib/app.svelte';
 	import { theme, type ThemeMode } from '$lib/theme.svelte';
 
-	let listenPort = $state(app.settings?.listenPort ?? 2223);
+	let listenPort = $state(app.settings?.listenPort ?? 7780);
 	let feedUrl = $state(app.settings?.feedUrl ?? '');
 	let coresManifestUrl = $state(app.settings?.coresManifestUrl ?? '');
 	let saving = $state(false);
@@ -112,7 +112,7 @@
 		<div class="flex flex-col gap-1">
 			<label for="listenPort" class="text-xs font-semibold">Порт Web UI (0.0.0.0)</label>
 			<input id="listenPort" class="kl-input mono" type="number" min="1024" max="65535" bind:value={listenPort} required />
-			<span class="text-[11.5px]" style="color: var(--text-muted);">По умолчанию 2223</span>
+			<span class="text-[11.5px]" style="color: var(--text-muted);">По умолчанию 7780</span>
 		</div>
 
 		<div class="flex flex-col gap-1">

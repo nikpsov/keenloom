@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	DefaultListenPort       = 2223
+	DefaultListenPort       = 7780
 	DefaultFeedURL          = "https://nikpsov.github.io/keenloom"
 	DefaultCoresManifestURL = "https://github.com/nikpsov/keenloom/releases/latest/download/cores-manifest.json"
 )

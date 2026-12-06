@@ -63,7 +63,7 @@
 				{app.systemInfo ? formatUptime(app.systemInfo.uptimeSec) : '—'}
 			</div>
 			<div class="text-[11px] mono mt-1" style="color: var(--text-muted);">
-				v{app.systemInfo?.version ?? '—'} · :{app.systemInfo?.listenPort ?? 2223}
+				v{app.systemInfo?.version ?? '—'} · :{app.systemInfo?.listenPort ?? 7780}
 			</div>
 		</div>
 	</div>

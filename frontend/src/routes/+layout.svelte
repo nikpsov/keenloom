@@ -192,7 +192,7 @@
 						<span class="mono text-[11px]" style="color: var(--text-muted);">{app.systemInfo?.goArch ?? ''}</span>
 					</div>
 					<div class="mono text-[11px] mt-0.5" style="color: var(--text-muted);">
-						{app.auth.login ?? 'admin'} · :{app.systemInfo?.listenPort ?? 2223}
+						{app.auth.login ?? 'admin'} · :{app.systemInfo?.listenPort ?? 7780}
 					</div>
 				</div>
 				<div class="flex items-center justify-between gap-1">

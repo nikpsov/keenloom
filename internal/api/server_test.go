@@ -123,7 +123,7 @@ func TestFullAPIRoutesIntegration(t *testing.T) {
 
 	// 1. Download MV3 extension ZIP
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/extension/download?origin=http://192.168.1.1:2223", nil))
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/extension/download?origin=http://192.168.1.1:7780", nil))
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" || rec.Body.Len() < 100 {
 		t.Fatalf("extension zip failed: code=%d ct=%s len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 	}
