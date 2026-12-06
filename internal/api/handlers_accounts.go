@@ -50,6 +50,7 @@ func (h *AccountHandlers) Import(w http.ResponseWriter, r *http.Request) {
 		ID       string                  `json:"id"`
 		Label    string                  `json:"label"`
 		Token    string                  `json:"token"`
+		Cookies  string                  `json:"cookies"`
 		RemixSID string                  `json:"remixsid"`
 		Record   *accounts.AccountSecret `json:"record"`
 		RawText  string                  `json:"rawText"`
@@ -65,7 +66,11 @@ func (h *AccountHandlers) Import(w http.ResponseWriter, r *http.Request) {
 	case req.Record != nil:
 		sec = *req.Record
 	case strings.TrimSpace(req.Token) != "":
-		sec = accounts.AccountSecret{Transport: "vk", Token: strings.TrimSpace(req.Token)}
+		sec = accounts.AccountSecret{
+			Transport: "vk",
+			Token:     strings.TrimSpace(req.Token),
+			Cookies:   strings.TrimSpace(req.Cookies),
+		}
 	case strings.TrimSpace(req.RemixSID) != "":
 		tok, err := h.broker.ExchangeVKRemixSID(r.Context(), req.RemixSID)
 		if err != nil {

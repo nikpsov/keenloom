@@ -40,6 +40,7 @@ type AccountMeta struct {
 type AccountSecret struct {
 	Transport      string         `json:"transport"` // "vk" | "web" | "app"
 	Token          string         `json:"token"`
+	Cookies        string         `json:"cookies,omitempty"`
 	DeviceID       string         `json:"device_id"`
 	GroupID        string         `json:"group_id,omitempty"`
 	ConversationID string         `json:"conversation_id,omitempty"`
@@ -49,6 +50,7 @@ type AccountSecret struct {
 func (s *AccountSecret) NormalizeAndValidate() (provider string, err error) {
 	s.Transport = strings.ToLower(strings.TrimSpace(s.Transport))
 	s.Token = strings.TrimSpace(s.Token)
+	s.Cookies = strings.TrimSpace(s.Cookies)
 	s.DeviceID = strings.TrimSpace(s.DeviceID)
 	s.GroupID = strings.TrimSpace(s.GroupID)
 	s.ConversationID = strings.TrimSpace(s.ConversationID)

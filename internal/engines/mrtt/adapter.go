@@ -175,7 +175,6 @@ func (a *Adapter) BuildClientSpec(
 		"-device-id", cfg.DeviceID,
 		"-n", strconv.Itoa(cfg.Workers),
 		"-tun-fd-sock", tunSockPath,
-		"-vk-auth", "account",
 	}
 	if cfg.TurnTransport == "tcp" {
 		args = append(args, "-turn-transport", "tcp")
@@ -186,6 +185,7 @@ func (a *Adapter) BuildClientSpec(
 
 	var env []string
 	if inst.AuthMode == engines.AuthServerBinding && cfg.SA != nil && cfg.SA.Pin != "" {
+		args = append(args, "-vk-auth", "account")
 		prov := cfg.SA.Provider
 		if prov == "" {
 			prov = "vk"
@@ -209,17 +209,16 @@ func (a *Adapter) BuildClientSpec(
 				"MRTT_DNS_TUNNEL_BIN="+mdttBin,
 			)
 		}
+	} else if inst.AuthMode == engines.AuthVKTeams {
+		// Нативный режим VK Teams из MRTT 1.6: создаёт отдельного гостя на каждые 9 воркеров,
+		// кеширует креды на диске и не требует аккаунта VK или ссылок на звонки.
+		cachePath := filepath.Join(runDir, "teams-creds-"+inst.ID+".json")
+		args = append(args, "-vk-auth", "teams", "-teams-cache", cachePath)
 	} else {
-		// Локальный аккаунт VK/MAX либо анонимный VK Teams (через встроенный TURN Broker).
-		accountRef := ""
-		if inst.AuthMode == engines.AuthVKTeams {
-			accountRef = engines.VKTeamsAccountSentinel
-		} else {
-			if len(inst.AccountIDs) == 0 {
-				return nil, errors.New("для режима локального аккаунта выберите аккаунт VK / MAX или режим VK Teams")
-			}
-			accountRef = inst.AccountIDs[0]
+		if len(inst.AccountIDs) == 0 {
+			return nil, errors.New("для режима локального аккаунта выберите аккаунт VK / MAX или режим VK Teams")
 		}
+		accountRef := inst.AccountIDs[0]
 		u, p, urls, err := fetchTurn(ctx, accountRef, false)
 		if err != nil {
 			return nil, fmt.Errorf("получение TURN (%s): %w", accountRef, err)
@@ -234,7 +233,7 @@ func (a *Adapter) BuildClientSpec(
 		if err := config.WriteFileAtomic(credsPath, rawCreds, 0o600); err != nil {
 			return nil, err
 		}
-		args = append(args, "-vk", "local", "-vk-creds-file", credsPath)
+		args = append(args, "-vk-auth", "account", "-vk", "local", "-vk-creds-file", credsPath)
 	}
 
 	return &runtime.ProcessSpec{
@@ -429,6 +428,9 @@ func syncMRTTProviderAccounts(
 				"token":     tok,
 				"device_id": devID,
 			}
+			if c := strings.TrimSpace(a.Secret.Cookies); c != "" {
+				payload["cookies"] = c
+			}
 		} else {
 			tr := a.Secret.Transport
 			if tr != "web" && tr != "app" {
@@ -526,24 +528,16 @@ func (a *Adapter) HandleControlLine(
 		}
 		return nil
 	}
-	if strings.HasPrefix(line, "VK_AUTH_REQUIRED|") {
-		accountRef := ""
-		if inst.AuthMode == engines.AuthVKTeams {
-			accountRef = engines.VKTeamsAccountSentinel
-		} else if inst.AuthMode == engines.AuthLocalAccount && len(inst.AccountIDs) > 0 {
-			accountRef = inst.AccountIDs[0]
-		}
-		if accountRef != "" {
-			hash := strings.TrimPrefix(line, "VK_AUTH_REQUIRED|")
-			u, p, urls, err := fetchTurn(ctx, accountRef, true)
-			if err != nil {
-				return err
-			}
-			payload, _ := json.Marshal(map[string]any{"u": u, "p": p, "urls": urls})
-			b64 := base64.StdEncoding.EncodeToString(payload)
-			_, err = fmt.Fprintf(stdin, "TURN_CREDS|%s|%s\n", hash, b64)
+	if strings.HasPrefix(line, "VK_AUTH_REQUIRED|") && inst.AuthMode == engines.AuthLocalAccount && len(inst.AccountIDs) > 0 {
+		hash := strings.TrimPrefix(line, "VK_AUTH_REQUIRED|")
+		u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], true)
+		if err != nil {
 			return err
 		}
+		payload, _ := json.Marshal(map[string]any{"u": u, "p": p, "urls": urls})
+		b64 := base64.StdEncoding.EncodeToString(payload)
+		_, err = fmt.Fprintf(stdin, "TURN_CREDS|%s|%s\n", hash, b64)
+		return err
 	}
 	return nil
 }

@@ -182,8 +182,8 @@ func (a *Adapter) BuildClientSpec(
 		}
 		args = append(args, "-vk-auth", "account", "-vk", hashKey, "-vk-creds-file", credsPath)
 	}
-	if cfg.Obfs == "video" {
-		args = append(args, "-obfs", "video")
+	if cfg.Obfs == "video" || cfg.Obfs == "unified" {
+		args = append(args, "-obfs", cfg.Obfs)
 	}
 
 	return &runtime.ProcessSpec{
