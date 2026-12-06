@@ -1,10 +1,13 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+
+	qrcode "github.com/skip2/go-qrcode"
 
 	"github.com/nikpsov/keenloom/internal/engines"
 	"github.com/nikpsov/keenloom/internal/instances"
@@ -40,6 +43,11 @@ func (h *InstanceHandlers) List(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h.mgr.ListViews())
+}
+
+func (h *InstanceHandlers) Suggest(w http.ResponseWriter, r *http.Request) {
+	engine := r.URL.Query().Get("engine")
+	writeJSON(w, http.StatusOK, h.mgr.Suggest(r.Context(), engine))
 }
 
 func (h *InstanceHandlers) Create(w http.ResponseWriter, r *http.Request) {
@@ -161,5 +169,9 @@ func (h *InstanceHandlers) UserLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error(), "LINK_FAILED")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"link": link})
+	resp := map[string]any{"link": link}
+	if png, qErr := qrcode.Encode(link, qrcode.Medium, 256); qErr == nil {
+		resp["qrDataUrl"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

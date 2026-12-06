@@ -52,6 +52,7 @@ func NewServer(cfg ServerConfig) *Server {
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/system/info", sysH.Info)
+	protected.HandleFunc("GET /api/system/external-host", sysH.ExternalHost)
 	protected.HandleFunc("GET /api/ndms/policies", sysH.Policies)
 	protected.HandleFunc("GET /api/settings", sysH.GetSettings)
 	protected.HandleFunc("PATCH /api/settings", sysH.PatchSettings)
@@ -72,6 +73,7 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("DELETE /api/cores/{engine}", coreH.Delete)
 	protected.HandleFunc("POST /api/links/decode", instH.DecodeLink)
 	protected.HandleFunc("GET /api/instances", instH.List)
+	protected.HandleFunc("GET /api/instances/suggest", instH.Suggest)
 	protected.HandleFunc("POST /api/instances", instH.Create)
 	protected.HandleFunc("PATCH /api/instances/{id}", instH.Update)
 	protected.HandleFunc("DELETE /api/instances/{id}", instH.Delete)

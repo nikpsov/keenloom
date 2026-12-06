@@ -157,8 +157,15 @@ func TestFullAPIRoutesIntegration(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/instances/"+created.ID+"/users/"+user.ID+"/link", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mrtt://`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mrtt://`) || !strings.Contains(rec.Body.String(), `"qrDataUrl":"data:image/png;base64,`) {
 		t.Fatalf("user link failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3a. Suggest free defaults for qWDTT (must avoid existing server's subnet & ports)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/instances/suggest?engine=qwdtt", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"rawPort":`) || !strings.Contains(rec.Body.String(), `"subnet":"10.77.67.1/24"`) {
+		t.Fatalf("suggest qwdtt failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// 3b. Patch server (edit defaultWorkers & name, preserving externalHost/udpPort)
