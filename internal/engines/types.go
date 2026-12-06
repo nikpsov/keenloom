@@ -16,6 +16,12 @@ const (
 
 	AuthServerBinding = "server_binding"
 	AuthLocalAccount  = "local_account"
+	AuthVKTeams       = "vk_teams"
+
+	VKTeamsAccountSentinel = "__vkteams__"
+
+	AccessModeFull     = "full"
+	AccessModeInternet = "internet"
 )
 
 type Instance struct {
@@ -100,6 +106,7 @@ type ServerFirewallPorts struct {
 	TCPPort       int
 	Subnet        string
 	NATOutIface   string
+	AccessMode    string // "full" (default) | "internet" (изоляция LAN 192.168.0.0/16, 172.16.0.0/12)
 }
 
 type Registry struct {

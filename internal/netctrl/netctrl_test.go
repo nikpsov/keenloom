@@ -43,3 +43,28 @@ func TestRenderNetfilterHook(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderNetfilterHookInternetOnlyIsolationOrder(t *testing.T) {
+	script := RenderNetfilterHook([]ServerFirewallRule{
+		{
+			ID:          "qwdtt-s1",
+			KernelIface: "opkgtun1",
+			Subnet:      "10.77.66.1/24",
+			UDPPort:     56100,
+			AccessMode:  "internet",
+		},
+	}, "/var/run/keenloom/netfilter.lock")
+
+	fwdAccept := strings.Index(script, "ensure_top_rule filter FORWARD -i opkgtun1 -m comment")
+	fwdReject := strings.Index(script, "ensure_top_rule filter FORWARD -i opkgtun1 -d 192.168.0.0/16")
+	fwdDNS := strings.Index(script, "ensure_top_rule filter FORWARD -i opkgtun1 -p udp --dport 53")
+	if fwdAccept < 0 || fwdReject < 0 || fwdDNS < 0 || !(fwdAccept < fwdReject && fwdReject < fwdDNS) {
+		t.Fatalf("expected LIFO order ACCEPT < REJECT < DNS ACCEPT in FORWARD:\n%s", script)
+	}
+
+	inReject := strings.Index(script, "ensure_top_rule filter INPUT -i opkgtun1 -m comment --comment KEENLOOM_qwdtt_s1 -j REJECT")
+	inDNS := strings.Index(script, "ensure_top_rule filter INPUT -i opkgtun1 -p udp --dport 53")
+	if inReject < 0 || inDNS < 0 || !(inReject < inDNS) {
+		t.Fatalf("expected LIFO order INPUT REJECT < INPUT DNS ACCEPT:\n%s", script)
+	}
+}

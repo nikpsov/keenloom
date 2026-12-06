@@ -42,6 +42,7 @@ type ServerConfig struct {
 	Subnet         string `json:"subnet"`      // "10.77.66.1/24"
 	DNS            string `json:"dns"`         // "8.8.8.8"
 	NATOutIface    string `json:"natOutIface"` // "" = auto
+	AccessMode     string `json:"accessMode,omitempty"` // "full" | "internet"
 	DefaultWorkers int    `json:"defaultWorkers,omitempty"`
 }
 
@@ -209,13 +210,19 @@ func (a *Adapter) BuildClientSpec(
 			)
 		}
 	} else {
-		// Режим локального аккаунта (Pure Go TURN Broker -> -vk-creds-file + stdin TURN_CREDS).
-		if len(inst.AccountIDs) == 0 {
-			return nil, errors.New("для режима локального аккаунта выберите аккаунт VK или MAX")
+		// Локальный аккаунт VK/MAX либо анонимный VK Teams (через встроенный TURN Broker).
+		accountRef := ""
+		if inst.AuthMode == engines.AuthVKTeams {
+			accountRef = engines.VKTeamsAccountSentinel
+		} else {
+			if len(inst.AccountIDs) == 0 {
+				return nil, errors.New("для режима локального аккаунта выберите аккаунт VK / MAX или режим VK Teams")
+			}
+			accountRef = inst.AccountIDs[0]
 		}
-		u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], false)
+		u, p, urls, err := fetchTurn(ctx, accountRef, false)
 		if err != nil {
-			return nil, fmt.Errorf("получение TURN для %s: %w", inst.AccountIDs[0], err)
+			return nil, fmt.Errorf("получение TURN (%s): %w", accountRef, err)
 		}
 		credsPath := filepath.Join(runDir, "creds-"+inst.ID+".json")
 		credsObj := map[string]any{
@@ -317,6 +324,7 @@ func (a *Adapter) BuildServerSpec(
 		TCPPort:     cfg.BindPort,
 		Subnet:      cfg.Subnet,
 		NATOutIface: cfg.NATOutIface,
+		AccessMode:  cfg.AccessMode,
 	}
 	return &runtime.ProcessSpec{
 		ID:              inst.ID,
@@ -518,16 +526,24 @@ func (a *Adapter) HandleControlLine(
 		}
 		return nil
 	}
-	if strings.HasPrefix(line, "VK_AUTH_REQUIRED|") && inst.AuthMode == engines.AuthLocalAccount && len(inst.AccountIDs) > 0 {
-		hash := strings.TrimPrefix(line, "VK_AUTH_REQUIRED|")
-		u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], true)
-		if err != nil {
+	if strings.HasPrefix(line, "VK_AUTH_REQUIRED|") {
+		accountRef := ""
+		if inst.AuthMode == engines.AuthVKTeams {
+			accountRef = engines.VKTeamsAccountSentinel
+		} else if inst.AuthMode == engines.AuthLocalAccount && len(inst.AccountIDs) > 0 {
+			accountRef = inst.AccountIDs[0]
+		}
+		if accountRef != "" {
+			hash := strings.TrimPrefix(line, "VK_AUTH_REQUIRED|")
+			u, p, urls, err := fetchTurn(ctx, accountRef, true)
+			if err != nil {
+				return err
+			}
+			payload, _ := json.Marshal(map[string]any{"u": u, "p": p, "urls": urls})
+			b64 := base64.StdEncoding.EncodeToString(payload)
+			_, err = fmt.Fprintf(stdin, "TURN_CREDS|%s|%s\n", hash, b64)
 			return err
 		}
-		payload, _ := json.Marshal(map[string]any{"u": u, "p": p, "urls": urls})
-		b64 := base64.StdEncoding.EncodeToString(payload)
-		_, err = fmt.Fprintf(stdin, "TURN_CREDS|%s|%s\n", hash, b64)
-		return err
 	}
 	return nil
 }

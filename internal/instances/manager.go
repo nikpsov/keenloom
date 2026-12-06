@@ -361,6 +361,10 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 
 	ringLog := m.getRingLog(id)
 	fetchTurn := func(tctx context.Context, accountID string, bypass bool) (string, string, []string, error) {
+		if accountID == engines.VKTeamsAccountSentinel {
+			lease, err := m.broker.AcquireVKTeams(tctx, bypass)
+			return lease.Username, lease.Password, lease.URLs, err
+		}
 		lease, err := m.broker.AcquireForAccount(tctx, accountID, bypass)
 		return lease.Username, lease.Password, lease.URLs, err
 	}
@@ -409,6 +413,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 				UDPPort:       fw.UDPPort,
 				ExtraUDPPorts: fw.ExtraUDPPorts,
 				TCPPort:       fw.TCPPort,
+				AccessMode:    fw.AccessMode,
 			}
 			if inst.NDMSIface != "" && m.opkgTun != nil {
 				ip, mask, cidrErr := ndms.CIDRToIPMask(fw.Subnet)

@@ -31,9 +31,10 @@ type ClientConfig struct {
 type ServerConfig struct {
 	ExternalHost   string `json:"externalHost"`
 	UDPPort        int    `json:"udpPort"`
-	Subnet         string `json:"subnet"`      // "10.73.0.1/24"
+	Subnet         string `json:"subnet"`      // "10.77.66.1/24"
 	DNS            string `json:"dns"`         // "8.8.8.8"
 	NATOutIface    string `json:"natOutIface"` // "" = auto
+	AccessMode     string `json:"accessMode,omitempty"` // "full" | "internet"
 	DefaultHash    string `json:"defaultVkHash,omitempty"`
 	DefaultWorkers int    `json:"defaultWorkers,omitempty"`
 }
@@ -133,29 +134,6 @@ func (a *Adapter) BuildClientSpec(
 		cfg.PeerPort = 56100
 	}
 	cfg.Workers = engines.NormalizeWorkers(cfg.Workers, goRuntime.GOARCH)
-	if len(inst.AccountIDs) == 0 {
-		return nil, errors.New("qwdtt client: выберите локальный аккаунт VK / MAX в Account Vault")
-	}
-
-	u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], false)
-	if err != nil {
-		return nil, fmt.Errorf("получение TURN для qwdtt: %w", err)
-	}
-
-	hashKey := "local"
-	if len(cfg.VKHashes) > 0 {
-		hashKey = cfg.VKHashes[0]
-	}
-	credsPath := filepath.Join(runDir, "creds-"+inst.ID+".json")
-	credsObj := map[string]any{
-		"hashes": map[string]any{
-			hashKey: map[string]any{"u": u, "p": p, "urls": urls},
-		},
-	}
-	rawCreds, _ := json.Marshal(credsObj)
-	if err := config.WriteFileAtomic(credsPath, rawCreds, 0o600); err != nil {
-		return nil, err
-	}
 
 	if cfg.DeviceID == "" {
 		hostname, _ := os.Hostname()
@@ -173,8 +151,36 @@ func (a *Adapter) BuildClientSpec(
 		"-device-id", cfg.DeviceID,
 		"-n", strconv.Itoa(cfg.Workers),
 		"-tun-fd-sock", tunSockPath,
-		"-vk", hashKey,
-		"-vk-creds-file", credsPath,
+	}
+
+	if inst.AuthMode == engines.AuthVKTeams {
+		// Нативный режим VK Teams из qwdtt-client 1.5.0: создаёт отдельного гостя на каждые 9 воркеров,
+		// кеширует креды на диске до 2ч и не требует аккаунта VK или ссылок на звонки.
+		cachePath := filepath.Join(runDir, "teams-creds-"+inst.ID+".json")
+		args = append(args, "-vk-auth", "teams", "-teams-cache", cachePath)
+	} else {
+		if len(inst.AccountIDs) == 0 {
+			return nil, errors.New("qwdtt client: выберите локальный аккаунт VK / MAX или режим VK Teams")
+		}
+		u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], false)
+		if err != nil {
+			return nil, fmt.Errorf("получение TURN для qwdtt: %w", err)
+		}
+		hashKey := "local"
+		if len(cfg.VKHashes) > 0 {
+			hashKey = cfg.VKHashes[0]
+		}
+		credsPath := filepath.Join(runDir, "creds-"+inst.ID+".json")
+		credsObj := map[string]any{
+			"hashes": map[string]any{
+				hashKey: map[string]any{"u": u, "p": p, "urls": urls},
+			},
+		}
+		rawCreds, _ := json.Marshal(credsObj)
+		if err := config.WriteFileAtomic(credsPath, rawCreds, 0o600); err != nil {
+			return nil, err
+		}
+		args = append(args, "-vk-auth", "account", "-vk", hashKey, "-vk-creds-file", credsPath)
 	}
 	if cfg.Obfs == "video" {
 		args = append(args, "-obfs", "video")
@@ -235,6 +241,7 @@ func (a *Adapter) BuildServerSpec(
 		ExtraUDPPorts: []int{rawPort},
 		Subnet:        cfg.Subnet,
 		NATOutIface:   cfg.NATOutIface,
+		AccessMode:    cfg.AccessMode,
 	}
 	return &runtime.ProcessSpec{
 		ID:              inst.ID,
@@ -301,7 +308,7 @@ func (a *Adapter) HandleControlLine(
 		}
 		return nil
 	}
-	if strings.HasPrefix(line, "VK_AUTH_REQUIRED|") && len(inst.AccountIDs) > 0 {
+	if strings.HasPrefix(line, "VK_AUTH_REQUIRED|") && inst.AuthMode != engines.AuthVKTeams && len(inst.AccountIDs) > 0 {
 		hash := strings.TrimPrefix(line, "VK_AUTH_REQUIRED|")
 		u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], true)
 		if err != nil {

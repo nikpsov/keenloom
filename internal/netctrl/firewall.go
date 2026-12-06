@@ -26,6 +26,7 @@ type ServerFirewallRule struct {
 	UDPPort       int    // основной порт (56000)
 	ExtraUDPPorts []int  // дополнительные UDP-порты (например, qWDTT RAW = UDPPort+1)
 	TCPPort       int    // порт binding API (56002, опционально)
+	AccessMode    string // "full" (Интернет + LAN) | "internet" (изоляция LAN и сервисов роутера)
 }
 
 // normalizeSubnet превращает "10.77.66.1/24" в networkCIDR="10.77.66.0/24" и gatewayIP="10.77.66.1".
@@ -85,6 +86,11 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 	b.WriteString("    ipt -t \"$tbl\" -I \"$chain\" 1 \"$@\" || true\n")
 	b.WriteString("}\n\n")
 
+	b.WriteString("drop_rule() {\n")
+	b.WriteString("    tbl=\"$1\"; chain=\"$2\"; shift 2\n")
+	b.WriteString("    while ipt -t \"$tbl\" -D \"$chain\" \"$@\"; do :; done\n")
+	b.WriteString("}\n\n")
+
 	b.WriteString("apply_all() {\n")
 	if len(rules) == 0 {
 		b.WriteString("    return 0\n")
@@ -105,10 +111,24 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -p tcp --dport %d -m comment --comment %s -j ACCEPT\n", r.TCPPort, tag)
 			}
 			if r.KernelIface != "" {
-				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -p udp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
-				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
-				fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -i %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				// Порядок LIFO (каждый ensure_top_rule вставляет в позицию 1):
+				// сначала общие разрешающие правила, затем (в режиме internet) блокировка LAN,
+				// и самыми верхними — разрешение DNS :53.
 				fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -o %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -i %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				if strings.EqualFold(strings.TrimSpace(r.AccessMode), "internet") {
+					fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -i %s -d 172.16.0.0/12 -m comment --comment %s -j REJECT\n", r.KernelIface, tag)
+					fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -i %s -d 192.168.0.0/16 -m comment --comment %s -j REJECT\n", r.KernelIface, tag)
+					fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -i %s -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+					fmt.Fprintf(&b, "        ensure_top_rule filter FORWARD -i %s -p udp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+					fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -m comment --comment %s -j REJECT\n", r.KernelIface, tag)
+				} else {
+					fmt.Fprintf(&b, "        drop_rule filter FORWARD -i %s -d 172.16.0.0/12 -m comment --comment %s -j REJECT\n", r.KernelIface, tag)
+					fmt.Fprintf(&b, "        drop_rule filter FORWARD -i %s -d 192.168.0.0/16 -m comment --comment %s -j REJECT\n", r.KernelIface, tag)
+					fmt.Fprintf(&b, "        drop_rule filter INPUT -i %s -m comment --comment %s -j REJECT\n", r.KernelIface, tag)
+				}
+				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -p udp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
 			}
 		}
 		b.WriteString("    fi\n")
