@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { api, APIError, type AccountMeta } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 
@@ -8,6 +8,17 @@
 	let extVersion = $state<string | null>(null);
 	let loginPending = $state<{ provider: 'vk' | 'max'; nonce: string; targetId?: string } | null>(null);
 	let checkingId = $state<string | null>(null);
+
+	// QR-вход VK (без расширения, работает с телефона и любого браузера).
+	let qrDlg: HTMLDialogElement | undefined;
+	let qrLabel = $state('');
+	let qrTargetId = $state<string | undefined>(undefined);
+	let qrSessionId = $state('');
+	let qrDataUrl = $state('');
+	let qrAuthUrl = $state('');
+	let qrStatus = $state<'idle' | 'loading' | 'pending' | 'scanned' | 'confirmed' | 'declined' | 'expired' | 'error'>('idle');
+	let qrMessage = $state('');
+	let qrTimer: ReturnType<typeof setInterval> | null = null;
 
 	let importDlg: HTMLDialogElement | undefined;
 	let impLabel = $state('');
@@ -24,6 +35,82 @@
 		} finally {
 			loading = false;
 		}
+	}
+
+	function stopQRPoll() {
+		if (qrTimer) {
+			clearInterval(qrTimer);
+			qrTimer = null;
+		}
+	}
+
+	async function openVKQR(targetId?: string, initialLabel = '') {
+		stopQRPoll();
+		qrTargetId = targetId;
+		qrLabel = initialLabel;
+		qrSessionId = '';
+		qrDataUrl = '';
+		qrAuthUrl = '';
+		qrStatus = 'loading';
+		qrMessage = 'Запрос QR-кода у VK…';
+		qrDlg?.showModal();
+		await startVKQRSession();
+	}
+
+	async function startVKQRSession() {
+		stopQRPoll();
+		qrStatus = 'loading';
+		qrMessage = 'Запрос QR-кода у VK…';
+		qrDataUrl = '';
+		qrAuthUrl = '';
+		try {
+			const res = await api.vkQRStart({ label: qrLabel.trim() || undefined, targetId: qrTargetId });
+			qrSessionId = res.sessionId;
+			qrDataUrl = res.qrDataUrl;
+			qrAuthUrl = res.authUrl;
+			qrStatus = 'pending';
+			qrMessage = 'Отсканируйте QR-код камерой или в приложении VK';
+			qrTimer = setInterval(() => void pollVKQR(), 2000);
+		} catch (err) {
+			qrStatus = 'error';
+			qrMessage = err instanceof APIError ? err.message : 'Не удалось получить QR-код VK';
+		}
+	}
+
+	async function pollVKQR() {
+		if (!qrSessionId) return;
+		try {
+			const res = await api.vkQRPoll(qrSessionId);
+			qrMessage = res.message || '';
+			if (res.status === 'pending') {
+				qrStatus = 'pending';
+			} else if (res.status === 'scanned') {
+				qrStatus = 'scanned';
+			} else if (res.status === 'confirmed') {
+				stopQRPoll();
+				qrStatus = 'confirmed';
+				const acc = res.account;
+				app.notify(
+					acc
+						? `VK ${acc.id} добавлен (${acc.status === 'ok' ? 'TURN OK' : acc.lastError || acc.status})`
+						: 'Аккаунт VK добавлен'
+				);
+				await load();
+				setTimeout(() => qrDlg?.close(), 700);
+			} else {
+				stopQRPoll();
+				qrStatus = (res.status as typeof qrStatus) || 'error';
+			}
+		} catch (err) {
+			stopQRPoll();
+			qrStatus = 'error';
+			qrMessage = err instanceof APIError ? err.message : 'Ошибка опроса статуса VK';
+		}
+	}
+
+	function closeVKQR() {
+		stopQRPoll();
+		qrDlg?.close();
 	}
 
 	onMount(() => {
@@ -58,6 +145,10 @@
 		window.addEventListener('message', onMsg);
 		window.postMessage({ source: 'keenloom-panel', type: 'ping' }, location.origin);
 		return () => window.removeEventListener('message', onMsg);
+	});
+
+	onDestroy(() => {
+		stopQRPoll();
 	});
 
 	function startExtLogin(provider: 'vk' | 'max', targetId?: string) {
@@ -116,40 +207,57 @@
 <div class="flex flex-col gap-4">
 	<div
 		class="kl-card p-4 flex items-center justify-between flex-wrap gap-3 border"
-		style="background: {extVersion ? 'var(--ok-soft)' : 'var(--accent-soft)'}; border-color: {extVersion ? 'var(--ok)' : 'var(--accent-border)'};"
+		style="background: var(--accent-soft); border-color: var(--accent-border);"
+	>
+		<div>
+			<div class="font-semibold text-sm">Быстрый вход в VK по QR-коду (без расширений)</div>
+			<div class="text-xs mt-0.5" style="color: var(--text-muted);">
+				Отсканируйте QR-код приложением VK на телефоне — токен сохранится в зашифрованное хранилище роутера (AES-256-GCM).
+			</div>
+		</div>
+		<div class="flex items-center gap-2 flex-wrap">
+			<button type="button" class="kl-btn kl-btn-primary" onclick={() => openVKQR()}>
+				Войти в VK по QR-коду
+			</button>
+			<button type="button" class="kl-btn" onclick={() => importDlg?.showModal()}>
+				Импорт JSON / remixsid
+			</button>
+		</div>
+	</div>
+
+	<div
+		class="kl-card p-4 flex items-center justify-between flex-wrap gap-3 border"
+		style="background: {extVersion ? 'var(--ok-soft)' : 'var(--surface)'}; border-color: {extVersion ? 'var(--ok)' : 'var(--border)'};"
 	>
 		<div>
 			<div class="font-semibold text-sm">
 				{#if extVersion}
 					Расширение keenloom подключено (v{extVersion})
 				{:else}
-					Chrome / Edge / Яндекс расширение для входа в VK и MAX
+					Расширение Chrome / Edge / Яндекс (для MAX и резервного входа в VK)
 				{/if}
 			</div>
 			<div class="text-xs mt-0.5" style="color: var(--text-muted);">
 				{#if extVersion}
-					Нажмите для входа — токен передаётся напрямую на этот роутер и шифруется AES-256-GCM.
+					Вход в 1 клик из живой сессии браузера (поддерживает и VK, и MAX).
 				{:else}
-					Скачайте архив (привязан к origin этого роутера), распакуйте и загрузите через chrome://extensions (режим разработчика).
+					Нужно для входа в MAX или если VK запросит капчу при QR-входе. Загружается через chrome://extensions (режим разработчика).
 				{/if}
 			</div>
 		</div>
 		<div class="flex items-center gap-2 flex-wrap">
 			{#if extVersion}
 				<button type="button" class="kl-btn kl-btn-primary" onclick={() => startExtLogin('vk')} disabled={!!loginPending}>
-					+ Войти в VK
+					+ VK (расширение)
 				</button>
 				<button type="button" class="kl-btn kl-btn-primary" onclick={() => startExtLogin('max')} disabled={!!loginPending}>
-					+ Войти в MAX
+					+ MAX (расширение)
 				</button>
 			{:else}
-				<a class="kl-btn kl-btn-primary no-underline" href={extDownloadHref()} download="keenloom-login.zip">
+				<a class="kl-btn no-underline" href={extDownloadHref()} download="keenloom-login.zip">
 					Скачать keenloom-login.zip
 				</a>
 			{/if}
-			<button type="button" class="kl-btn" onclick={() => importDlg?.showModal()}>
-				Импорт JSON / remixsid
-			</button>
 		</div>
 	</div>
 
@@ -163,7 +271,7 @@
 			<div class="p-6 text-xs" style="color: var(--text-muted);">Загрузка…</div>
 		{:else if accounts.length === 0}
 			<div class="p-6 text-xs" style="color: var(--text-muted);">
-				Аккаунтов пока нет. Добавьте VK или MAX через расширение или ручным импортом JSON / remixsid.
+				Аккаунтов пока нет. Нажмите «Войти в VK по QR-коду» сверху (для VK), используйте расширение (для MAX/VK) или ручной импорт.
 			</div>
 		{:else}
 			<div class="divide-y" style="border-color: var(--border);">
@@ -200,7 +308,15 @@
 							>
 								{checkingId === acc.id ? 'Проверка…' : 'Проверить TURN'}
 							</button>
-							{#if extVersion && acc.status !== 'ok'}
+							{#if acc.provider === 'vk' && acc.status !== 'ok'}
+								<button
+									type="button"
+									class="kl-btn kl-btn-primary !py-1 !px-2.5 !text-xs"
+									onclick={() => openVKQR(acc.id, acc.label)}
+								>
+									Обновить по QR
+								</button>
+							{:else if extVersion && acc.status !== 'ok'}
 								<button
 									type="button"
 									class="kl-btn kl-btn-primary !py-1 !px-2.5 !text-xs"
@@ -224,6 +340,60 @@
 		{/if}
 	</div>
 </div>
+
+<dialog
+	bind:this={qrDlg}
+	onclose={stopQRPoll}
+	aria-labelledby="qrTitle"
+	class="p-0 rounded-[10px] border w-[min(420px,calc(100vw-24px))] m-auto"
+	style="background: var(--surface); color: var(--text); border-color: var(--border);"
+>
+	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
+		<h1 id="qrTitle" class="text-base font-bold m-0">Вход в VK по QR-коду</h1>
+		<button type="button" class="kl-btn !py-1 !px-2 !text-xs" onclick={closeVKQR}>Закрыть</button>
+	</div>
+	<div class="p-4 flex flex-col items-center gap-3 text-center">
+		{#if !qrTargetId}
+			<div class="w-full flex flex-col gap-1 text-left">
+				<label for="qrLabelInput" class="text-xs font-semibold">Метка аккаунта (опционально)</label>
+				<input id="qrLabelInput" class="kl-input" type="text" placeholder="Например: Основной VK" bind:value={qrLabel} />
+			</div>
+		{/if}
+
+		{#if qrDataUrl}
+			<div class="p-3 rounded-lg bg-white border" style="border-color: var(--border);">
+				<img src={qrDataUrl} alt="VK QR код для входа" class="w-56 h-56 block" />
+			</div>
+		{:else if qrStatus === 'loading'}
+			<div class="w-56 h-56 rounded-lg border flex items-center justify-center text-xs" style="border-color: var(--border); color: var(--text-muted);">
+				Загрузка QR…
+			</div>
+		{/if}
+
+		<div
+			class="text-xs px-3 py-2 rounded-md w-full"
+			style="
+				background: {qrStatus === 'confirmed' ? 'var(--ok-soft)' : qrStatus === 'scanned' ? 'var(--accent-soft)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err-soft)' : 'var(--surface-2)'};
+				color: {qrStatus === 'confirmed' ? 'var(--ok)' : qrStatus === 'scanned' ? 'var(--accent)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err)' : 'var(--text)'};
+			"
+		>
+			{qrMessage || 'Ожидание…'}
+		</div>
+
+		{#if qrAuthUrl && (qrStatus === 'pending' || qrStatus === 'scanned')}
+			<a href={qrAuthUrl} target="_blank" rel="noopener noreferrer" class="text-xs underline" style="color: var(--accent);">
+				Открыть ссылку подтверждения на этом устройстве
+			</a>
+		{/if}
+
+		<div class="flex justify-end gap-2 w-full pt-1">
+			<button type="button" class="kl-btn" onclick={startVKQRSession} disabled={qrStatus === 'loading'}>
+				Новый QR
+			</button>
+			<button type="button" class="kl-btn" onclick={closeVKQR}>Закрыть</button>
+		</div>
+	</div>
+</dialog>
 
 <dialog
 	bind:this={importDlg}

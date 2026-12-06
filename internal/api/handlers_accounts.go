@@ -3,7 +3,9 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/nikpsov/keenloom/internal/accounts"
@@ -14,11 +16,17 @@ import (
 type AccountHandlers struct {
 	vault  *accounts.Vault
 	broker *turnbroker.Broker
+	vkQR   *turnbroker.VKQRManager
 	sse    *SSEHub
 }
 
 func NewAccountHandlers(vault *accounts.Vault, broker *turnbroker.Broker, sse *SSEHub) *AccountHandlers {
-	return &AccountHandlers{vault: vault, broker: broker, sse: sse}
+	return &AccountHandlers{
+		vault:  vault,
+		broker: broker,
+		vkQR:   turnbroker.NewVKQRManager(nil),
+		sse:    sse,
+	}
 }
 
 func (h *AccountHandlers) List(w http.ResponseWriter, _ *http.Request) {
@@ -167,6 +175,75 @@ func (h *AccountHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	h.sse.Publish("account.deleted", map[string]string{"id": id})
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+func (h *AccountHandlers) VKQRStart(w http.ResponseWriter, r *http.Request) {
+	if h.vault == nil || h.vkQR == nil {
+		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
+		return
+	}
+	var req struct {
+		Label    string `json:"label"`
+		TargetID string `json:"targetId"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+
+	hostname, _ := os.Hostname()
+	devName := "keenloom"
+	if hostname != "" {
+		devName = "keenloom (" + hostname + ")"
+	}
+	res, err := h.vkQR.Start(r.Context(), req.Label, req.TargetID, devName)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "VK_QR_START_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *AccountHandlers) VKQRPoll(w http.ResponseWriter, r *http.Request) {
+	if h.vault == nil || h.broker == nil || h.vkQR == nil {
+		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
+		return
+	}
+	sid := r.PathValue("sid")
+	res, err := h.vkQR.Poll(r.Context(), sid)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "VK_QR_POLL_FAILED")
+		return
+	}
+	if res.Status != "confirmed" {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+
+	label := res.Label
+	if label == "" {
+		if res.UserID > 0 {
+			label = fmt.Sprintf("VK #%d", res.UserID)
+		} else {
+			label = "VK (QR)"
+		}
+	}
+	meta, err := h.vault.Save(res.TargetID, label, accounts.AccountSecret{
+		Transport: "vk",
+		Token:     res.Token,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "ошибка сохранения аккаунта: "+err.Error(), "SAVE_FAILED")
+		return
+	}
+	if checkedMeta, _, cerr := h.broker.CheckAccount(r.Context(), meta.ID); cerr == nil {
+		meta = checkedMeta
+	} else {
+		meta, _ = h.vault.GetMeta(meta.ID)
+	}
+	h.sse.Publish("account.state", meta)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "confirmed",
+		"message": "Аккаунт VK добавлен",
+		"account": meta,
+	})
 }
 
 func (h *AccountHandlers) DownloadExtension(w http.ResponseWriter, r *http.Request) {

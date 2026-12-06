@@ -205,6 +205,15 @@ export const api = {
 			method: 'POST',
 			body: JSON.stringify(payload)
 		}),
+	vkQRStart: (payload?: { label?: string; targetId?: string }) =>
+		request<{ sessionId: string; authUrl: string; authCode?: string; qrDataUrl: string; expiresAt: number }>(
+			'/api/accounts/vk-qr/start',
+			{ method: 'POST', body: JSON.stringify(payload ?? {}) }
+		),
+	vkQRPoll: (sid: string) =>
+		request<{ status: string; message?: string; account?: AccountMeta }>(
+			`/api/accounts/vk-qr/${encodeURIComponent(sid)}`
+		),
 	checkAccount: (id: string) =>
 		request<{ account: AccountMeta; ok: boolean; error?: string; urls?: string[] }>(
 			`/api/accounts/${encodeURIComponent(id)}/check`,
