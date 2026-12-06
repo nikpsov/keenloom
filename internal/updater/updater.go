@@ -6,12 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -21,7 +23,12 @@ import (
 
 type UpdateInfo struct {
 	CurrentVersion  string `json:"currentVersion"`
+	CurrentCommit   string `json:"currentCommit,omitempty"`
 	LatestVersion   string `json:"latestVersion"`
+	LatestCommit    string `json:"latestCommit,omitempty"`
+	BuiltAt         string `json:"builtAt,omitempty"`
+	Branch          string `json:"branch"`
+	Source          string `json:"source"` // "feed" | "branch"
 	Arch            string `json:"arch"`
 	UpdateAvailable bool   `json:"updateAvailable"`
 	Filename        string `json:"filename,omitempty"`
@@ -30,9 +37,39 @@ type UpdateInfo struct {
 	DownloadURL     string `json:"downloadUrl,omitempty"`
 }
 
+type BranchInfo struct {
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Tag         string `json:"tag,omitempty"`
+	Commit      string `json:"commit,omitempty"`
+	Source      string `json:"source"` // "feed" | "branch"
+	HasBuild    bool   `json:"hasBuild"`
+	IsDefault   bool   `json:"isDefault,omitempty"`
+	Version     string `json:"version,omitempty"`
+	PublishedAt string `json:"publishedAt,omitempty"`
+}
+
+type BranchPackage struct {
+	Filename string `json:"filename"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
+}
+
+type BranchManifest struct {
+	Branch   string                   `json:"branch"`
+	Slug     string                   `json:"slug"`
+	Tag      string                   `json:"tag"`
+	Version  string                   `json:"version"`
+	Commit   string                   `json:"commit"`
+	BuiltAt  string                   `json:"builtAt"`
+	Packages map[string]BranchPackage `json:"packages"`
+}
+
 type Updater struct {
-	arch       string
-	httpClient *http.Client
+	arch          string
+	httpClient    *http.Client
+	githubAPIBase string
+	githubBase    string
 }
 
 func NewUpdater(arch string, httpClient *http.Client) *Updater {
@@ -42,10 +79,68 @@ func NewUpdater(arch string, httpClient *http.Client) *Updater {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 2 * time.Minute}
 	}
-	return &Updater{arch: arch, httpClient: httpClient}
+	return &Updater{
+		arch:          arch,
+		httpClient:    httpClient,
+		githubAPIBase: "https://api.github.com",
+		githubBase:    "https://github.com",
+	}
 }
 
-// Check читает <feedURL>/<arch>/Packages.gz и определяет, есть ли новая версия keenloom.
+// WithGitHubBases позволяет переопределить URL GitHub в тестах.
+func (u *Updater) WithGitHubBases(apiBase, webBase string) *Updater {
+	if apiBase != "" {
+		u.githubAPIBase = strings.TrimRight(apiBase, "/")
+	}
+	if webBase != "" {
+		u.githubBase = strings.TrimRight(webBase, "/")
+	}
+	return u
+}
+
+// BranchSlug преобразует имя ветки GitHub в безопасный суффикс тега (совпадает с branch-build.yml).
+func BranchSlug(branch string) string {
+	s := strings.ToLower(strings.TrimSpace(branch))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	prevDash := false
+	for _, r := range s {
+		ok := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-'
+		if ok {
+			if r == '-' {
+				if prevDash {
+					continue
+				}
+				prevDash = true
+			} else {
+				prevDash = false
+			}
+			b.WriteRune(r)
+		} else {
+			if !prevDash {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+	}
+	slug := strings.Trim(b.String(), "-.")
+	if len(slug) > 40 {
+		slug = strings.TrimRight(slug[:40], "-.")
+	}
+	return slug
+}
+
+func shortCommit(c string) string {
+	c = strings.TrimSpace(c)
+	if len(c) > 7 {
+		return c[:7]
+	}
+	return c
+}
+
+// Check читает <feedURL>/<arch>/Packages.gz и определяет, есть ли новая версия keenloom (стабильная ветка main).
 func (u *Updater) Check(ctx context.Context, feedURL string) (UpdateInfo, error) {
 	base := strings.TrimRight(strings.TrimSpace(feedURL), "/")
 	idxURL := fmt.Sprintf("%s/%s/Packages.gz", base, u.arch)
@@ -54,6 +149,7 @@ func (u *Updater) Check(ctx context.Context, feedURL string) (UpdateInfo, error)
 	if err != nil {
 		return UpdateInfo{}, err
 	}
+	req.Header.Set("User-Agent", "keenloom/"+version.Version)
 	resp, err := u.httpClient.Do(req)
 	if err != nil {
 		return UpdateInfo{}, fmt.Errorf("fetch %s: %w", idxURL, err)
@@ -76,7 +172,10 @@ func (u *Updater) Check(ctx context.Context, feedURL string) (UpdateInfo, error)
 
 	info := UpdateInfo{
 		CurrentVersion:  version.Version,
+		CurrentCommit:   shortCommit(version.Commit),
 		LatestVersion:   pkg.Version,
+		Branch:          "main",
+		Source:          "feed",
 		Arch:            u.arch,
 		UpdateAvailable: pkg.Version != "" && pkg.Version != version.Version,
 		Filename:        pkg.Filename,
@@ -85,6 +184,180 @@ func (u *Updater) Check(ctx context.Context, feedURL string) (UpdateInfo, error)
 		DownloadURL:     fmt.Sprintf("%s/%s/%s", base, u.arch, pkg.Filename),
 	}
 	return info, nil
+}
+
+// CheckBranch проверяет обновление либо со стабильного OPKG-фида ("" / "main"),
+// либо с pre-release сборки конкретной ветки GitHub (branch-<slug>/branch-manifest.json).
+func (u *Updater) CheckBranch(ctx context.Context, feedURL, repo, branch string) (UpdateInfo, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" || branch == "main" {
+		return u.Check(ctx, feedURL)
+	}
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		repo = "nikpsov/keenloom"
+	}
+	slug := BranchSlug(branch)
+	if slug == "" {
+		return UpdateInfo{}, fmt.Errorf("некорректное имя ветки %q", branch)
+	}
+	tag := "branch-" + slug
+	manifestURL := fmt.Sprintf("%s/%s/releases/download/%s/branch-manifest.json", u.githubBase, repo, tag)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
+	if err != nil {
+		return UpdateInfo{}, err
+	}
+	req.Header.Set("User-Agent", "keenloom/"+version.Version)
+	resp, err := u.httpClient.Do(req)
+	if err != nil {
+		return UpdateInfo{}, fmt.Errorf("fetch %s: %w", manifestURL, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return UpdateInfo{}, fmt.Errorf("для ветки %q ещё нет собранного пакета (тег %s). Дождитесь завершения GitHub Actions Branch Build или запустите его вручную", branch, tag)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return UpdateInfo{}, fmt.Errorf("branch-manifest.json HTTP %d", resp.StatusCode)
+	}
+
+	var manifest BranchManifest
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&manifest); err != nil {
+		return UpdateInfo{}, fmt.Errorf("parse branch-manifest.json: %w", err)
+	}
+	pkg, ok := manifest.Packages[u.arch]
+	if !ok || pkg.Filename == "" || pkg.SHA256 == "" {
+		return UpdateInfo{}, fmt.Errorf("в сборке ветки %q отсутствует пакет для архитектуры %s", branch, u.arch)
+	}
+
+	curCommit := shortCommit(version.Commit)
+	latCommit := shortCommit(manifest.Commit)
+	commitDiffers := curCommit != "" && curCommit != "none" && latCommit != "" && curCommit != latCommit
+	updateAvail := (manifest.Version != "" && manifest.Version != version.Version) || commitDiffers
+
+	return UpdateInfo{
+		CurrentVersion:  version.Version,
+		CurrentCommit:   curCommit,
+		LatestVersion:   manifest.Version,
+		LatestCommit:    latCommit,
+		BuiltAt:         manifest.BuiltAt,
+		Branch:          branch,
+		Source:          "branch",
+		Arch:            u.arch,
+		UpdateAvailable: updateAvail,
+		Filename:        pkg.Filename,
+		Size:            pkg.Size,
+		SHA256:          pkg.SHA256,
+		DownloadURL:     fmt.Sprintf("%s/%s/releases/download/%s/%s", u.githubBase, repo, tag, pkg.Filename),
+	}, nil
+}
+
+// ListBranches возвращает список существующих веток GitHub-репозитория и отмечает те, для которых уже есть готовая сборка branch-<slug>.
+func (u *Updater) ListBranches(ctx context.Context, repo string) ([]BranchInfo, error) {
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		repo = "nikpsov/keenloom"
+	}
+
+	type ghBranch struct {
+		Name   string `json:"name"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	var rawBranches []ghBranch
+	if err := u.fetchGitHubJSON(ctx, fmt.Sprintf("%s/repos/%s/branches?per_page=100", u.githubAPIBase, repo), &rawBranches); err != nil {
+		return nil, err
+	}
+
+	type ghRelease struct {
+		TagName     string `json:"tag_name"`
+		Name        string `json:"name"`
+		PublishedAt string `json:"published_at"`
+	}
+	var rawReleases []ghRelease
+	// Best-effort: если список релизов не доступен (например rate limit), ветки всё равно вернём.
+	_ = u.fetchGitHubJSON(ctx, fmt.Sprintf("%s/repos/%s/releases?per_page=50", u.githubAPIBase, repo), &rawReleases)
+
+	relByTag := make(map[string]ghRelease, len(rawReleases))
+	for _, r := range rawReleases {
+		relByTag[r.TagName] = r
+	}
+
+	out := make([]BranchInfo, 0, len(rawBranches))
+	for _, b := range rawBranches {
+		name := strings.TrimSpace(b.Name)
+		if name == "" || name == "gh-pages" {
+			continue
+		}
+		slug := BranchSlug(name)
+		if name == "main" {
+			out = append(out, BranchInfo{
+				Name:      "main",
+				Slug:      "main",
+				Commit:    shortCommit(b.Commit.SHA),
+				Source:    "feed",
+				HasBuild:  true,
+				IsDefault: true,
+			})
+			continue
+		}
+		tag := "branch-" + slug
+		bi := BranchInfo{
+			Name:   name,
+			Slug:   slug,
+			Tag:    tag,
+			Commit: shortCommit(b.Commit.SHA),
+			Source: "branch",
+		}
+		if rel, ok := relByTag[tag]; ok {
+			bi.HasBuild = true
+			bi.Version = rel.Name
+			bi.PublishedAt = rel.PublishedAt
+		}
+		out = append(out, bi)
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		rank := func(b BranchInfo) int {
+			if b.Name == "main" {
+				return 0
+			}
+			if b.Name == "dev" {
+				return 1
+			}
+			if b.HasBuild {
+				return 2
+			}
+			return 3
+		}
+		ri, rj := rank(out[i]), rank(out[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].Name < out[j].Name
+	})
+
+	return out, nil
+}
+
+func (u *Updater) fetchGitHubJSON(ctx context.Context, rawURL string, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "keenloom/"+version.Version)
+	resp, err := u.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("github api %s: %w", rawURL, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GitHub API HTTP %d", resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(dst)
 }
 
 // DownloadAndApply скачивает .ipk в /tmp, сверяет SHA-256 и запускает detached opkg install.
@@ -96,6 +369,7 @@ func (u *Updater) DownloadAndApply(ctx context.Context, info UpdateInfo) error {
 	if err != nil {
 		return err
 	}
+	req.Header.Set("User-Agent", "keenloom/"+version.Version)
 	resp, err := u.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("download ipk: %w", err)
@@ -124,8 +398,8 @@ func (u *Updater) DownloadAndApply(ctx context.Context, info UpdateInfo) error {
 		return fmt.Errorf("SHA-256 mismatch: got %s want %s", gotSHA, info.SHA256)
 	}
 
-	// Запускаем detached скрипт, т.к. opkg install остановит текущий процесс keenloom.
-	script := `sleep 1; /opt/bin/opkg install --force-reinstall /tmp/keenloom-update.ipk >/tmp/keenloom-upgrade.log 2>&1; rm -f /tmp/keenloom-update.ipk`
+	// Запускаем detached скрипт с --force-downgrade, чтобы можно было свободно откатываться между ветками (dev <-> main).
+	script := `sleep 1; /opt/bin/opkg install --force-reinstall --force-downgrade /tmp/keenloom-update.ipk >/tmp/keenloom-upgrade.log 2>&1; rm -f /tmp/keenloom-update.ipk`
 	cmd := exec.Command("/bin/sh", "-c", script+" </dev/null >/dev/null 2>&1 &")
 	return cmd.Start()
 }

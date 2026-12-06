@@ -48,6 +48,7 @@ export interface SystemInfo {
 	hooksInstalled: boolean;
 	exits: ExitDescriptor[] | null;
 	listenPort: number;
+	updateBranch?: string;
 }
 
 export interface AccountMeta {
@@ -125,10 +126,35 @@ export interface DecodedLink {
 
 export interface UpdateInfo {
 	currentVersion: string;
+	currentCommit?: string;
 	latestVersion: string;
+	latestCommit?: string;
+	builtAt?: string;
+	branch: string;
+	source: 'feed' | 'branch';
 	arch: string;
 	updateAvailable: boolean;
+	filename?: string;
 	size?: number;
+	sha256?: string;
+}
+
+export interface BranchInfo {
+	name: string;
+	slug: string;
+	tag?: string;
+	commit?: string;
+	source: 'feed' | 'branch';
+	hasBuild: boolean;
+	isDefault?: boolean;
+	version?: string;
+	publishedAt?: string;
+}
+
+export interface UpdateBranchesResponse {
+	repo: string;
+	activeBranch: string;
+	branches: BranchInfo[];
 }
 
 export interface PolicyInfo {
@@ -142,6 +168,8 @@ export interface Settings {
 	feedUrl: string;
 	coresManifestUrl: string;
 	updateViaExit: string;
+	updateBranch?: string;
+	githubRepo?: string;
 }
 
 export interface ServerSuggestion {
@@ -286,6 +314,19 @@ export const api = {
 		request<{ link: string; qrDataUrl?: string }>(
 			`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}/link`
 		),
-	checkSelfUpdate: () => request<UpdateInfo>('/api/system/update'),
-	applySelfUpdate: () => request<{ updated: boolean; version?: string; message: string }>('/api/system/update/apply', { method: 'POST' })
+	listUpdateBranches: () => request<UpdateBranchesResponse>('/api/system/update/branches'),
+	checkSelfUpdate: (branch?: string) =>
+		request<UpdateInfo>(
+			branch ? `/api/system/update?branch=${encodeURIComponent(branch)}` : '/api/system/update'
+		),
+	applySelfUpdate: (opts?: { branch?: string; force?: boolean; saveBranch?: boolean }) =>
+		request<{ updated: boolean; version?: string; branch?: string; message: string }>(
+			'/api/system/update/apply',
+			{
+				method: 'POST',
+				body: JSON.stringify(opts ?? {})
+			}
+		),
+	restartService: () =>
+		request<{ restarting: boolean; message: string }>('/api/system/restart', { method: 'POST' })
 };

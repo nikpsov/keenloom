@@ -5,6 +5,13 @@ export interface ToastItem {
 	text: string;
 }
 
+export interface NavCounts {
+	clients: number | null;
+	servers: number | null;
+	accounts: number | null;
+	coreUpdates: number | null;
+}
+
 function createAppStore() {
 	let authReady = $state(false);
 	let auth = $state<AuthStatus>({ authenticated: false });
@@ -12,6 +19,12 @@ function createAppStore() {
 	let settings = $state<Settings | null>(null);
 	let sseConnected = $state(false);
 	let toasts = $state<ToastItem[]>([]);
+	let counts = $state<NavCounts>({
+		clients: null,
+		servers: null,
+		accounts: null,
+		coreUpdates: null
+	});
 
 	let es: EventSource | null = null;
 	let toastSeq = 0;
@@ -46,10 +59,36 @@ function createAppStore() {
 				// ignore malformed event
 			}
 		});
+		src.addEventListener('instance.state', () => {
+			void refreshCounts();
+		});
 		src.onerror = () => {
 			sseConnected = false;
 		};
 		es = src;
+	}
+
+	async function refreshCounts() {
+		if (!auth.authenticated) return;
+		try {
+			const [insts, accs, cores] = await Promise.all([
+				api.listInstances().catch(() => null),
+				api.listAccounts().catch(() => null),
+				api.listCores().catch(() => null)
+			]);
+			if (insts) {
+				counts.clients = insts.filter((x) => x.role === 'client').length;
+				counts.servers = insts.filter((x) => x.role === 'server').length;
+			}
+			if (accs) {
+				counts.accounts = accs.length;
+			}
+			if (cores) {
+				counts.coreUpdates = cores.filter((c) => c.updateAvailable).length;
+			}
+		} catch {
+			// ignore background badge refresh errors
+		}
 	}
 
 	async function loadAuthedData() {
@@ -57,6 +96,7 @@ function createAppStore() {
 		systemInfo = info;
 		settings = cfg;
 		connectSSE();
+		void refreshCounts();
 	}
 
 	async function bootstrap() {
@@ -88,6 +128,7 @@ function createAppStore() {
 		auth = { authenticated: false };
 		systemInfo = null;
 		settings = null;
+		counts = { clients: null, servers: null, accounts: null, coreUpdates: null };
 	}
 
 	async function refreshSystemInfo() {
@@ -117,10 +158,14 @@ function createAppStore() {
 		get toasts() {
 			return toasts;
 		},
+		get counts() {
+			return counts;
+		},
 		bootstrap,
 		login,
 		logout,
 		refreshSystemInfo,
+		refreshCounts,
 		notify,
 		disconnectSSE
 	};

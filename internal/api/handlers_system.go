@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"time"
@@ -104,6 +105,7 @@ func (h *SystemHandlers) Info(w http.ResponseWriter, r *http.Request) {
 		"hooksInstalled": h.hooksInstalled,
 		"exits":          exits,
 		"listenPort":     h.settings.Get().ListenPort,
+		"updateBranch":   h.settings.Get().UpdateBranch,
 	})
 }
 
@@ -273,6 +275,8 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		FeedURL          *string `json:"feedUrl"`
 		CoresManifestURL *string `json:"coresManifestUrl"`
 		UpdateViaExit    *string `json:"updateViaExit"`
+		UpdateBranch     *string `json:"updateBranch"`
+		GitHubRepo       *string `json:"githubRepo"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&patch); err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный JSON настроек", "BAD_REQUEST")
@@ -293,6 +297,12 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		if patch.UpdateViaExit != nil {
 			s.UpdateViaExit = *patch.UpdateViaExit
 		}
+		if patch.UpdateBranch != nil {
+			s.UpdateBranch = *patch.UpdateBranch
+		}
+		if patch.GitHubRepo != nil {
+			s.GitHubRepo = *patch.GitHubRepo
+		}
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "VALIDATION_ERROR")
@@ -306,12 +316,39 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *SystemHandlers) ListUpdateBranches(w http.ResponseWriter, r *http.Request) {
+	if h.updater == nil {
+		writeError(w, http.StatusServiceUnavailable, "updater не инициализирован", "UNAVAILABLE")
+		return
+	}
+	cfg := h.settings.Get()
+	branches, err := h.updater.ListBranches(r.Context(), cfg.GitHubRepo)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "BRANCHES_FETCH_FAILED")
+		return
+	}
+	activeBranch := strings.TrimSpace(cfg.UpdateBranch)
+	if activeBranch == "" {
+		activeBranch = "main"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"repo":         cfg.GitHubRepo,
+		"activeBranch": activeBranch,
+		"branches":     branches,
+	})
+}
+
 func (h *SystemHandlers) CheckUpdate(w http.ResponseWriter, r *http.Request) {
 	if h.updater == nil {
 		writeError(w, http.StatusServiceUnavailable, "updater не инициализирован", "UNAVAILABLE")
 		return
 	}
-	info, err := h.updater.Check(r.Context(), h.settings.Get().FeedURL)
+	cfg := h.settings.Get()
+	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
+	if branch == "" {
+		branch = cfg.UpdateBranch
+	}
+	info, err := h.updater.CheckBranch(r.Context(), cfg.FeedURL, cfg.GitHubRepo, branch)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error(), "UPDATE_CHECK_FAILED")
 		return
@@ -324,12 +361,43 @@ func (h *SystemHandlers) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "updater не инициализирован", "UNAVAILABLE")
 		return
 	}
-	info, err := h.updater.Check(r.Context(), h.settings.Get().FeedURL)
+	var req struct {
+		Branch     string `json:"branch"`
+		Force      bool   `json:"force"`
+		SaveBranch *bool  `json:"saveBranch"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+	}
+
+	cfg := h.settings.Get()
+	branch := strings.TrimSpace(req.Branch)
+	if branch == "" {
+		branch = cfg.UpdateBranch
+	}
+
+	info, err := h.updater.CheckBranch(r.Context(), cfg.FeedURL, cfg.GitHubRepo, branch)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error(), "UPDATE_CHECK_FAILED")
 		return
 	}
-	if !info.UpdateAvailable {
+
+	wantSave := req.SaveBranch == nil || *req.SaveBranch
+	if wantSave && req.Branch != "" {
+		norm := branch
+		if norm == "main" {
+			norm = ""
+		}
+		if norm != cfg.UpdateBranch {
+			if updated, uerr := h.settings.Update(func(s *config.Settings) {
+				s.UpdateBranch = norm
+			}); uerr == nil {
+				h.sse.Publish("settings.updated", updated)
+			}
+		}
+	}
+
+	if !info.UpdateAvailable && !req.Force {
 		writeJSON(w, http.StatusOK, map[string]any{"updated": false, "message": "установлена актуальная версия"})
 		return
 	}
@@ -340,6 +408,24 @@ func (h *SystemHandlers) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"updated": true,
 		"version": info.LatestVersion,
+		"branch":  info.Branch,
 		"message": "обновление запущено, панель перезапустится через несколько секунд",
+	})
+}
+
+func (h *SystemHandlers) RestartService(w http.ResponseWriter, _ *http.Request) {
+	const initScript = "/opt/etc/init.d/S99keenloom"
+	if _, err := os.Stat(initScript); err != nil {
+		writeError(w, http.StatusNotImplemented, "init-скрипт S99keenloom не найден (режим разработки)", "NOT_AVAILABLE")
+		return
+	}
+	cmd := exec.Command("/bin/sh", "-c", "sleep 1; "+initScript+" restart </dev/null >/dev/null 2>&1 &")
+	if err := cmd.Start(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error(), "RESTART_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"restarting": true,
+		"message":    "перезапуск службы keenloom запущен",
 	})
 }
