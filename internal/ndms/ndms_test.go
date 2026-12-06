@@ -1,0 +1,159 @@
+package ndms
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseNDMCVersionAndComponentsXML(t *testing.T) {
+	rawNDMC := "\x1b[Krelease: 5.02.A.11.0-1\nmodel: NC-1812\narch: aarch64\ncomponents: base,opkg,\nwireguard\nndm:\nrelease: 9.99.ignored\n"
+	info := ParseNDMCVersion(rawNDMC)
+	if info.Release != "5.02.A.11.0-1" || info.Major != 5 || info.Minor != 2 {
+		t.Fatalf("unexpected version: %+v", info)
+	}
+	if info.NormalizedModel != "KN-1812" {
+		t.Fatalf("expected normalized KN-1812, got %q", info.NormalizedModel)
+	}
+	if !info.SupportsOpkgTun || !info.SupportsRCIToken {
+		t.Fatalf("expected OS 5.02 feature flags true: %+v", info)
+	}
+	if len(info.Components) != 3 {
+		t.Fatalf("expected 3 merged components, got %v", info.Components)
+	}
+
+	xmlData := []byte(`<components model="KN-1713" version="4.03.C.0.0-1"><component><name>opkg</name></component></components>`)
+	info4, err := ParseComponentsXML(xmlData)
+	if err != nil {
+		t.Fatalf("ParseComponentsXML: %v", err)
+	}
+	if info4.Major != 4 || info4.SupportsOpkgTun || info4.SupportsRCIToken {
+		t.Fatalf("unexpected OS 4.x flags: %+v", info4)
+	}
+}
+
+func TestRecursiveRCIErrorCheck(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr bool
+	}{
+		{"ok object", `{"status":"ok"}`, false},
+		{"top-level error", `{"status":"error","message":"unable to find interface"}`, true},
+		{"nested status array error", `[{"interface":{"OpkgTun0":{"status":[{"status":"error","message":"index 17 is too large"}]}}}]`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkRCIError([]byte(tc.raw))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("got err=%v wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestOpkgTunAllocateAndLifecycle(t *testing.T) {
+	ifaces := map[string]map[string]any{
+		"OpkgTun0": {"description": "awg-manager"},
+		"OpkgTun1": {"description": "other-tool"},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/rci/show/interface/":
+			_ = json.NewEncoder(w).Encode(ifaces)
+		case r.Method == http.MethodPost && r.URL.Path == "/rci/":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if ifaceMap, ok := body["interface"].(map[string]any); ok {
+				for name, cfg := range ifaceMap {
+					m, _ := cfg.(map[string]any)
+					if no, _ := m["no"].(bool); no {
+						delete(ifaces, name)
+					} else {
+						ifaces[name] = m
+					}
+				}
+			}
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	rci := NewClient(ClientOptions{BaseURL: srv.URL + "/rci"})
+	mgr := NewOpkgTunManager(rci, func(k string) bool { return k == "opkgtun2" })
+
+	free, err := mgr.AllocateFree(context.Background(), "mipsel-3.4", nil)
+	if err != nil {
+		t.Fatalf("AllocateFree: %v", err)
+	}
+	// OpkgTun0,1 в NDMS; opkgtun2 занят процессом -> должен выдать OpkgTun3!
+	if free != "OpkgTun3" {
+		t.Fatalf("expected OpkgTun3, got %s", free)
+	}
+
+	err = mgr.EnsureUp(context.Background(), OpkgTunSpec{
+		Name:        free,
+		Description: "KL: test",
+		IP:          "10.75.0.2",
+		Mask:        "255.255.255.255",
+		MTU:         1300,
+		Public:      true,
+		IPGlobal:    true,
+		PermitAll:   true,
+		Policies:    []string{"Policy0"},
+	})
+	if err != nil {
+		t.Fatalf("EnsureUp: %v", err)
+	}
+	if _, ok := ifaces["OpkgTun3"]; !ok {
+		t.Fatalf("expected OpkgTun3 created")
+	}
+
+	if err := mgr.SafeDelete(context.Background(), "OpkgTun3"); err != nil {
+		t.Fatalf("SafeDelete: %v", err)
+	}
+	if _, ok := ifaces["OpkgTun3"]; ok {
+		t.Fatalf("expected OpkgTun3 deleted")
+	}
+}
+
+func TestSpoolReaderDrainAndRotate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ndm-hooks")
+	line := "type=iflayerchanged&id=PPPoE0&system_name=ppp0&layer=ipv4&level=running&address=1.2.3.4&t=123.45\n"
+	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sr := NewSpoolReader(path)
+	evs, err := sr.Drain()
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("Drain: evs=%v err=%v", evs, err)
+	}
+	if evs[0].ID != "PPPoE0" || evs[0].Level != "running" {
+		t.Fatalf("unexpected event: %+v", evs[0])
+	}
+
+	// Допишем > 256 KiB и проверим ротацию через rename.
+	big := strings.Repeat(line, (spoolCap/len(line))+5)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(big)
+	_ = f.Close()
+
+	evs2, err := sr.Drain()
+	if err != nil || len(evs2) < 1000 {
+		t.Fatalf("Drain big: count=%d err=%v", len(evs2), err)
+	}
+	if _, err := os.Stat(path + ".1"); err != nil {
+		t.Fatalf("expected rotated spool file %s.1: %v", path, err)
+	}
+}

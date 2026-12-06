@@ -5,6 +5,30 @@ export interface AuthStatus {
 	devMode?: boolean;
 }
 
+export interface RouterInfo {
+	release: string;
+	major: number;
+	minor: number;
+	model: string;
+	normalizedModel: string;
+	arch: string;
+	supportsOpkgTun: boolean;
+	supportsRCIToken: boolean;
+	transportMode: string;
+}
+
+export interface ExitDescriptor {
+	instanceId: string;
+	name: string;
+	engine: string;
+	kind: string;
+	kernelIface: string;
+	ndmsIface: string;
+	localAddr: string;
+	mtu: number;
+	state: string;
+}
+
 export interface SystemInfo {
 	version: string;
 	commit: string;
@@ -17,7 +41,11 @@ export interface SystemInfo {
 	memFreeMB: number;
 	appAllocMB: number;
 	ndmsReady: boolean;
-	ndmsNote: string;
+	osSupported: boolean;
+	router: RouterInfo;
+	opkgTunMax: number;
+	hooksInstalled: boolean;
+	exits: ExitDescriptor[] | null;
 	listenPort: number;
 }
 

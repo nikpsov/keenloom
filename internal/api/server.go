@@ -5,6 +5,8 @@ import (
 
 	"github.com/nikpsov/keenloom/internal/auth"
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/exitreg"
+	"github.com/nikpsov/keenloom/internal/ndms"
 )
 
 type ServerConfig struct {
@@ -13,6 +15,10 @@ type ServerConfig struct {
 	RouterLimiterFile string
 	DevNoAuth         bool
 	MemInfoFn         func() (totalMB, freeMB int)
+	NDMS              *ndms.Client
+	OpkgTun           *ndms.OpkgTunManager
+	Exits             *exitreg.Registry
+	HooksInstalled    bool
 }
 
 type Server struct {
@@ -25,10 +31,11 @@ func NewServer(cfg ServerConfig) *Server {
 	sessions := auth.NewSessionStore(auth.DefaultSessionTTL)
 	sse := NewSSEHub()
 	authH := NewAuthHandlers(cfg.Authenticator, sessions, cfg.RouterLimiterFile, cfg.DevNoAuth)
-	sysH := NewSystemHandlers(cfg.Settings, sse, cfg.MemInfoFn)
+	sysH := NewSystemHandlers(cfg.Settings, sse, cfg.NDMS, cfg.OpkgTun, cfg.Exits, cfg.HooksInstalled, cfg.MemInfoFn)
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/system/info", sysH.Info)
+	protected.HandleFunc("GET /api/ndms/policies", sysH.Policies)
 	protected.HandleFunc("GET /api/settings", sysH.GetSettings)
 	protected.HandleFunc("PATCH /api/settings", sysH.PatchSettings)
 	protected.Handle("GET /api/events", sse)

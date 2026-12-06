@@ -8,26 +8,44 @@ import (
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/exitreg"
+	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/version"
 )
 
 type SystemHandlers struct {
-	settings  *config.SettingsStore
-	sse       *SSEHub
-	startedAt time.Time
-	memInfoFn func() (totalMB, freeMB int)
+	settings       *config.SettingsStore
+	sse            *SSEHub
+	ndmsClient     *ndms.Client
+	opkgTun        *ndms.OpkgTunManager
+	exits          *exitreg.Registry
+	hooksInstalled bool
+	startedAt      time.Time
+	memInfoFn      func() (totalMB, freeMB int)
 }
 
-func NewSystemHandlers(settings *config.SettingsStore, sse *SSEHub, memInfoFn func() (int, int)) *SystemHandlers {
+func NewSystemHandlers(
+	settings *config.SettingsStore,
+	sse *SSEHub,
+	ndmsClient *ndms.Client,
+	opkgTun *ndms.OpkgTunManager,
+	exits *exitreg.Registry,
+	hooksInstalled bool,
+	memInfoFn func() (int, int),
+) *SystemHandlers {
 	return &SystemHandlers{
-		settings:  settings,
-		sse:       sse,
-		startedAt: time.Now(),
-		memInfoFn: memInfoFn,
+		settings:       settings,
+		sse:            sse,
+		ndmsClient:     ndmsClient,
+		opkgTun:        opkgTun,
+		exits:          exits,
+		hooksInstalled: hooksInstalled,
+		startedAt:      time.Now(),
+		memInfoFn:      memInfoFn,
 	}
 }
 
-func (h *SystemHandlers) Info(w http.ResponseWriter, _ *http.Request) {
+func (h *SystemHandlers) Info(w http.ResponseWriter, r *http.Request) {
 	hostname, _ := os.Hostname()
 	var totalMB, freeMB int
 	if h.memInfoFn != nil {
@@ -36,20 +54,67 @@ func (h *SystemHandlers) Info(w http.ResponseWriter, _ *http.Request) {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 
+	var routerInfo ndms.RouterInfo
+	ndmsReady := false
+	if h.ndmsClient != nil {
+		if cached, ok := h.ndmsClient.CachedInfo(); ok {
+			routerInfo = cached
+		} else {
+			routerInfo = h.ndmsClient.DetectRouter(r.Context())
+		}
+		ndmsReady = routerInfo.TransportMode != "" && routerInfo.TransportMode != "unavailable"
+	}
+
+	arch := routerInfo.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+
+	var exits []exitreg.ExitDescriptor
+	if h.exits != nil {
+		exits = h.exits.List()
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":     version.Version,
-		"commit":      version.Commit,
-		"buildDate":   version.BuildDate,
-		"hostname":    hostname,
-		"goArch":      runtime.GOARCH,
-		"goOS":        runtime.GOOS,
-		"uptimeSec":   int64(time.Since(h.startedAt).Seconds()),
-		"memTotalMB":  totalMB,
-		"memFreeMB":   freeMB,
-		"appAllocMB":  int(m.Sys / (1024 * 1024)),
-		"ndmsReady":   false,
-		"ndmsNote":    "Интеграция NDMS RCI/OpkgTun подключается на Этапе 1",
-		"listenPort":  h.settings.Get().ListenPort,
+		"version":        version.Version,
+		"commit":         version.Commit,
+		"buildDate":      version.BuildDate,
+		"hostname":       hostname,
+		"goArch":         runtime.GOARCH,
+		"goOS":           runtime.GOOS,
+		"uptimeSec":      int64(time.Since(h.startedAt).Seconds()),
+		"memTotalMB":     totalMB,
+		"memFreeMB":      freeMB,
+		"appAllocMB":     int(m.Sys / (1024 * 1024)),
+		"ndmsReady":      ndmsReady,
+		"osSupported":    !ndmsReady || routerInfo.SupportsOpkgTun,
+		"router":         routerInfo,
+		"opkgTunMax":     ndms.MaxOpkgTunIndex(arch) + 1,
+		"hooksInstalled": h.hooksInstalled,
+		"exits":          exits,
+		"listenPort":     h.settings.Get().ListenPort,
+	})
+}
+
+func (h *SystemHandlers) Policies(w http.ResponseWriter, r *http.Request) {
+	if h.opkgTun == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"policies": []ndms.PolicyInfo{},
+			"wans":     []ndms.WANInfo{},
+		})
+		return
+	}
+	policies, err := h.opkgTun.ListPolicies(r.Context())
+	if err != nil {
+		policies = []ndms.PolicyInfo{}
+	}
+	wans, err := h.opkgTun.ListWANs(r.Context())
+	if err != nil {
+		wans = []ndms.WANInfo{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"policies": policies,
+		"wans":     wans,
 	})
 }
 

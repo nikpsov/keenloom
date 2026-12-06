@@ -9,12 +9,17 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/api"
 	"github.com/nikpsov/keenloom/internal/auth"
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/exitreg"
+	"github.com/nikpsov/keenloom/internal/ndms"
+	"github.com/nikpsov/keenloom/internal/netctrl"
 	"github.com/nikpsov/keenloom/internal/version"
 )
 
@@ -54,6 +59,39 @@ func main() {
 		log.Fatalf("[keenloom] load settings: %v", err)
 	}
 
+	rootCtx, cancelRoot := context.WithCancel(context.Background())
+	defer cancelRoot()
+
+	rci := ndms.NewClient(ndms.ClientOptions{
+		TokenFile: paths.RCITokenFile(),
+	})
+	routerInfo := rci.DetectRouter(rootCtx)
+	if routerInfo.Release != "" {
+		log.Printf("[keenloom] router=%s (%s) os=%s transport=%s opkgtun=%v",
+			routerInfo.Model, routerInfo.NormalizedModel, routerInfo.Release, routerInfo.TransportMode, routerInfo.SupportsOpkgTun)
+		if !routerInfo.SupportsOpkgTun {
+			log.Printf("[keenloom] WARNING: обнаружена KeeneticOS %s; текущая версия поддерживает KeeneticOS 5.x", routerInfo.Release)
+		}
+	}
+
+	opkgMgr := ndms.NewOpkgTunManager(rci, netctrl.IsTUNHeld)
+
+	hooksInstalled := false
+	spoolPath := filepath.Join(paths.HooksDir(), "ndm-hooks")
+	if runtime.GOOS == "linux" {
+		if err := os.MkdirAll(paths.HooksDir(), 0o755); err == nil {
+			if err := ndms.InstallHooks(spoolPath); err == nil {
+				hooksInstalled = true
+				spool := ndms.NewSpoolReader(spoolPath)
+				go spool.Watch(rootCtx, func(ev ndms.Event) {
+					log.Printf("[ndm-hook] type=%s id=%s layer=%s level=%s", ev.Type, ev.ID, ev.Layer, ev.Level)
+				})
+			}
+		}
+	}
+
+	exits := exitreg.NewRegistry(nil)
+
 	listenAddr := *listenOverride
 	if listenAddr == "" {
 		listenAddr = fmt.Sprintf("0.0.0.0:%d", settings.Get().ListenPort)
@@ -61,10 +99,14 @@ func main() {
 
 	apiSrv := api.NewServer(api.ServerConfig{
 		Settings:          settings,
-		Authenticator:     auth.NewKeeneticClient(nil),
+		Authenticator:     auth.NewKeeneticClient(opkgMgr.GetHTTPPort),
 		RouterLimiterFile: paths.RouterLimiterFile(),
 		DevNoAuth:         *devNoAuth,
 		MemInfoFn:         readSystemMemoryMB,
+		NDMS:              rci,
+		OpkgTun:           opkgMgr,
+		Exits:             exits,
+		HooksInstalled:    hooksInstalled,
 	})
 
 	httpSrv := &http.Server{
@@ -94,6 +136,9 @@ func main() {
 		}
 	}
 
+	cancelRoot()
+	_ = os.RemoveAll(paths.HooksDir())
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	apiSrv.Close()
@@ -104,7 +149,11 @@ func main() {
 }
 
 func runCleanup(paths config.Paths) {
-	log.Printf("[keenloom] cleanup: removing volatile runtime dir %s", paths.RunDir)
+	log.Printf("[keenloom] cleanup: revoking RCI token, hooks, and runtime dir")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = ndms.RevokeRCIToken(ctx, paths.RCITokenFile())
+	ndms.RemoveHooks()
+	_ = os.Remove(netctrl.DefaultNetfilterHook)
 	_ = os.RemoveAll(paths.RunDir)
-	// На Этапе 1 сюда добавится удаление OpkgTun, RCI-токена и netfilter-правил.
 }

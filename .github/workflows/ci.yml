@@ -21,11 +21,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Go vet & unit tests
+      - name: Go vet, unit tests & coverage
         run: |
-          go mod tidy
           go vet ./...
-          go test -race ./...
+          go test -race -coverprofile=coverage.out -covermode=atomic ./...
+          go tool cover -func=coverage.out | tail -n 1
 
       - name: Build frontend
         run: ./scripts/build-frontend.sh
