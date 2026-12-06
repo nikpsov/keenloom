@@ -114,6 +114,14 @@ build_qwdtt() {
         return 0
     fi
 
+    # Upstream proxy-turn-vk-android может не коммитить go.sum в go_client/
+    if [ -n "$srv_dir" ] && [ -f "$srv_dir/go.mod" ] && [ ! -f "$srv_dir/go.sum" ]; then
+        (cd "$srv_dir" && go mod tidy)
+    fi
+    if [ -n "$cli_dir" ] && [ -f "$cli_dir/go.mod" ] && [ ! -f "$cli_dir/go.sum" ]; then
+        (cd "$cli_dir" && go mod tidy)
+    fi
+
     for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
         local stage="$WORK_DIR/stage-qwdtt-$ARCH"
         mkdir -p "$stage"
