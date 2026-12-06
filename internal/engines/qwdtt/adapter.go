@@ -56,12 +56,13 @@ func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
 	if err != nil {
 		return nil, err
 	}
+	workers := engines.NormalizeWorkers(p.Workers, goRuntime.GOARCH)
 	cfgBytes, _ := json.Marshal(ClientConfig{
 		Host:     p.Host,
 		PeerPort: p.DTLSPort,
 		Password: p.Password,
 		VKHashes: p.VKHashes,
-		Workers:  engines.DefaultWorkers(goRuntime.GOARCH),
+		Workers:  workers,
 		Obfs:     "audio",
 	})
 	return &engines.DecodedLink{
@@ -87,13 +88,21 @@ func (a *Adapter) EncodeUserLink(inst *engines.Instance, user *engines.ServerUse
 	} else if cfg.DefaultHash != "" {
 		hashes = append(hashes, cfg.DefaultHash)
 	}
+	workers := user.MaxWorkers
+	if workers <= 0 {
+		workers = cfg.DefaultWorkers
+	}
+	workers = engines.NormalizeWorkers(workers, goRuntime.GOARCH)
 	return EncodeLink(LinkPayload{
-		Scheme:   "qwdtt",
-		Name:     user.Name,
-		Host:     cfg.ExternalHost,
-		DTLSPort: cfg.UDPPort,
-		Password: user.Password,
-		VKHashes: hashes,
+		Scheme:     "qwdtt",
+		Name:       user.Name,
+		Host:       cfg.ExternalHost,
+		DTLSPort:   cfg.UDPPort,
+		ClientPort: 9000,
+		Workers:    workers,
+		Mode:       "raw",
+		Password:   user.Password,
+		VKHashes:   hashes,
 	})
 }
 

@@ -1,6 +1,38 @@
 package qwdtt
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestQWDTTLinkCanonicalQueryRoundTrip(t *testing.T) {
+	enc, err := EncodeLink(LinkPayload{
+		Scheme:     "qwdtt",
+		Name:       "Home Router",
+		Host:       "109.106.138.237",
+		DTLSPort:   55000,
+		ClientPort: 9000,
+		Workers:    27,
+		Mode:       "raw",
+		Password:   "aab0682515ccb98c17886b95",
+		VKHashes:   []string{"https://vk.ru/call/join/AbCdEf123"},
+	})
+	if err != nil {
+		t.Fatalf("EncodeLink qwdtt: %v", err)
+	}
+	if !strings.HasPrefix(enc, "qwdtt://config?") {
+		t.Fatalf("expected canonical qwdtt://config?..., got %q", enc)
+	}
+	dec, err := DecodeLink(enc)
+	if err != nil {
+		t.Fatalf("DecodeLink qwdtt: %v", err)
+	}
+	if dec.Host != "109.106.138.237" || dec.DTLSPort != 55000 || dec.Workers != 27 || dec.Mode != "raw" ||
+		dec.Password != "aab0682515ccb98c17886b95" || dec.Name != "Home Router" ||
+		len(dec.VKHashes) != 1 || dec.VKHashes[0] != "AbCdEf123" {
+		t.Fatalf("unexpected canonical roundtrip: %+v", dec)
+	}
+}
 
 func TestQWDTTLinkColonAndJSONRoundTrip(t *testing.T) {
 	// Colon IPv4 format
