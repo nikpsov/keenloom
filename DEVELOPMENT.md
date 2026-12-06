@@ -2,76 +2,76 @@
 
 ## Требования к окружению
 
-- **Go 1.25+** (статическая кросс-компиляция `CGO_ENABLED=0` для `arm64`, `mipsle`, `mips` — без внешних C-тулчейнов)
+- **Go 1.25+** (`CGO_ENABLED=0` — статическая кросс-компиляция для `arm64`, `mipsle`, `mips` без внешних C-тулчейнов)
 - **Node.js 22+ / npm 10+** (сборка фронтенда Svelte 5 + Tailwind CSS v4)
 - **bash / GNU tar / gzip** (для упаковки `.ipk` через `scripts/build-ipk.sh`; на Windows — Git Bash или WSL)
 
-## Архитектура проекта
+## Архитектура
 
-- `cmd/keenloom/` — точка входа демона, адаптивный GC/GOMEMLIMIT, CLI-флаги, `--cleanup`.
-- `internal/config/` — пути и атомарное JSON-хранилище (`tmp + fsync + rename`).
-- `internal/auth/` — аутентификация через локальный `/auth` роутера Keenetic (`x-ndw2` и `x-ndw4-interactive`), cookie-сессии и `RouterLimiter`.
-- `internal/api/` — HTTP REST API, SSE (`/api/events`) и встроенный SPA (`go:embed`).
-- `internal/ndms/` — *(Этап 1)* RCI API (`HTTP` / `SCGI` / `X-NDMA-TKN`), `OpkgTun`, `/opt/etc/ndm/*.d/` хуки.
-- `internal/netctrl/` — *(Этап 1)* `/dev/net/tun`, `SCM_RIGHTS`, `iptables`/`netfilter.d`.
-- `internal/accounts/`, `internal/turnbroker/`, `internal/extension/` — *(Этап 2)* Vault AES-256-GCM, VK/MAX TURN Broker, MV3 расширение.
-- `internal/cores/`, `internal/engines/` — *(Этапы 3–4)* менеджер ядер и адаптеры `mrtt` / `qwdtt`.
-- `frontend/` — Svelte 5 + TypeScript + Tailwind v4.
-- `entware/` — шаблон `.ipk`, `S99keenloom` и установщик `install.sh`.
+- `cmd/keenloom/` — точка входа, адаптивный GC/GOMEMLIMIT по `/proc/meminfo`, wiring, `-cleanup`.
+- `internal/config/` — пути (`/opt/etc/keenloom`, `/var/run/keenloom`) и атомарная запись (`tmp + fsync + rename`).
+- `internal/auth/` — аутентификация строго через `/auth` роутера Keenetic (`x-ndw2` и `x-ndw4-interactive` Argon2id + HMAC-SHA3-512), cookie-сессии и `RouterLimiter`.
+- `internal/ndms/` — 3-уровневый RCI-клиент (`HTTP` → `SCGI` → `X-NDMA-TKN`), zero-fork хуки `55-keenloom.sh`, `OpkgTun` менеджер.
+- `internal/netctrl/` — `/dev/net/tun`, `SCM_RIGHTS` FD-passing (`-tun-fd-sock`), генератор `netfilter.d/65-keenloom.sh`.
+- `internal/accounts/` — AES-256-GCM хранилище аккаунтов VK/MAX (ключ в `vault.key`).
+- `internal/turnbroker/` — чистый Go клиент VK (`messages.getCallToken` → `calls.okcdn.ru`) и MAX (`wss://api.oneme.ru/websocket` + адаптивный LZ4 буфер → `calls.okcdn.ru`).
+- `internal/extension/` — встроенное Chrome MV3 расширение с генерацией `.zip` под `origin` роутера.
+- `internal/cores/` — менеджер ядер (Ed25519 + SHA-256 + атомарная распаковка `.tar.gz` с откатом).
+- `internal/engines/{mrtt,qwdtt}/` — адаптеры движков `MRTT 1.5` и `qWDTT / WDTT` (`rawtun`).
+- `internal/instances/` — оркестратор клиентских и серверных инстансов.
+- `internal/exitreg/` — реестр активных выходов (точка будущей интеграции `sing-box`).
+- `internal/updater/` — проверка `Packages.gz`, проверка SHA-256 и detached `opkg install`.
+- `internal/api/` — REST API, SSE (`/api/events`) и отдача встроенного `.gz` SPA.
+- `frontend/` — Svelte 5 + TypeScript + Tailwind CSS v4 (`@sveltejs/adapter-static`).
 
-## Локальная разработка
+## Стратегия тестирования
 
-### 1. Сборка и запуск фронтенда (dev-режим)
+В проекте применяется многоуровневая пирамида тестирования для системного сетевого ПО:
 
-```sh
-cd frontend
-npm install
-npm run dev
-```
+1. **Unit-тесты (table-driven, `t.TempDir()`, инъекция часов):** криптография Vault (включая AAD), кодеки ссылок (`mrtt://`, `qwdtt://`, `wdtt://`), `RouterLimiter`, `Backoff`, `RingLog`, генератор `65-keenloom.sh`, парсеры `ndmc`/`components.xml`/`Packages.gz`.
+2. **Contract / Fake-тесты системных границ (`httptest.NewServer` + mock WS):**
+   - `internal/auth` — эмуляция `x-ndw2` и 3-фазного `x-ndw4-interactive` (Argon2id + HMAC-SHA3-512).
+   - `internal/ndms` — эмуляция RCI `/show/interface/`, рекурсивного парсера ошибок HTTP 200 и ротации спула хуков через `rename`.
+   - `internal/turnbroker` — сквозной тест VK (`remixsid` → `web_token` → `calls.okcdn.ru`) и MAX (бинарный WebSocket + LZ4 + ротация токена).
+   - `internal/cores` и `internal/extension` — проверка Ed25519/SHA-256, распаковки `.tar.gz` и целостности сгенерированного `.zip`.
+3. **Fuzz-тесты (Go native `testing.F`):** на внешние входы (`FuzzDecodeMRTTLink`, `FuzzDecodeQWDTTLink`, `FuzzDecodeMAXAppBody`).
+4. **CI-гейты:** `go vet ./...`, `go test -race -coverprofile=coverage.out ./...`, `npm run check` (`svelte-check`), кросс-сборка 3 архитектур и валидация ELF-заголовков при упаковке `.ipk`.
 
-Vite проксирует `/api` на `http://127.0.0.1:2223`.
-
-### 2. Запуск бэкенда локально (без роутера)
-
-Для локальной отладки на ПК предусмотрен флаг `-dev-no-auth` (отключает проверку `/auth` роутера):
-
-```sh
-go run ./cmd/keenloom -data-dir ./.dev-data -run-dir ./.dev-run -listen 127.0.0.1:2223 -dev-no-auth
-```
-
-### 3. Тесты
+Запуск локально:
 
 ```sh
-go test -race ./...
+go vet ./...
+go test -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out | tail -n 1
+cd frontend && npm run check
 ```
 
-## Сборка для Keenetic (Entware)
+## Локальная разработка и сборка
 
 ```sh
 # 1. Собрать и сжать фронтенд в internal/api/web/
 ./scripts/build-frontend.sh
 
 # 2. Собрать статические бинарники Go (arm64, mipsle, mips)
-./scripts/build-backend.sh 0.1.0 arm64
-./scripts/build-backend.sh 0.1.0 mipsle
-./scripts/build-backend.sh 0.1.0 mips
+./scripts/build-backend.sh 0.1.0 aarch64-3.10
+./scripts/build-backend.sh 0.1.0 mipsel-3.4
+./scripts/build-backend.sh 0.1.0 mips-3.4
 
-# 3. Упаковать .ipk (tar --format=ustar + ELF валидация)
+# 3. Упаковать .ipk (tar --format=ustar + ELF валидация) и opkg-индекс
 ./scripts/build-ipk.sh 0.1.0 aarch64-3.10
 ./scripts/build-ipk.sh 0.1.0 mipsel-3.4
 ./scripts/build-ipk.sh 0.1.0 mips-3.4
+./scripts/build-opkg-index.sh dist/ipk dist/site
 ```
 
-## Релизы и `opkg`-репозиторий
+Локальный запуск без роутера:
 
-При пуше тега `v*` workflow `.github/workflows/release.yml`:
-1. Собирает фронтенд и бинарники для всех 3 архитектур Entware.
-2. Упаковывает и проверяет `.ipk`.
-3. Генерирует индекс `Packages.gz` (`scripts/build-opkg-index.sh`).
-4. Публикует артефакты в GitHub Releases и обновляет `opkg`-фид + `install.sh` на GitHub Pages.
+```sh
+go run ./cmd/keenloom -data-dir ./.dev-data -run-dir ./.dev-run -listen 127.0.0.1:2223 -dev-no-auth
+```
 
-## Правила для Entware-скриптов
+## Релизы и отслеживание upstream
 
-- Все `*.sh`, `entware/CONTROL/*` и `S99keenloom` обязаны иметь окончания строк **LF** (зафиксировано в `.gitattributes`).
-- Используйте только POSIX `/bin/sh` без bash-расширений.
-- Всегда проверяйте совместимость с BusyBox (`head -n 1` вместо `head -1`, отсутствие `netstat`, явные пути `/opt/sbin/ip`, `/opt/sbin/iptables`).
+- **Релиз пакета (`v*`):** `.github/workflows/release.yml` собирает 3 `.ipk`, `Packages.gz`, публикует GitHub Release и обновляет `opkg`-фид на GitHub Pages.
+- **Релиз ядер (`cores-*`):** `.github/workflows/cores.yml` собирает `mrtt`/`qwdtt` из коммитов `engines-specs/manifest.json` и публикует `cores-manifest.json`.
+- **Мониторинг upstream:** `.github/workflows/check-upstream.yml` раз в сутки проверяет отслеживаемые пути в `ttrroyy/MRTT`, `ttrroyy/wdtt-panel` и `SpaceNeuroX/proxy-turn-vk-android`.

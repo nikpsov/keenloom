@@ -10,6 +10,7 @@ import (
 	"github.com/nikpsov/keenloom/internal/config"
 	"github.com/nikpsov/keenloom/internal/exitreg"
 	"github.com/nikpsov/keenloom/internal/ndms"
+	"github.com/nikpsov/keenloom/internal/updater"
 	"github.com/nikpsov/keenloom/internal/version"
 )
 
@@ -19,6 +20,7 @@ type SystemHandlers struct {
 	ndmsClient     *ndms.Client
 	opkgTun        *ndms.OpkgTunManager
 	exits          *exitreg.Registry
+	updater        *updater.Updater
 	hooksInstalled bool
 	startedAt      time.Time
 	memInfoFn      func() (totalMB, freeMB int)
@@ -30,6 +32,7 @@ func NewSystemHandlers(
 	ndmsClient *ndms.Client,
 	opkgTun *ndms.OpkgTunManager,
 	exits *exitreg.Registry,
+	upd *updater.Updater,
 	hooksInstalled bool,
 	memInfoFn func() (int, int),
 ) *SystemHandlers {
@@ -39,6 +42,7 @@ func NewSystemHandlers(
 		ndmsClient:     ndmsClient,
 		opkgTun:        opkgTun,
 		exits:          exits,
+		updater:        upd,
 		hooksInstalled: hooksInstalled,
 		startedAt:      time.Now(),
 		memInfoFn:      memInfoFn,
@@ -158,5 +162,43 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings":        updated,
 		"restartRequired": updated.ListenPort != prev.ListenPort,
+	})
+}
+
+func (h *SystemHandlers) CheckUpdate(w http.ResponseWriter, r *http.Request) {
+	if h.updater == nil {
+		writeError(w, http.StatusServiceUnavailable, "updater не инициализирован", "UNAVAILABLE")
+		return
+	}
+	info, err := h.updater.Check(r.Context(), h.settings.Get().FeedURL)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "UPDATE_CHECK_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (h *SystemHandlers) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
+	if h.updater == nil {
+		writeError(w, http.StatusServiceUnavailable, "updater не инициализирован", "UNAVAILABLE")
+		return
+	}
+	info, err := h.updater.Check(r.Context(), h.settings.Get().FeedURL)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "UPDATE_CHECK_FAILED")
+		return
+	}
+	if !info.UpdateAvailable {
+		writeJSON(w, http.StatusOK, map[string]any{"updated": false, "message": "установлена актуальная версия"})
+		return
+	}
+	if err := h.updater.DownloadAndApply(r.Context(), info); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error(), "UPDATE_APPLY_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"updated": true,
+		"version": info.LatestVersion,
+		"message": "обновление запущено, панель перезапустится через несколько секунд",
 	})
 }

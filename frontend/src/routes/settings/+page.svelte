@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, APIError } from '$lib/api';
+	import { api, APIError, type UpdateInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { theme, type ThemeMode } from '$lib/theme.svelte';
 
@@ -9,6 +9,9 @@
 	let saving = $state(false);
 	let errorMsg = $state('');
 	let restartNote = $state(false);
+	let checkingUpd = $state(false);
+	let applyingUpd = $state(false);
+	let updInfo = $state<UpdateInfo | null>(null);
 
 	$effect(() => {
 		if (app.settings) {
@@ -42,6 +45,29 @@
 			errorMsg = err instanceof APIError ? err.message : 'Ошибка сохранения';
 		} finally {
 			saving = false;
+		}
+	}
+	async function checkUpdate() {
+		checkingUpd = true;
+		try {
+			updInfo = await api.checkSelfUpdate();
+			app.notify(updInfo.updateAvailable ? `Доступна версия ${updInfo.latestVersion}` : 'Установлена актуальная версия');
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Ошибка проверки обновлений');
+		} finally {
+			checkingUpd = false;
+		}
+	}
+
+	async function applyUpdate() {
+		applyingUpd = true;
+		try {
+			const res = await api.applySelfUpdate();
+			app.notify(res.message);
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Ошибка обновления');
+		} finally {
+			applyingUpd = false;
 		}
 	}
 </script>
@@ -131,5 +157,27 @@
 				<button type="button" class="kl-btn" onclick={() => app.logout()}>Выйти из сессии</button>
 			</div>
 		{/if}
+
+		<div class="pt-3 mt-1 border-t flex flex-col gap-2" style="border-color: var(--border);">
+			<div class="font-semibold text-sm">Обновление пакета keenloom (.ipk)</div>
+			<div class="text-xs" style="color: var(--text-muted);">
+				Проверяет <span class="mono">Packages.gz</span>, сверяет SHA-256 и обновляет пакет через opkg без обрыва активных туннелей.
+			</div>
+			{#if updInfo}
+				<div class="mono text-xs p-2.5 rounded border" style="background: var(--surface-2); border-color: var(--border);">
+					Текущая: {updInfo.currentVersion} · В фиде: {updInfo.latestVersion} ({updInfo.arch})
+				</div>
+			{/if}
+			<div class="flex items-center gap-2 flex-wrap">
+				<button type="button" class="kl-btn" disabled={checkingUpd} onclick={checkUpdate}>
+					{checkingUpd ? 'Проверка…' : 'Проверить обновления'}
+				</button>
+				{#if updInfo?.updateAvailable}
+					<button type="button" class="kl-btn kl-btn-primary" disabled={applyingUpd} onclick={applyUpdate}>
+						{applyingUpd ? 'Установка…' : `Обновить до ${updInfo.latestVersion}`}
+					</button>
+				{/if}
+			</div>
+		</div>
 	</div>
 </div>

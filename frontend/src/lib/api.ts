@@ -120,6 +120,14 @@ export interface DecodedLink {
 	suggestedClientConf: Record<string, unknown>;
 }
 
+export interface UpdateInfo {
+	currentVersion: string;
+	latestVersion: string;
+	arch: string;
+	updateAvailable: boolean;
+	size?: number;
+}
+
 export interface PolicyInfo {
 	id: string;
 	description: string;
@@ -228,5 +236,7 @@ export const api = {
 	deleteServerUser: (id: string, uid: string) =>
 		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
 	serverUserLink: (id: string, uid: string) =>
-		request<{ link: string }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}/link`)
+		request<{ link: string }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}/link`),
+	checkSelfUpdate: () => request<UpdateInfo>('/api/system/update'),
+	applySelfUpdate: () => request<{ updated: boolean; version?: string; message: string }>('/api/system/update/apply', { method: 'POST' })
 };

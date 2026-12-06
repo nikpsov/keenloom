@@ -21,11 +21,13 @@ import (
 	"github.com/nikpsov/keenloom/internal/cores"
 	"github.com/nikpsov/keenloom/internal/engines"
 	"github.com/nikpsov/keenloom/internal/engines/mrtt"
+	"github.com/nikpsov/keenloom/internal/engines/qwdtt"
 	"github.com/nikpsov/keenloom/internal/exitreg"
 	"github.com/nikpsov/keenloom/internal/instances"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/netctrl"
 	"github.com/nikpsov/keenloom/internal/turnbroker"
+	"github.com/nikpsov/keenloom/internal/updater"
 	"github.com/nikpsov/keenloom/internal/version"
 )
 
@@ -112,7 +114,8 @@ func main() {
 		coreDir = filepath.Join(paths.DataDir, "cores")
 	}
 	coreMgr := cores.NewManager(coreDir, "", "", nil)
-	engineReg := engines.NewRegistry(mrtt.NewAdapter())
+	engineReg := engines.NewRegistry(mrtt.NewAdapter(), qwdtt.NewAdapter())
+	ipkUpdater := updater.NewUpdater(coreMgr.Arch(), nil)
 	instStore, err := instances.NewStore(paths.InstancesFile())
 	if err != nil {
 		log.Fatalf("[keenloom] init instances store: %v", err)
@@ -147,6 +150,7 @@ func main() {
 		Broker:            broker,
 		Cores:             coreMgr,
 		Instances:         instMgr,
+		Updater:           ipkUpdater,
 		SSE:               sseHub,
 	})
 

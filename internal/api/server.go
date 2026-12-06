@@ -11,6 +11,7 @@ import (
 	"github.com/nikpsov/keenloom/internal/instances"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/turnbroker"
+	"github.com/nikpsov/keenloom/internal/updater"
 )
 
 type ServerConfig struct {
@@ -27,6 +28,7 @@ type ServerConfig struct {
 	Broker            *turnbroker.Broker
 	Cores             *cores.Manager
 	Instances         *instances.Manager
+	Updater           *updater.Updater
 	SSE               *SSEHub
 }
 
@@ -43,7 +45,7 @@ func NewServer(cfg ServerConfig) *Server {
 		sse = NewSSEHub()
 	}
 	authH := NewAuthHandlers(cfg.Authenticator, sessions, cfg.RouterLimiterFile, cfg.DevNoAuth)
-	sysH := NewSystemHandlers(cfg.Settings, sse, cfg.NDMS, cfg.OpkgTun, cfg.Exits, cfg.HooksInstalled, cfg.MemInfoFn)
+	sysH := NewSystemHandlers(cfg.Settings, sse, cfg.NDMS, cfg.OpkgTun, cfg.Exits, cfg.Updater, cfg.HooksInstalled, cfg.MemInfoFn)
 	accH := NewAccountHandlers(cfg.Vault, cfg.Broker, sse)
 	coreH := NewCoreHandlers(cfg.Cores, cfg.Settings, sse)
 	instH := NewInstanceHandlers(cfg.Instances)
@@ -53,6 +55,8 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("GET /api/ndms/policies", sysH.Policies)
 	protected.HandleFunc("GET /api/settings", sysH.GetSettings)
 	protected.HandleFunc("PATCH /api/settings", sysH.PatchSettings)
+	protected.HandleFunc("GET /api/system/update", sysH.CheckUpdate)
+	protected.HandleFunc("POST /api/system/update/apply", sysH.ApplyUpdate)
 	protected.HandleFunc("GET /api/accounts", accH.List)
 	protected.HandleFunc("POST /api/accounts/import", accH.Import)
 	protected.HandleFunc("POST /api/accounts/{id}/check", accH.Check)
