@@ -13,7 +13,7 @@ import (
 const (
 	DefaultListenPort       = 7780
 	DefaultFeedURL          = "https://nikpsov.github.io/keenloom"
-	DefaultCoresManifestURL = "https://github.com/nikpsov/keenloom/releases/latest/download/cores-manifest.json"
+	DefaultCoresManifestURL = "https://github.com/nikpsov/keenloom/releases/download/cores-latest/cores-manifest.json"
 )
 
 // Settings — персистентные настройки keenloom (settings.json).

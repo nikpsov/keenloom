@@ -8,6 +8,7 @@ on:
   push:
     tags:
       - 'cores-*'
+      - '!cores-latest'
   workflow_call:
     inputs:
       ref:
@@ -103,9 +104,21 @@ jobs:
             dist/cores/cores-manifest.json
 
       - name: Publish Cores Release (manual cores-* tag only)
-        if: startsWith(github.ref, 'refs/tags/cores-')
+        if: startsWith(github.ref, 'refs/tags/cores-') && github.ref != 'refs/tags/cores-latest'
         uses: softprops/action-gh-release@v2
         with:
+          make_latest: false
           files: |
             dist/cores/*.tar.gz
+            dist/cores/cores-manifest.json
+
+      - name: Update floating cores-latest manifest release
+        if: startsWith(github.ref, 'refs/tags/cores-') && github.ref != 'refs/tags/cores-latest'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cores-latest
+          name: Protocol Cores (latest manifest)
+          body: "Актуальный манифест ядер протоколов (обновляется при каждом теге `cores-*`, указывает на бинарники релиза `${{ github.ref_name }}`)."
+          make_latest: false
+          files: |
             dist/cores/cores-manifest.json

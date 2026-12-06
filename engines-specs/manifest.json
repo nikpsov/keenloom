@@ -22,7 +22,7 @@
     "binaries": ["qwdtt-client", "qwdtt-server"],
     "watchPaths": [
       "server/",
-      "client/"
+      "go_client/"
     ]
   },
   "extension_ref": {

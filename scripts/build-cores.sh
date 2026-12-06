@@ -90,15 +90,22 @@ build_qwdtt() {
     clone_pinned "$repo" "$branch" "$rev" "$dir"
     apply_patches "$dir" "$ROOT_DIR/engines-specs/qwdtt/patches"
 
-    local srv_pkg="" cli_pkg=""
+    local srv_dir="" srv_pkg="" cli_dir="" cli_pkg=""
     if [ -d "$dir/server" ] && ls "$dir/server"/*.go >/dev/null 2>&1; then
+        srv_dir="$dir"
         srv_pkg="./server"
     elif [ -f "$dir/server.go" ]; then
+        srv_dir="$dir"
         srv_pkg="./server.go"
     fi
-    if [ -d "$dir/client" ] && ls "$dir/client"/*.go >/dev/null 2>&1; then
+    if [ -d "$dir/go_client" ] && ls "$dir/go_client"/*.go >/dev/null 2>&1; then
+        cli_dir="$dir/go_client"
+        cli_pkg="."
+    elif [ -d "$dir/client" ] && ls "$dir/client"/*.go >/dev/null 2>&1; then
+        cli_dir="$dir"
         cli_pkg="./client"
     elif [ -f "$dir/client.go" ]; then
+        cli_dir="$dir"
         cli_pkg="./client.go"
     fi
 
@@ -112,11 +119,11 @@ build_qwdtt() {
         mkdir -p "$stage"
         local files=()
         if [ -n "$srv_pkg" ]; then
-            build_go_bin "$dir" "$srv_pkg" "$ARCH" "$stage/qwdtt-server"
+            build_go_bin "$srv_dir" "$srv_pkg" "$ARCH" "$stage/qwdtt-server"
             files+=(qwdtt-server)
         fi
         if [ -n "$cli_pkg" ]; then
-            build_go_bin "$dir" "$cli_pkg" "$ARCH" "$stage/qwdtt-client"
+            build_go_bin "$cli_dir" "$cli_pkg" "$ARCH" "$stage/qwdtt-client"
             files+=(qwdtt-client)
         fi
         tar --format=ustar --numeric-owner --owner=0 --group=0 -C "$stage" \
