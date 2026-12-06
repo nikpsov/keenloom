@@ -43,8 +43,10 @@ type Manager struct {
 	opkgTun  *ndms.OpkgTunManager
 	vault    *accounts.Vault
 	broker   *turnbroker.Broker
-	exits    *exitreg.Registry
-	onEvent  func(event string, payload any)
+	exits         *exitreg.Registry
+	onEvent       func(event string, payload any)
+	scanPortsFn   func() netctrl.UsedPorts
+	listSubnetsFn func(context.Context) ([]ndms.IfaceSubnet, error)
 
 	mu      sync.Mutex
 	running map[string]*runningEntry
@@ -143,6 +145,25 @@ func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.In
 	}
 	inst.IfaceMode = "rawtun"
 
+	// Если при создании сервера не передана подсеть — подбираем свободную автоматически.
+	if inst.Role == engines.RoleServer {
+		var cfgMap map[string]any
+		if len(inst.Config) == 0 || json.Unmarshal(inst.Config, &cfgMap) != nil || cfgMap == nil {
+			cfgMap = map[string]any{}
+		}
+		if sub, _ := cfgMap["subnet"].(string); strings.TrimSpace(sub) == "" {
+			sug := m.Suggest(ctx, inst.Engine)
+			cfgMap["subnet"] = sug.Subnet
+			if raw, err := json.Marshal(cfgMap); err == nil {
+				inst.Config = raw
+			}
+		}
+	}
+
+	if err := m.validateInstance(ctx, inst, ""); err != nil {
+		return engines.Instance{}, err
+	}
+
 	// Выделяем свободный OpkgTun, если RCI доступен.
 	if inst.NDMSIface == "" && m.opkgTun != nil {
 		if allocated, err := m.opkgTun.AllocateFree(ctx, m.cores.Arch(), m.store.ReservedIfaces()); err == nil {
@@ -207,6 +228,9 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 		} else {
 			inst.Config = patch.Config
 		}
+	}
+	if err := m.validateInstance(ctx, inst, id); err != nil {
+		return engines.Instance{}, err
 	}
 	saved, err := m.store.Save(inst)
 	if err != nil {
@@ -377,12 +401,13 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		spec, fw, buildErr = adapter.BuildServerSpec(ctx, &inst, stateDir, m.cores.BinaryPath, accs)
 		if buildErr == nil {
 			fwRule = &netctrl.ServerFirewallRule{
-				ID:          inst.ID,
-				KernelIface: inst.KernelIface,
-				Subnet:      fw.Subnet,
-				NATOutIface: fw.NATOutIface,
-				UDPPort:     fw.UDPPort,
-				TCPPort:     fw.TCPPort,
+				ID:            inst.ID,
+				KernelIface:   inst.KernelIface,
+				Subnet:        fw.Subnet,
+				NATOutIface:   fw.NATOutIface,
+				UDPPort:       fw.UDPPort,
+				ExtraUDPPorts: fw.ExtraUDPPorts,
+				TCPPort:       fw.TCPPort,
 			}
 			if inst.NDMSIface != "" && m.opkgTun != nil {
 				ip, mask, cidrErr := ndms.CIDRToIPMask(fw.Subnet)

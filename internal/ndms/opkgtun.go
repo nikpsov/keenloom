@@ -19,6 +19,14 @@ type WANInfo struct {
 	SystemName string `json:"systemName"`
 	Address    string `json:"address"`
 	Connected  bool   `json:"connected"`
+	DefaultGW  bool   `json:"defaultGw,omitempty"`
+	Type       string `json:"type,omitempty"`
+}
+
+type IfaceSubnet struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	CIDR        string `json:"cidr"`
 }
 
 type OpkgTunSpec struct {
@@ -266,20 +274,90 @@ func (m *OpkgTunManager) ListWANs(ctx context.Context) ([]WANInfo, error) {
 	var out []WANInfo
 	for id, item := range ifaces {
 		global, _ := item["global"].(bool)
-		if !global {
+		defaultGW, _ := item["defaultgw"].(bool)
+		if !global && !defaultGW {
 			continue
 		}
 		addr, _ := item["address"].(string)
 		conn, _ := item["connected"].(string)
 		sysName, _ := item["interface-name"].(string)
+		typ, _ := item["type"].(string)
 		out = append(out, WANInfo{
 			ID:         id,
 			SystemName: sysName,
 			Address:    addr,
 			Connected:  conn == "yes",
+			DefaultGW:  defaultGW,
+			Type:       typ,
 		})
 	}
 	return out, nil
+}
+
+// ListInterfaceSubnets возвращает IPv4 CIDR всех интерфейсов роутера из /show/interface/.
+func (m *OpkgTunManager) ListInterfaceSubnets(ctx context.Context) ([]IfaceSubnet, error) {
+	ifaces, err := m.ListInterfaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []IfaceSubnet
+	for id, item := range ifaces {
+		addrStr, _ := item["address"].(string)
+		maskStr, _ := item["mask"].(string)
+		if addrStr == "" || maskStr == "" {
+			continue
+		}
+		ip := net.ParseIP(strings.TrimSpace(addrStr)).To4()
+		maskIP := net.ParseIP(strings.TrimSpace(maskStr)).To4()
+		if ip == nil || maskIP == nil {
+			continue
+		}
+		ones, bits := net.IPMask(maskIP).Size()
+		if bits != 32 || ones <= 0 || ones > 32 {
+			continue
+		}
+		ipNet := &net.IPNet{IP: ip.Mask(net.IPMask(maskIP)), Mask: net.IPMask(maskIP)}
+		desc, _ := item["description"].(string)
+		out = append(out, IfaceSubnet{
+			Name:        id,
+			Description: desc,
+			CIDR:        ipNet.String(),
+		})
+	}
+	return out, nil
+}
+
+// GetKeenDNS пытается определить настроенный домен KeenDNS / Netcraze роутера через RCI.
+func (m *OpkgTunManager) GetKeenDNS(ctx context.Context) string {
+	// Способ 1: /show/ip/http/proxy или /show/ndns
+	var ndns map[string]any
+	if err := m.rci.Get(ctx, "/show/ndns", &ndns); err == nil {
+		for _, k := range []string{"domain", "name", "fqdn"} {
+			if s, ok := ndns[k].(string); ok && strings.Contains(s, ".") {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	// Способ 2: /show/running-config (строки вида "ndns domain myname.keenetic.pro" / "ip http ssl ...")
+	var rc struct {
+		Message []string `json:"message"`
+	}
+	if err := m.rci.Get(ctx, "/show/running-config", &rc); err == nil {
+		for _, line := range rc.Message {
+			line = strings.TrimSpace(line)
+			for _, prefix := range []string{"ndns domain ", "cloud domain ", "ip http proxy "} {
+				if strings.HasPrefix(line, prefix) {
+					fields := strings.Fields(strings.TrimPrefix(line, prefix))
+					for _, f := range fields {
+						if strings.Contains(f, ".") && !strings.HasPrefix(f, "http") {
+							return strings.TrimSpace(f)
+						}
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // GetHTTPPort возвращает HTTP-порт веб-интерфейса роутера из /show/running-config.
