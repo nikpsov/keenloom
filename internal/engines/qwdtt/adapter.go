@@ -56,10 +56,14 @@ func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
 	if err != nil {
 		return nil, err
 	}
+	peerPort := p.DTLSPort
+	if p.RawPort > 0 {
+		peerPort = p.RawPort
+	}
 	workers := engines.NormalizeWorkers(p.Workers, goRuntime.GOARCH)
 	cfgBytes, _ := json.Marshal(ClientConfig{
 		Host:     p.Host,
-		PeerPort: p.DTLSPort,
+		PeerPort: peerPort,
 		Password: p.Password,
 		VKHashes: p.VKHashes,
 		Workers:  workers,
@@ -69,7 +73,7 @@ func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
 		Engine:              "qwdtt",
 		Name:                p.Name,
 		Host:                p.Host,
-		PeerPort:            p.DTLSPort,
+		PeerPort:            peerPort,
 		HasServerBinding:    false,
 		NeedsLocalAccount:   true,
 		SuggestedAuthMode:   engines.AuthLocalAccount,
@@ -98,6 +102,7 @@ func (a *Adapter) EncodeUserLink(inst *engines.Instance, user *engines.ServerUse
 		Name:       user.Name,
 		Host:       cfg.ExternalHost,
 		DTLSPort:   cfg.UDPPort,
+		RawPort:    cfg.UDPPort,
 		ClientPort: 9000,
 		Workers:    workers,
 		Mode:       "raw",
@@ -194,8 +199,7 @@ func (a *Adapter) BuildServerSpec(
 		cfg.UDPPort = 56100
 	}
 	if cfg.Subnet == "" {
-		// Совпадает с rawServerCIDR (10.70.66.1/16) в qwdtt-server.
-		cfg.Subnet = "10.70.66.1/16"
+		cfg.Subnet = "10.73.0.1/24"
 	}
 	if cfg.DNS == "" {
 		cfg.DNS = "8.8.8.8"
@@ -215,6 +219,7 @@ func (a *Adapter) BuildServerSpec(
 		"-raw-only",
 		"-listen-raw", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort),
 		"-raw-iface", inst.KernelIface,
+		"-tun-addr", cfg.Subnet,
 		"-config-dir", stateDir,
 		"-dns", cfg.DNS,
 	}

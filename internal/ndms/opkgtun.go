@@ -30,6 +30,7 @@ type OpkgTunSpec struct {
 	Public      bool     // true = выход в политиках Keenetic
 	IPGlobal    bool     // true = ip global auto
 	PermitAll   bool     // true = ACL _WEBADMIN_<Name>
+	EnableNAT   bool     // true = ip nat <Name> (для серверных интерфейсов)
 	Policies    []string // ["Policy0", ...]
 }
 
@@ -144,6 +145,16 @@ func (m *OpkgTunManager) EnsureUp(ctx context.Context, spec OpkgTunSpec) error {
 		}
 	}
 
+	if spec.EnableNAT {
+		_ = m.rci.Post(ctx, map[string]any{
+			"ip": map[string]any{
+				"nat": map[string]any{
+					"interface": spec.Name,
+				},
+			},
+		}, nil)
+	}
+
 	for _, pol := range spec.Policies {
 		pol = strings.TrimSpace(pol)
 		if pol == "" || strings.EqualFold(pol, "default") {
@@ -187,8 +198,13 @@ func (m *OpkgTunManager) SafeDelete(ctx context.Context, name string) error {
 	_ = m.rci.Post(ctx, map[string]any{
 		"interface": map[string]any{name: map[string]any{"up": false}},
 	}, nil)
-	// 2. Clear ip global
+	// 2. Clear ip global & ip nat
 	_ = m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("interface %s no ip global", name)}, nil)
+	_ = m.rci.Post(ctx, map[string]any{
+		"ip": map[string]any{
+			"nat": []map[string]any{{"no": true, "interface": name}},
+		},
+	}, nil)
 	// 3. Delete interface record
 	err := m.rci.Post(ctx, map[string]any{
 		"interface": map[string]any{name: map[string]any{"no": true}},

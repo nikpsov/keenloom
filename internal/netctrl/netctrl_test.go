@@ -10,7 +10,7 @@ func TestRenderNetfilterHook(t *testing.T) {
 		{
 			ID:          "mrtt-s1",
 			KernelIface: "opkgtun4",
-			Subnet:      "10.77.66.0/24",
+			Subnet:      "10.77.66.1/24",
 			UDPPort:     56000,
 			TCPPort:     56002,
 		},
@@ -21,6 +21,8 @@ func TestRenderNetfilterHook(t *testing.T) {
 		`xt_comment.ko`,
 		`--dport 56000`,
 		`--dport 56002`,
+		`--dport 53 -m comment --comment KEENLOOM_mrtt_s1 -j DNAT --to-destination 10.77.66.1:53`,
+		`-s 10.77.66.0/24 ! -o opkgtun4`,
 		`MASQUERADE`,
 		`TCPMSS --clamp-mss-to-pmtu`,
 		`KEENLOOM_mrtt_s1`,

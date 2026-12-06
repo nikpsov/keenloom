@@ -3,6 +3,7 @@ package netctrl
 import (
 	"bytes"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,14 +17,42 @@ const (
 	DefaultNetfilterLock = "/var/run/keenloom/netfilter.lock"
 )
 
-// ServerFirewallRule описывает правила фаервола и NAT для одного серверного инстанса.
+// ServerFirewallRule описывает правила фаервола, DNS DNAT и NAT для одного серверного инстанса.
 type ServerFirewallRule struct {
 	ID          string // короткий ID инстанса
 	KernelIface string // "opkgtun4"
-	Subnet      string // "10.77.66.0/24"
+	Subnet      string // "10.77.66.1/24" или "10.77.66.0/24"
 	NATOutIface string // "" = любой WAN (авто), иначе имя интерфейса ("ppp0")
 	UDPPort     int    // основной порт (56000)
 	TCPPort     int    // порт binding API (56002, опционально)
+}
+
+// normalizeSubnet превращает "10.77.66.1/24" в networkCIDR="10.77.66.0/24" и gatewayIP="10.77.66.1".
+func normalizeSubnet(raw string) (networkCIDR, gatewayIP string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", ""
+	}
+	ip, ipNet, err := net.ParseCIDR(raw)
+	if err != nil {
+		return raw, ""
+	}
+	v4 := ip.To4()
+	if v4 == nil {
+		return ipNet.String(), ""
+	}
+	networkCIDR = ipNet.String()
+	// Если передан адрес хоста (например .1), используем его как шлюз DNS DNAT;
+	// если передан адрес сети (.0), берём первый хостовый адрес (.1).
+	if !v4.Equal(ipNet.IP.To4()) {
+		gatewayIP = v4.String()
+	} else {
+		gw := make(net.IP, 4)
+		copy(gw, ipNet.IP.To4())
+		gw[3]++
+		gatewayIP = gw.String()
+	}
+	return networkCIDR, gatewayIP
 }
 
 // RenderNetfilterHook генерирует идемпотентный /opt/etc/ndm/netfilter.d/65-keenloom.sh.
@@ -53,6 +82,7 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 	if len(rules) == 0 {
 		b.WriteString("    return 0\n")
 	} else {
+		b.WriteString("    echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true\n")
 		b.WriteString("    if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
 		for _, r := range rules {
 			tag := "KEENLOOM_" + sanitizeTag(r.ID)
@@ -63,6 +93,8 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 				fmt.Fprintf(&b, "        ensure_rule filter INPUT -p tcp --dport %d -m comment --comment %s -j ACCEPT\n", r.TCPPort, tag)
 			}
 			if r.KernelIface != "" {
+				fmt.Fprintf(&b, "        ensure_rule filter INPUT -i %s -p udp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_rule filter INPUT -i %s -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
 				fmt.Fprintf(&b, "        ensure_rule filter FORWARD -i %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
 				fmt.Fprintf(&b, "        ensure_rule filter FORWARD -o %s -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
 			}
@@ -71,26 +103,34 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 
 		b.WriteString("    if [ -z \"$table\" ] || [ \"$table\" = \"nat\" ]; then\n")
 		for _, r := range rules {
-			if r.Subnet == "" {
+			netCIDR, gwIP := normalizeSubnet(r.Subnet)
+			tag := "KEENLOOM_" + sanitizeTag(r.ID)
+			// DNS Hijack (:53 -> шлюз роутера): мобильные клиенты (Tele2/МТС/Билайн) шлют DNS
+			// на операторские IP, которые отвечают REFUSED с домашнего WAN — перехватываем на Keenetic DNS.
+			if r.KernelIface != "" && gwIP != "" {
+				fmt.Fprintf(&b, "        ensure_rule nat PREROUTING -i %s -p udp --dport 53 -m comment --comment %s -j DNAT --to-destination %s:53\n", r.KernelIface, tag, gwIP)
+				fmt.Fprintf(&b, "        ensure_rule nat PREROUTING -i %s -p tcp --dport 53 -m comment --comment %s -j DNAT --to-destination %s:53\n", r.KernelIface, tag, gwIP)
+			}
+			if netCIDR == "" {
 				continue
 			}
-			tag := "KEENLOOM_" + sanitizeTag(r.ID)
 			if r.NATOutIface != "" {
-				fmt.Fprintf(&b, "        ensure_rule nat POSTROUTING -s %s -o %s -m comment --comment %s -j MASQUERADE\n", r.Subnet, r.NATOutIface, tag)
+				fmt.Fprintf(&b, "        ensure_rule nat POSTROUTING -s %s -o %s -m comment --comment %s -j MASQUERADE\n", netCIDR, r.NATOutIface, tag)
 			} else {
-				fmt.Fprintf(&b, "        ensure_rule nat POSTROUTING -s %s ! -o %s -m comment --comment %s -j MASQUERADE\n", r.Subnet, r.KernelIface, tag)
+				fmt.Fprintf(&b, "        ensure_rule nat POSTROUTING -s %s ! -o %s -m comment --comment %s -j MASQUERADE\n", netCIDR, r.KernelIface, tag)
 			}
 		}
 		b.WriteString("    fi\n")
 
 		b.WriteString("    if [ -z \"$table\" ] || [ \"$table\" = \"mangle\" ]; then\n")
 		for _, r := range rules {
-			if r.Subnet == "" {
+			netCIDR, _ := normalizeSubnet(r.Subnet)
+			if netCIDR == "" {
 				continue
 			}
 			tag := "KEENLOOM_" + sanitizeTag(r.ID)
-			fmt.Fprintf(&b, "        ensure_rule mangle FORWARD -s %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", r.Subnet, tag)
-			fmt.Fprintf(&b, "        ensure_rule mangle FORWARD -d %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", r.Subnet, tag)
+			fmt.Fprintf(&b, "        ensure_rule mangle FORWARD -s %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", netCIDR, tag)
+			fmt.Fprintf(&b, "        ensure_rule mangle FORWARD -d %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", netCIDR, tag)
 		}
 		b.WriteString("    fi\n")
 	}

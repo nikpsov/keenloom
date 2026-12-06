@@ -446,10 +446,10 @@
 					bind:value={srvEngine}
 					onchange={() => {
 						if (srvEngine === 'qwdtt') {
-							if (srvSubnet === '10.77.66.1/24') srvSubnet = '10.70.66.1/16';
+							if (srvSubnet === '10.77.66.1/24') srvSubnet = '10.73.0.1/24';
 							if (srvUdp === 56000) srvUdp = 56100;
 						} else {
-							if (srvSubnet === '10.70.66.1/16') srvSubnet = '10.77.66.1/24';
+							if (srvSubnet === '10.73.0.1/24') srvSubnet = '10.77.66.1/24';
 							if (srvUdp === 56100) srvUdp = 56000;
 						}
 					}}

@@ -16,6 +16,8 @@ type LinkPayload struct {
 	Name       string   `json:"name,omitempty"`
 	Host       string   `json:"host"`
 	DTLSPort   int      `json:"dtlsPort"`
+	RawPort    int      `json:"rawPort,omitempty"`
+	DirectPort int      `json:"directPort,omitempty"`
 	WGPort     int      `json:"wgPort"`
 	ClientPort int      `json:"clientPort"`
 	Workers    int      `json:"workers,omitempty"`
@@ -89,6 +91,17 @@ func EncodeLink(p LinkPayload) (string, error) {
 		if dk := strings.TrimSpace(p.DiagKey); dk != "" {
 			q.Set("dk", dk)
 		}
+		// Явный &raw=<port> — Rawline и qWDTT Android подставляют Raw-порт прямо из ссылки вместо дефолтного 56003.
+		rawPort := p.RawPort
+		if rawPort <= 0 && mode == "raw" {
+			rawPort = p.DTLSPort
+		}
+		if rawPort > 0 {
+			q.Set("raw", strconv.Itoa(rawPort))
+		}
+		if p.DirectPort > 0 {
+			q.Set("direct", strconv.Itoa(p.DirectPort))
+		}
 		return "qwdtt://config?" + q.Encode(), nil
 	}
 
@@ -151,6 +164,8 @@ func DecodeLink(raw string) (LinkPayload, error) {
 			host = peer
 		}
 		cliPort, _ := strconv.Atoi(strings.TrimSpace(q.Get("port")))
+		rawPort, _ := strconv.Atoi(strings.TrimSpace(q.Get("raw")))
+		directPort, _ := strconv.Atoi(strings.TrimSpace(q.Get("direct")))
 		workers, _ := strconv.Atoi(strings.TrimSpace(q.Get("workers")))
 		if workers <= 0 {
 			workers, _ = strconv.Atoi(strings.TrimSpace(q.Get("n")))
@@ -168,6 +183,8 @@ func DecodeLink(raw string) (LinkPayload, error) {
 			Name:       strings.TrimSpace(q.Get("name")),
 			Host:       strings.TrimSpace(host),
 			DTLSPort:   dtlsPort,
+			RawPort:    rawPort,
+			DirectPort: directPort,
 			WGPort:     dtlsPort + 1,
 			ClientPort: defaultInt(cliPort, 9000),
 			Workers:    workers,

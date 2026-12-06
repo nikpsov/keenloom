@@ -395,6 +395,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 						MTU:         1300,
 						Public:      false,
 						PermitAll:   true,
+						EnableNAT:   true,
 					})
 				}
 			}
