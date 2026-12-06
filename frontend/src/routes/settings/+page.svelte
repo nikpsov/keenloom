@@ -308,23 +308,23 @@
 									</svg>
 								</span>
 								<div>
-									<h2 class="text-[14.5px] font-semibold m-0">Действия</h2>
-									<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">Управление фоновой службой keenloom на роутере.</p>
+									<h2 class="text-[15.5px] font-semibold m-0">Действия</h2>
+									<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Управление фоновой службой keenloom на роутере.</p>
 								</div>
 							</div>
 
-							<div class="flex items-center justify-between gap-4 pt-3 border-t" style="border-color: var(--border);">
+							<div class="flex items-center justify-between gap-4 pt-3.5 border-t" style="border-color: var(--border);">
 								<div>
-									<div class="text-[13.5px] font-medium">Перезапуск KeenLoom</div>
-									<div class="text-xs" style="color: var(--text-muted);">Выполняет <span class="mono">S99keenloom restart</span></div>
+									<div class="text-[14px] font-medium">Перезапуск KeenLoom</div>
+									<div class="text-[13px]" style="color: var(--text-muted);">Выполняет <span class="mono">S99keenloom restart</span></div>
 								</div>
-								<button type="button" class="kl-btn kl-btn-sm" disabled={restartingSvc} onclick={restartKeenloom}>
+								<button type="button" class="kl-btn" disabled={restartingSvc} onclick={restartKeenloom}>
 									{restartingSvc ? 'Перезапуск…' : 'Перезапустить'}
 								</button>
 							</div>
 						</div>
 
-						<div class="kl-card p-5 flex flex-col gap-3">
+						<div class="kl-card p-5 flex flex-col gap-3.5">
 							<div class="flex items-start gap-3">
 								<span class="kl-card-icon teal">
 									<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -333,20 +333,20 @@
 									</svg>
 								</span>
 								<div>
-									<h2 class="text-[14.5px] font-semibold m-0">Текущая сборка</h2>
-									<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">
+									<h2 class="text-[15.5px] font-semibold m-0">Текущая сборка</h2>
+									<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
 										Активная версия и ветка обновлений на этом роутере.
 									</p>
 								</div>
 							</div>
 
-							<div class="grid grid-cols-2 gap-3 text-xs pt-2 border-t" style="border-color: var(--border);">
+							<div class="grid grid-cols-2 gap-3 text-[13.5px] pt-3 border-t" style="border-color: var(--border);">
 								<div>
-									<div style="color: var(--text-faint);">Версия</div>
+									<div class="text-xs" style="color: var(--text-faint);">Версия</div>
 									<div class="mono font-semibold mt-0.5">{app.systemInfo?.version ?? '—'}</div>
 								</div>
 								<div>
-									<div style="color: var(--text-faint);">Ветка обновлений</div>
+									<div class="text-xs" style="color: var(--text-faint);">Ветка обновлений</div>
 									<div class="mono font-semibold mt-0.5">{savedBranch}</div>
 								</div>
 							</div>
@@ -359,7 +359,7 @@
 						</div>
 					</div>
 
-					<!-- Right column: Appearance (awg-manager style) -->
+					<!-- Right column: Clean Appearance (Theme + Show Summary only) -->
 					<div class="kl-card p-5 flex flex-col gap-4">
 						<div class="flex items-start gap-3">
 							<span class="kl-card-icon indigo">
@@ -372,16 +372,17 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[14.5px] font-semibold m-0">Внешний вид</h2>
-								<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">Применяется сразу и сохраняется локально в этом браузере.</p>
+								<h2 class="text-[15.5px] font-semibold m-0">Внешний вид</h2>
+								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Применяется сразу и сохраняется локально в этом браузере.</p>
 							</div>
 						</div>
 
 						<div class="flex flex-col gap-1.5">
-							<label for="selTheme" class="text-xs font-semibold">Цветовая схема</label>
+							<label for="selTheme" class="kl-label">Цветовая схема</label>
 							<select
 								id="selTheme"
-								class="kl-input"
+								name="theme"
+								class="kl-select"
 								value={theme.mode}
 								onchange={(e) => theme.set((e.currentTarget as HTMLSelectElement).value as ThemeMode)}
 							>
@@ -391,39 +392,10 @@
 							</select>
 						</div>
 
-						<div class="flex items-center justify-between gap-4 pt-3 border-t" style="border-color: var(--border);">
+						<div class="flex items-center justify-between gap-4 pt-3.5 border-t" style="border-color: var(--border);">
 							<div>
-								<div class="text-[13.5px] font-medium">Окраска иконок</div>
-								<div class="text-xs" style="color: var(--text-muted);">Цветовые акценты карточек настроек</div>
-							</div>
-							<div class="kl-segmented" role="group" aria-label="Окраска иконок">
-								<button type="button" aria-pressed={ui.iconStyle === 'strict'} onclick={() => ui.setIconStyle('strict')}>
-									Строгая
-								</button>
-								<button type="button" aria-pressed={ui.iconStyle === 'color'} onclick={() => ui.setIconStyle('color')}>
-									Красочная
-								</button>
-							</div>
-						</div>
-
-						<div class="flex items-center justify-between gap-4 pt-3 border-t" style="border-color: var(--border);">
-							<div>
-								<div class="text-[13.5px] font-medium">Компактный режим</div>
-								<div class="text-xs" style="color: var(--text-muted);">Сужает рабочую область по центру на широких мониторах</div>
-							</div>
-							<input
-								type="checkbox"
-								switch
-								checked={ui.compact}
-								onchange={(e) => ui.setCompact((e.currentTarget as HTMLInputElement).checked)}
-								aria-label="Компактный режим"
-							/>
-						</div>
-
-						<div class="flex items-center justify-between gap-4 pt-3 border-t" style="border-color: var(--border);">
-							<div>
-								<div class="text-[13.5px] font-medium">Отображать summary</div>
-								<div class="text-xs" style="color: var(--text-muted);">Плашка KPI-статистики наверху вкладок клиентов и серверов</div>
+								<div class="text-[14px] font-medium">Отображать summary</div>
+								<div class="text-[13px]" style="color: var(--text-muted);">Плашка KPI-статистики наверху вкладок клиентов и серверов</div>
 							</div>
 							<input
 								type="checkbox"
@@ -433,26 +405,12 @@
 								aria-label="Отображать summary"
 							/>
 						</div>
-
-						<div class="flex items-center justify-between gap-4 pt-3 border-t" style="border-color: var(--border);">
-							<div>
-								<div class="text-[13.5px] font-medium">Свернутое боковое меню</div>
-								<div class="text-xs" style="color: var(--text-muted);">Компактная панель иконок на десктопе</div>
-							</div>
-							<input
-								type="checkbox"
-								switch
-								checked={ui.sidebarCollapsed}
-								onchange={(e) => ui.setSidebarCollapsed((e.currentTarget as HTMLInputElement).checked)}
-								aria-label="Свернутое боковое меню"
-							/>
-						</div>
 					</div>
 				</div>
 			</div>
 		</div>
 
-		<!-- TAB 2: ОБНОВЛЕНИЯ (Поддержка ЛЮБОЙ ветки GitHub!) -->
+		<!-- TAB 2: ОБНОВЛЕНИЯ -->
 		<div
 			role="tabpanel"
 			id="set-panel-updates"
@@ -462,37 +420,35 @@
 		>
 			<div class="kl-tabpanel-body">
 				<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-					<!-- Branch & Self-Update Card -->
 					<div class="kl-card p-5 flex flex-col gap-4">
-						<div class="flex items-start justify-between gap-3">
-							<div class="flex items-start gap-3">
-								<span class="kl-card-icon ok">
-									<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-										<path d="M6 3v12" />
-										<circle cx="18" cy="6" r="3" />
-										<circle cx="6" cy="18" r="3" />
-										<path d="M18 9a9 9 0 0 1-9 9" />
-									</svg>
-								</span>
-								<div>
-									<h2 class="text-[14.5px] font-semibold m-0">Обновление KeenLoom (любая ветка GitHub)</h2>
-									<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">
-										Выберите <span class="mono">main</span> для стабильного релиза или любую ветку (<span class="mono">dev</span>, <span class="mono">feat/...</span>) для локального теста на роутере.
-									</p>
-								</div>
+						<div class="flex items-start gap-3">
+							<span class="kl-card-icon ok">
+								<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+									<path d="M6 3v12" />
+									<circle cx="18" cy="6" r="3" />
+									<circle cx="6" cy="18" r="3" />
+									<path d="M18 9a9 9 0 0 1-9 9" />
+								</svg>
+							</span>
+							<div>
+								<h2 class="text-[15.5px] font-semibold m-0">Обновление KeenLoom (ветка GitHub)</h2>
+								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
+									Выберите <span class="mono">main</span> для стабильного релиза или любую ветку (<span class="mono">dev</span>, <span class="mono">feat/...</span>) для тестов.
+								</p>
 							</div>
 						</div>
 
 						<div class="flex flex-col gap-1.5">
 							<div class="flex items-center justify-between gap-2">
-								<label for="selBranch" class="text-xs font-semibold">Ветка обновлений</label>
-								<button type="button" class="kl-btn kl-btn-sm !py-0.5 !px-2 !text-[11px]" disabled={loadingBranches} onclick={loadBranches}>
-									{loadingBranches ? 'Загрузка…' : 'Обновить список веток'}
+								<label for="selBranch" class="kl-label">Ветка обновлений</label>
+								<button type="button" class="kl-btn kl-btn-sm" disabled={loadingBranches} onclick={loadBranches}>
+									{loadingBranches ? 'Загрузка…' : 'Обновить список'}
 								</button>
 							</div>
 							<select
 								id="selBranch"
-								class="kl-input mono"
+								name="updateBranch"
+								class="kl-select mono"
 								bind:value={selectedBranch}
 								onchange={() => {
 									customBranch = '';
@@ -501,8 +457,8 @@
 								}}
 							>
 								{#if branches.length === 0}
-									<option value="main">main (стабильный релиз · OPKG feed)</option>
-									<option value="dev">dev (тестовая ветка)</option>
+									<option value="main">main — стабильный релиз (OPKG)</option>
+									<option value="dev">dev — тестовая ветка</option>
 									{#if selectedBranch && selectedBranch !== 'main' && selectedBranch !== 'dev'}
 										<option value={selectedBranch}>{selectedBranch}</option>
 									{/if}
@@ -516,9 +472,9 @@
 							</select>
 
 							{#if branchesErr}
-								<span class="text-[11.5px]" style="color: var(--warn);">{branchesErr}</span>
+								<span class="kl-hint" style="color: var(--warn);">{branchesErr}</span>
 							{:else if selectedBranchMeta}
-								<div class="flex items-center gap-2 flex-wrap text-[11.5px]">
+								<div class="flex items-center gap-2 flex-wrap text-[12.5px]">
 									{#if selectedBranchMeta.hasBuild}
 										<span class="kl-badge kl-badge-ok">Сборка готова</span>
 									{:else}
@@ -534,8 +490,8 @@
 							{/if}
 						</div>
 
-						<div class="flex flex-col gap-1">
-							<label for="customBranch" class="text-xs font-semibold">Или указать имя ветки вручную (опционально)</label>
+						<div class="flex flex-col gap-1.5">
+							<label for="customBranch" class="kl-label">Или указать имя ветки вручную (опционально)</label>
 							<input
 								id="customBranch"
 								class="kl-input mono"
@@ -550,13 +506,13 @@
 						</div>
 
 						{#if updErr}
-							<div class="text-xs px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
+							<div class="text-[13px] px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
 								{updErr}
 							</div>
 						{/if}
 
 						{#if updInfo}
-							<div class="p-3 rounded-md border text-xs flex flex-col gap-1.5" style="background: var(--surface-2); border-color: var(--border);">
+							<div class="p-3.5 rounded-md border text-[13px] flex flex-col gap-1.5" style="background: var(--surface-2); border-color: var(--border);">
 								<div class="flex items-center justify-between flex-wrap gap-2">
 									<span class="font-semibold">
 										Ветка: <span class="mono">{updInfo.branch}</span>
@@ -583,7 +539,7 @@
 										style="width: {updProgress}%; background: var(--accent);"
 									></div>
 								</div>
-								<div class="text-xs flex items-center justify-between" style="color: var(--text-muted);">
+								<div class="text-[13px] flex items-center justify-between" style="color: var(--text-muted);">
 									<span>{updStage}</span>
 									<span class="mono tabular">{updProgress}%</span>
 								</div>
@@ -613,7 +569,6 @@
 						</div>
 					</div>
 
-					<!-- Sources Form -->
 					<form onsubmit={saveSettings} class="kl-card p-5 flex flex-col gap-4">
 						<div class="flex items-start gap-3">
 							<span class="kl-card-icon">
@@ -624,30 +579,30 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[14.5px] font-semibold m-0">Источники обновлений и манифест ядер</h2>
-								<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">
-									Репозиторий GitHub для сборок веток, стабильный OPKG-фид и манифест бинарников ядер.
+								<h2 class="text-[15.5px] font-semibold m-0">Источники обновлений</h2>
+								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
+									Репозиторий GitHub для сборок веток, стабильный OPKG-фид и манифест ядер.
 								</p>
 							</div>
 						</div>
 
-						<div class="flex flex-col gap-1">
-							<label for="githubRepo" class="text-xs font-semibold">GitHub репозиторий (owner/repo)</label>
+						<div class="flex flex-col gap-1.5">
+							<label for="githubRepo" class="kl-label">GitHub репозиторий (owner/repo)</label>
 							<input id="githubRepo" class="kl-input mono" type="text" bind:value={githubRepo} required />
 						</div>
 
-						<div class="flex flex-col gap-1">
-							<label for="feedUrl" class="text-xs font-semibold">URL стабильного opkg-фида (main)</label>
+						<div class="flex flex-col gap-1.5">
+							<label for="feedUrl" class="kl-label">URL стабильного opkg-фида (main)</label>
 							<input id="feedUrl" class="kl-input mono" type="text" bind:value={feedUrl} required />
 						</div>
 
-						<div class="flex flex-col gap-1">
-							<label for="coresManifestUrl" class="text-xs font-semibold">URL манифеста ядер (cores-manifest.json)</label>
+						<div class="flex flex-col gap-1.5">
+							<label for="coresManifestUrl" class="kl-label">URL манифеста ядер (cores-manifest.json)</label>
 							<input id="coresManifestUrl" class="kl-input mono" type="text" bind:value={coresManifestUrl} required />
 						</div>
 
 						{#if errorMsg}
-							<div class="text-xs px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
+							<div class="text-[13px] px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
 								{errorMsg}
 							</div>
 						{/if}
@@ -681,19 +636,19 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[14.5px] font-semibold m-0">Веб-интерфейс</h2>
-								<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">Порт HTTP-сервера панели на роутере (0.0.0.0).</p>
+								<h2 class="text-[15.5px] font-semibold m-0">Веб-интерфейс</h2>
+								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Порт HTTP-сервера панели на роутере (0.0.0.0).</p>
 							</div>
 						</div>
 
-						<div class="flex flex-col gap-1">
-							<label for="listenPort" class="text-xs font-semibold">Порт Web UI</label>
+						<div class="flex flex-col gap-1.5">
+							<label for="listenPort" class="kl-label">Порт Web UI</label>
 							<input id="listenPort" class="kl-input mono" type="number" min="1024" max="65535" bind:value={listenPort} required />
-							<span class="text-[11.5px]" style="color: var(--text-muted);">По умолчанию 7780</span>
+							<span class="kl-hint">По умолчанию 7780</span>
 						</div>
 
 						{#if restartNote}
-							<div class="text-xs px-3 py-2 rounded-md" style="background: var(--warn-soft); color: var(--warn);">
+							<div class="text-[13px] px-3 py-2 rounded-md" style="background: var(--warn-soft); color: var(--warn);">
 								Порт изменён — выполните перезапуск службы на вкладке «Общие».
 							</div>
 						{/if}
@@ -713,14 +668,14 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[14.5px] font-semibold m-0">Авторизация KeeneticOS</h2>
-								<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">
+								<h2 class="text-[15.5px] font-semibold m-0">Авторизация KeeneticOS</h2>
+								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
 									Проксирование через локальный RCI <span class="mono">/auth</span> (x-ndw2 / x-ndw4-interactive).
 								</p>
 							</div>
 						</div>
 
-						<div class="p-3 rounded-md border text-xs" style="background: var(--surface-2); border-color: var(--border);">
+						<div class="p-3.5 rounded-md border text-[13px]" style="background: var(--surface-2); border-color: var(--border);">
 							<div class="font-semibold">Текущая сессия: <span class="mono">{app.auth.login ?? 'admin'}</span></div>
 							<div class="mono mt-1" style="color: var(--text-muted);">
 								Режим: {app.auth.devMode ? 'dev-no-auth' : 'HttpOnly Cookie (24ч)'}
@@ -751,8 +706,8 @@
 				<div class="kl-card overflow-hidden">
 					<div class="px-4 py-3.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
 						<div>
-							<h2 class="text-[14.5px] font-semibold m-0">Диагностика окружения KeeneticOS / Entware</h2>
-							<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">Параметры роутера, архитектуры и сборки keenloom.</p>
+							<h2 class="text-[15.5px] font-semibold m-0">Диагностика окружения KeeneticOS / Entware</h2>
+							<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Параметры роутера, архитектуры и сборки keenloom.</p>
 						</div>
 						<button type="button" class="kl-btn kl-btn-sm" onclick={() => app.refreshSystemInfo()}>Обновить</button>
 					</div>

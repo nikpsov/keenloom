@@ -237,8 +237,8 @@
 					</svg>
 				</span>
 				<div>
-					<h2 class="text-[14.5px] font-semibold m-0">Вход в VK по QR-коду</h2>
-					<p class="text-xs m-0 mt-1" style="color: var(--text-muted);">
+					<h2 class="text-[15.5px] font-semibold m-0">Вход в VK по QR-коду</h2>
+					<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">
 						Официальная авторизация без расширений — токен шифруется в локальном хранилище роутера (<span class="mono">AES-256-GCM</span>).
 					</p>
 				</div>
@@ -265,12 +265,12 @@
 					</svg>
 				</span>
 				<div>
-					<h2 class="text-[14.5px] font-semibold m-0">VK Teams (без аккаунта VK)</h2>
-					<p class="text-xs m-0 mt-1" style="color: var(--text-muted);">
+					<h2 class="text-[15.5px] font-semibold m-0">VK Teams (без аккаунта VK)</h2>
+					<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">
 						Клиенты <span class="mono">qWDTT</span> и <span class="mono">MRTT</span> могут получать гостевые TURN-креды через VK Teams без добавления аккаунта.
 					</p>
 					{#if teamsStatus}
-						<p class="text-xs m-0 mt-1 font-medium" style="color: var(--accent);">{teamsStatus}</p>
+						<p class="text-[13px] m-0 mt-1 font-medium" style="color: var(--accent);">{teamsStatus}</p>
 					{/if}
 				</div>
 			</div>
@@ -399,10 +399,12 @@
 										{/if}
 										<button
 											type="button"
-											class="kl-btn kl-btn-sm kl-btn-danger"
+											class="kl-act-btn is-danger"
+											title="Удалить аккаунт"
+											aria-label="Удалить {acc.label}"
 											onclick={() => removeOne(acc.id)}
 										>
-											Удалить
+											<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /></svg>
 										</button>
 									</div>
 								</td>

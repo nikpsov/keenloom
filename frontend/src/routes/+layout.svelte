@@ -247,11 +247,27 @@
 					title="Настройки"
 					aria-label="Перейти в настройки"
 				>
-					<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 						<circle cx="12" cy="12" r="3" />
 						<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
 					</svg>
 				</a>
+
+				{#if !app.auth.devMode}
+					<button
+						type="button"
+						class="kl-icon-btn is-danger"
+						title="Выйти из сессии ({app.auth.login ?? 'admin'})"
+						aria-label="Выйти из сессии"
+						onclick={() => app.logout()}
+					>
+						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+							<polyline points="16 17 21 12 16 7" />
+							<line x1="21" y1="12" x2="9" y2="12" />
+						</svg>
+					</button>
+				{/if}
 			</div>
 		</header>
 
@@ -394,18 +410,6 @@
 			</nav>
 
 			<div class="kl-sidebar-footer">
-				<div class="kl-router-chip">
-					<div class="flex items-center justify-between gap-2">
-						<span class="mono text-[11.5px] truncate">{app.auth.login ?? 'admin'} · :{app.systemInfo?.listenPort ?? 7780}</span>
-						<span class="kl-badge !py-0 !px-1.5 !text-[10.5px] mono">{app.systemInfo?.goArch ?? ''}</span>
-					</div>
-					{#if !app.auth.devMode}
-						<button type="button" class="kl-btn kl-btn-sm w-full mt-2" onclick={() => app.logout()}>
-							Выйти
-						</button>
-					{/if}
-				</div>
-
 				<button
 					type="button"
 					class="kl-collapse-btn"
@@ -674,17 +678,6 @@
 	.kl-sidebar-footer {
 		border-top: 1px solid var(--border);
 		padding: 10px 12px;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.kl-router-chip {
-		padding: 8px 10px;
-		border-radius: 6px;
-		background: var(--surface);
-		border: 1px solid var(--border);
-		color: var(--text-muted);
 	}
 
 	.kl-collapse-btn {
@@ -692,12 +685,12 @@
 		align-items: center;
 		gap: 10px;
 		width: 100%;
-		padding: 8px 10px;
+		padding: 9px 10px;
 		border-radius: 6px;
 		border: 0;
 		background: transparent;
 		color: var(--accent-nav);
-		font-size: 13px;
+		font-size: 13.5px;
 		font-weight: 500;
 		text-align: left;
 		cursor: pointer;
@@ -706,8 +699,8 @@
 		background: var(--bg-hover);
 	}
 	.kl-collapse-btn svg {
-		width: 16px;
-		height: 16px;
+		width: 17px;
+		height: 17px;
 		flex: none;
 		transition: transform 200ms;
 	}
@@ -717,7 +710,6 @@
 	.kl-shell.is-collapsed .kl-nav-label,
 	.kl-shell.is-collapsed .kl-nav-pill,
 	.kl-shell.is-collapsed .kl-nav-soon,
-	.kl-shell.is-collapsed .kl-router-chip,
 	.kl-shell.is-collapsed .kl-collapse-btn span {
 		display: none;
 	}
@@ -742,16 +734,12 @@
 	.kl-main {
 		grid-area: main;
 		min-width: 0;
-		padding: 24px 28px 48px;
+		padding: 22px 28px 44px;
 	}
 
 	.kl-container {
-		max-width: 1220px;
+		max-width: 1120px;
 		margin: 0 auto;
-	}
-
-	:global(body.kl-compact) .kl-container {
-		max-width: 960px;
 	}
 
 	.kl-drawer-backdrop {

@@ -139,8 +139,8 @@ func (m *Manager) Suggest(ctx context.Context, engine string) ServerSuggestion {
 		}
 	}
 
-	// 1. Уникальное имя: home-mrtt, home-mrtt-2, ... / home-qwdtt, home-qwdtt-2, ...
-	baseName := "home-" + engine
+	// 1. Уникальное имя: server-mrtt, server-mrtt-2, ... / server-qwdtt, server-qwdtt-2, ...
+	baseName := "server-" + engine
 	name := baseName
 	for i := 2; usedNames[strings.ToLower(name)]; i++ {
 		name = fmt.Sprintf("%s-%d", baseName, i)

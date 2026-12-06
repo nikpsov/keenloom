@@ -14,15 +14,19 @@
 	let accounts = $state<AccountMeta[]>([]);
 	let loading = $state(true);
 
-	// Живые логи прямо под карточкой каждого сервера (через SSE /api/events + начальный tail).
-	let openLogs = $state<Record<string, boolean>>({});
-	let logsByServer = $state<Record<string, string[]>>({});
-	let logEls = $state<Record<string, HTMLPreElement | null>>({});
+	// Unified Live Log Modal (SSE + tail + PID in header)
+	let logDlg: HTMLDialogElement | undefined;
+	let logInstId = $state('');
+	let logTitle = $state('');
+	let logPid = $state<number | undefined>(undefined);
+	let logState = $state('');
+	let logLines = $state<string[]>([]);
+	let logPreEl: HTMLPreElement | undefined;
 	let es: EventSource | null = null;
 
 	let addDlg: HTMLDialogElement | undefined;
-	let srvName = $state('home-mrtt');
-	let srvEngine = $state('mrtt');
+	let srvName = $state('server-qwdtt');
+	let srvEngine = $state('qwdtt');
 	let srvHost = $state('');
 	let srvUdp = $state(56100);
 	let srvBind = $state(56100);
@@ -70,12 +74,26 @@
 		servers.map((s) => String(s.config?.externalHost ?? '')).find((h) => h.trim() !== '') || '—'
 	);
 
+	const addAdvPreview = $derived(
+		`${srvEngine === 'qwdtt' ? `:${srvUdp}/${Number(srvUdp) + 1}` : `:${srvUdp}`} · ${srvSubnet} · ${srvDefaultWorkers}`
+	);
+	const editAdvPreview = $derived(
+		`${editEngine === 'qwdtt' ? `:${editUdp}/${Number(editUdp) + 1}` : `:${editUdp}`} · ${editSubnet} · ${editDefaultWorkers}`
+	);
+
 	async function load() {
 		loading = true;
 		try {
 			const [all, accs] = await Promise.all([api.listInstances(), api.listAccounts()]);
 			servers = all.filter((x) => x.role === 'server');
 			accounts = accs;
+			if (logInstId) {
+				const cur = servers.find((s) => s.id === logInstId);
+				if (cur) {
+					logPid = cur.runtime.pid;
+					logState = cur.runtime.state;
+				}
+			}
 			void app.refreshCounts();
 		} catch (e) {
 			app.notify(e instanceof APIError ? e.message : 'Ошибка загрузки серверов');
@@ -84,24 +102,30 @@
 		}
 	}
 
-	async function loadServerLogs(id: string) {
+	async function refreshLogModal() {
+		if (!logInstId) return;
 		try {
-			const res = await api.instanceLogs(id, 200);
-			logsByServer = { ...logsByServer, [id]: res.lines ?? [] };
+			const res = await api.instanceLogs(logInstId, 200);
+			logLines = res.lines ?? [];
 			await tick();
-			const el = logEls[id];
-			if (el) el.scrollTop = el.scrollHeight;
+			if (logPreEl) logPreEl.scrollTop = logPreEl.scrollHeight;
 		} catch {
-			logsByServer = { ...logsByServer, [id]: [] };
+			logLines = [];
 		}
 	}
 
-	async function toggleLogs(id: string) {
-		const next = !openLogs[id];
-		openLogs = { ...openLogs, [id]: next };
-		if (next) {
-			await loadServerLogs(id);
-		}
+	async function openLogs(s: InstanceView) {
+		logInstId = s.id;
+		logTitle = `${s.name} (${s.engine.toUpperCase()})`;
+		logPid = s.runtime.pid;
+		logState = s.runtime.state;
+		logDlg?.showModal();
+		await refreshLogModal();
+	}
+
+	async function copyLog() {
+		const ok = await copyText(logLines.join('\n'), logDlg);
+		app.notify(ok ? 'Лог скопирован' : 'Не удалось скопировать лог');
 	}
 
 	function connectSSE() {
@@ -110,13 +134,10 @@
 		es.addEventListener('log.line', (ev) => {
 			try {
 				const msg = JSON.parse((ev as MessageEvent).data) as { instanceId: string; ts: string; line: string };
-				if (!msg.instanceId || !openLogs[msg.instanceId]) return;
-				const prev = logsByServer[msg.instanceId] ?? [];
-				const next = [...prev, `${msg.ts} ${msg.line}`].slice(-300);
-				logsByServer = { ...logsByServer, [msg.instanceId]: next };
+				if (!logInstId || msg.instanceId !== logInstId) return;
+				logLines = [...logLines, `${msg.ts} ${msg.line}`].slice(-300);
 				void tick().then(() => {
-					const el = logEls[msg.instanceId];
-					if (el) el.scrollTop = el.scrollHeight;
+					if (logPreEl) logPreEl.scrollTop = logPreEl.scrollHeight;
 				});
 			} catch {
 				// ignore malformed event
@@ -199,13 +220,11 @@
 	}
 
 	function toggleAcc(id: string) {
-		if (srvAccIds.includes(id)) srvAccIds = srvAccIds.filter((x) => x !== id);
-		else srvAccIds = [...srvAccIds, id];
+		srvAccIds = srvAccIds.includes(id) ? srvAccIds.filter((x) => x !== id) : [...srvAccIds, id];
 	}
 
 	function toggleEditAcc(id: string) {
-		if (editAccIds.includes(id)) editAccIds = editAccIds.filter((x) => x !== id);
-		else editAccIds = [...editAccIds, id];
+		editAccIds = editAccIds.includes(id) ? editAccIds.filter((x) => x !== id) : [...editAccIds, id];
 	}
 
 	async function createServer(e: SubmitEvent) {
@@ -287,13 +306,8 @@
 
 	async function toggleStartStop(s: InstanceView) {
 		try {
-			if (s.enabled) {
-				await api.stopInstance(s.id);
-			} else {
-				await api.startInstance(s.id);
-				openLogs = { ...openLogs, [s.id]: true };
-				void loadServerLogs(s.id);
-			}
+			if (s.enabled) await api.stopInstance(s.id);
+			else await api.startInstance(s.id);
 			await load();
 		} catch (e) {
 			app.notify(e instanceof APIError ? e.message : 'Ошибка управления сервером');
@@ -327,6 +341,16 @@
 		}
 	}
 
+	async function quickCopyUserLink(srv: InstanceView, uid: string) {
+		try {
+			const res = await api.serverUserLink(srv.id, uid);
+			const ok = await copyText(res.link);
+			app.notify(ok ? 'Ссылка скопирована' : 'Не удалось скопировать — откройте QR-окно');
+		} catch (e) {
+			app.notify(e instanceof APIError ? e.message : 'Ошибка генерации ссылки');
+		}
+	}
+
 	async function showUserLink(srv: InstanceView, uid: string, uname: string) {
 		try {
 			const res = await api.serverUserLink(srv.id, uid);
@@ -355,320 +379,262 @@
 	}
 </script>
 
-<div class="flex flex-col gap-4">
+<div class="flex flex-col gap-3.5">
 	<div class="kl-kpi-grid kl-summary-strip">
 		<div class="kl-kpi-card">
-			<span class="text-[11.5px] font-medium" style="color: var(--text-muted);">Серверы раздачи</span>
-			<span class="text-xl font-bold tabular">
-				{upServers} <span class="text-xs font-medium" style="color: var(--text-muted);">/ {servers.length}</span>
+			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Серверы раздачи</span>
+			<span class="text-[19px] font-bold tabular">
+				{upServers} <span class="text-sm font-medium" style="color: var(--text-muted);">/ {servers.length}</span>
 			</span>
-			<span class="text-[11.5px]" style="color: var(--text-faint);">qWDTT + MRTT на роутере</span>
+			<span class="text-xs" style="color: var(--text-faint);">qWDTT + MRTT на роутере</span>
 		</div>
 		<div class="kl-kpi-card">
-			<span class="text-[11.5px] font-medium" style="color: var(--text-muted);">Пользователей</span>
-			<span class="text-xl font-bold tabular">{totalUsers}</span>
-			<span class="text-[11.5px]" style="color: var(--text-faint);">Уникальные ключи и QR</span>
+			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Пользователей</span>
+			<span class="text-[19px] font-bold tabular">{totalUsers}</span>
+			<span class="text-xs" style="color: var(--text-faint);">Уникальные ключи и QR</span>
 		</div>
 		<div class="kl-kpi-card">
-			<span class="text-[11.5px] font-medium" style="color: var(--text-muted);">Внешний хост</span>
-			<span class="text-sm font-bold mono mt-1 truncate">{primaryHost}</span>
-			<span class="text-[11.5px]" style="color: var(--text-faint);">WAN IP или KeenDNS</span>
+			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Внешний хост</span>
+			<span class="text-[15px] font-bold mono mt-0.5 truncate">{primaryHost}</span>
+			<span class="text-xs" style="color: var(--text-faint);">WAN IP или KeenDNS</span>
 		</div>
 		<div class="kl-kpi-card">
-			<span class="text-[11.5px] font-medium" style="color: var(--text-muted);">Firewall / NAT</span>
-			<span class="text-sm font-bold mt-1">{app.systemInfo?.hooksInstalled ? 'NDM auto' : 'Ручной'}</span>
-			<span class="text-[11.5px]" style="color: var(--text-faint);">Автоподбор свободных портов</span>
+			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Firewall / NAT</span>
+			<span class="text-[16px] font-bold mt-0.5">{app.systemInfo?.hooksInstalled ? 'NDM auto' : 'Ручной'}</span>
+			<span class="text-xs" style="color: var(--text-faint);">Автоподбор свободных портов</span>
 		</div>
 	</div>
 
-	<div class="flex items-center justify-between flex-wrap gap-2">
-		<div class="text-xs" style="color: var(--text-muted);">
-			Потоки по умолчанию для <span class="mono">{app.systemInfo?.goArch ?? '—'}</span>:
-			<strong class="mono" style="color: var(--text);">{archDefaultWorkers()}</strong>
-			(свободные порты, подсети и OpkgTun подбираются автоматически)
-		</div>
+	<div class="flex items-center justify-end">
 		<button type="button" class="kl-btn kl-btn-primary" onclick={openAdd}>
 			+ Создать сервер
 		</button>
 	</div>
 
 	{#if loading}
-		<div class="kl-card p-6 text-xs" style="color: var(--text-muted);">Загрузка…</div>
+		<div class="kl-card p-5 text-[13.5px]" style="color: var(--text-muted);">Загрузка…</div>
 	{:else if servers.length === 0}
-		<div class="kl-card p-6 text-xs" style="color: var(--text-muted);">
+		<div class="kl-card p-5 text-[13.5px]" style="color: var(--text-muted);">
 			Серверов пока нет. Создайте хост MRTT или qWDTT на роутере и раздавайте клиентские ссылки или QR-коды.
 		</div>
 	{:else}
 		{#each servers as s (s.id)}
+			{@const dtlsPort = Number(s.config?.udpPort ?? (s.engine === 'qwdtt' ? 56100 : 56000))}
 			<article class="kl-card overflow-hidden">
-				<div class="px-4 py-3 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
-					<div class="flex items-center gap-2 flex-wrap">
-						<h2 class="text-[14.5px] font-semibold m-0">{s.name}</h2>
-						<span class="kl-badge {s.engine === 'qwdtt' ? 'kl-badge-teal' : 'kl-badge-blue'}">{s.engine.toUpperCase()}</span>
-						{#if s.ndmsIface}<span class="kl-badge mono">{s.ndmsIface}</span>{/if}
-						<span class="kl-badge mono">потоки: {Number(s.config?.defaultWorkers ?? archDefaultWorkers())}</span>
-						{#if s.config?.accessMode === 'internet'}
-							<span class="kl-badge kl-badge-warn">Только интернет</span>
-						{/if}
+				<!-- Compact Unified Header (status dot + name + 1 engine badge; icon actions + switch) -->
+				<div class="px-3.5 py-2.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
+					<div class="flex items-center gap-2.5 min-w-0">
 						<span
-							class="kl-badge"
-							class:kl-badge-ok={s.runtime.state === 'up'}
-							class:kl-badge-err={s.runtime.state === 'error'}
-						>
-							<span class="w-1.5 h-1.5 rounded-full bg-current"></span>
-							{s.runtime.state}{s.runtime.pid ? ` · pid ${s.runtime.pid}` : ''}
-						</span>
+							class="kl-status-dot"
+							class:up={s.runtime.state === 'up'}
+							class:err={s.runtime.state === 'error'}
+							class:warn={s.runtime.state === 'starting'}
+							title={s.runtime.state}
+						></span>
+						<h2 class="text-[15px] font-semibold m-0 truncate">{s.name}</h2>
+						<span class="kl-badge {s.engine === 'qwdtt' ? 'kl-badge-teal' : 'kl-badge-blue'}">{s.engine.toUpperCase()}</span>
 					</div>
-					<div class="flex items-center gap-2 flex-wrap">
-						<button type="button" class="kl-btn kl-btn-sm" onclick={() => toggleStartStop(s)}>
-							{s.enabled ? 'Остановить' : 'Запустить'}
+
+					<div class="flex items-center gap-1.5">
+						<button type="button" class="kl-act-btn" title="Живые логи" aria-label="Логи {s.name}" onclick={() => openLogs(s)}>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>
 						</button>
-						{#if s.enabled}
-							<button type="button" class="kl-btn kl-btn-sm" onclick={() => api.restartInstance(s.id).then(load)}>
-								Перезапустить
-							</button>
-						{/if}
-						<button
-							type="button"
-							class="kl-btn kl-btn-sm"
-							style={openLogs[s.id] ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border);' : ''}
-							onclick={() => toggleLogs(s.id)}
-						>
-							{openLogs[s.id] ? 'Скрыть логи' : 'Логи (live)'}
+						<button type="button" class="kl-act-btn" title="Перезапустить" aria-label="Перезапустить {s.name}" onclick={() => api.restartInstance(s.id).then(load)}>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
 						</button>
-						<button type="button" class="kl-btn kl-btn-sm" onclick={() => openEdit(s)}>
-							Изменить
+						<button type="button" class="kl-act-btn" title="Изменить" aria-label="Изменить {s.name}" onclick={() => openEdit(s)}>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" /></svg>
 						</button>
-						<button type="button" class="kl-btn kl-btn-primary kl-btn-sm" onclick={() => openAddUser(s)}>
-							+ Пользователь
+						<button type="button" class="kl-act-btn is-danger" title="Удалить" aria-label="Удалить {s.name}" onclick={() => api.deleteInstance(s.id).then(load)}>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
 						</button>
-						<button type="button" class="kl-btn kl-btn-sm kl-btn-danger" onclick={() => api.deleteInstance(s.id).then(load)}>
-							Удалить
-						</button>
+						<span class="kl-act-divider" aria-hidden="true"></span>
+						<input type="checkbox" switch checked={s.enabled} onchange={() => toggleStartStop(s)} aria-label="Переключить {s.name}" />
 					</div>
 				</div>
 
 				{#if s.engine === 'mrtt' && (!s.accountIds || s.accountIds.length === 0)}
-					<div class="px-4 py-2.5 border-b text-xs" style="background: var(--warn-soft); color: var(--warn); border-color: var(--border);">
-						<strong>Аккаунт VK / MAX не привязан:</strong> ссылки выдаются без Server-Binding (клиентам потребуется собственный аккаунт VK/MAX).
-						Чтобы клиенты подключались без логина, добавьте аккаунт на вкладке «Аккаунты» и выберите его в «Изменить».
+					<div class="px-3.5 py-2 border-b text-[13px]" style="background: var(--warn-soft); color: var(--warn); border-color: var(--border);">
+						<strong>Аккаунт VK / MAX не привязан:</strong> ссылки выдаются без Server-Binding. Добавьте аккаунт во вкладке «Аккаунты» и выберите его в редактировании.
 					</div>
 				{/if}
 
 				{#if s.runtime.lastError}
-					<div class="px-4 py-2.5 border-b text-xs" style="background: var(--err-soft); color: var(--err); border-color: var(--border);">
+					<div class="px-3.5 py-2 border-b text-[13px]" style="background: var(--err-soft); color: var(--err); border-color: var(--border);">
 						Ошибка: {s.runtime.lastError}
 					</div>
 				{/if}
 
-				<div class="px-4 py-3 border-b text-xs grid grid-cols-1 sm:grid-cols-3 gap-3" style="background: color-mix(in srgb, var(--surface-2) 55%, transparent); border-color: var(--border);">
-					<div>
-						<div class="text-[11px] uppercase tracking-wider" style="color: var(--text-faint);">Внешний хост</div>
-						<div class="mono font-medium mt-0.5">{String(s.config?.externalHost ?? '—')}</div>
+				<!-- 4-Column Aligned Specs Bar -->
+				<div class="kl-specs-bar">
+					<div class="kl-spec-cell">
+						<span class="kl-spec-k">Внешний хост</span>
+						<span class="kl-spec-v mono">{String(s.config?.externalHost ?? '—')}</span>
 					</div>
-					<div>
-						<div class="text-[11px] uppercase tracking-wider" style="color: var(--text-faint);">Порты / Подсеть</div>
-						<div class="mono font-medium mt-0.5">
+					<div class="kl-spec-cell">
+						<span class="kl-spec-k">{s.engine === 'qwdtt' ? 'Порты (DTLS / RAW)' : 'Порты (UDP / TCP)'}</span>
+						<span class="kl-spec-v mono">
 							{#if s.engine === 'qwdtt'}
-								{@const dtlsPort = Number(s.config?.udpPort ?? 56100)}
-								DTLS :{dtlsPort} · RAW :{dtlsPort + 1} · {String(s.config?.subnet ?? '')}
+								:{dtlsPort} / :{dtlsPort + 1}
 							{:else}
-								UDP :{String(s.config?.udpPort ?? 56000)} · TCP :{String(s.config?.bindPort ?? 56002)} · {String(s.config?.subnet ?? '')}
+								:{dtlsPort}{Number(s.config?.bindPort ?? dtlsPort) !== dtlsPort ? ` / :${s.config?.bindPort}` : ''}
 							{/if}
-						</div>
+						</span>
 					</div>
-					<div>
-						<div class="text-[11px] uppercase tracking-wider" style="color: var(--text-faint);">Пул VK / MAX / Доступ</div>
-						<div class="font-medium mt-0.5">
-							<span class="mono">{s.accountIds?.length ? s.accountIds.join(', ') : 'Без привязки'}</span>
-							<span style="color: var(--text-faint);"> · {s.config?.accessMode === 'internet' ? 'Только интернет' : 'Полный доступ'}</span>
-						</div>
+					<div class="kl-spec-cell">
+						<span class="kl-spec-k">Интерфейс / Подсеть</span>
+						<span class="kl-spec-v mono">{s.ndmsIface || s.kernelIface || '—'} · {String(s.config?.subnet ?? '')}</span>
+					</div>
+					<div class="kl-spec-cell">
+						<span class="kl-spec-k">{s.accountIds?.length ? 'Доступ · Пул' : 'Доступ клиентов'}</span>
+						<span class="kl-spec-v" style={s.config?.accessMode === 'internet' ? 'color: var(--warn); font-weight: 600;' : ''}>
+							{s.config?.accessMode === 'internet' ? 'Только интернет' : 'Полный доступ'}{s.accountIds?.length ? ` · ${s.accountIds.join(', ')}` : ''}
+						</span>
 					</div>
 				</div>
 
-				{#if s.users && s.users.length > 0}
-					<div class="kl-table-wrap">
-						<table class="kl-table">
-							<thead>
-								<tr>
-									<th>Пользователь</th>
-									<th>Потоки</th>
-									<th style="text-align: right;">Подключение</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each s.users as u (u.id)}
-									<tr>
-										<td><strong>{u.name}</strong></td>
-										<td class="mono tabular">{u.maxWorkers}</td>
-										<td>
-											<div class="flex items-center justify-end gap-2">
-												<button type="button" class="kl-btn kl-btn-sm" onclick={() => showUserLink(s, u.id, u.name)}>
-													Ссылка / QR
-												</button>
-												<button type="button" class="kl-btn kl-btn-sm kl-btn-danger" onclick={() => api.deleteServerUser(s.id, u.id).then(load)}>
-													Удалить
-												</button>
-											</div>
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
+				<!-- Clearly Separated Nested Users Section -->
+				<div class="kl-users-section">
+					<div class="flex items-center justify-between gap-2">
+						<span class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold" style="color: var(--text-muted);">
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+							<span>Пользователи · {s.users?.length ?? 0}</span>
+						</span>
+						<button type="button" class="kl-btn kl-btn-sm !py-1 !px-2.5" onclick={() => openAddUser(s)}>
+							+ Добавить
+						</button>
 					</div>
-				{:else}
-					<div class="px-4 py-3 text-xs" style="color: var(--text-muted);">Пользователей пока нет — нажмите «+ Пользователь».</div>
-				{/if}
 
-				{#if openLogs[s.id]}
-					<div class="border-t" style="border-color: var(--border);">
-						<div class="px-4 py-2 flex items-center justify-between" style="background: var(--surface-2);">
-							<span class="text-xs font-semibold flex items-center gap-1.5">
-								<span class="inline-block w-2 h-2 rounded-full" style="background: var(--ok);"></span>
-								Живой лог: {s.name} ({s.engine})
-							</span>
-							<div class="flex gap-1.5">
-								<button type="button" class="kl-btn kl-btn-sm !py-0.5 !px-2 !text-[11px]" onclick={() => loadServerLogs(s.id)}>Обновить</button>
-								<button
-									type="button"
-									class="kl-btn kl-btn-sm !py-0.5 !px-2 !text-[11px]"
-									onclick={() => (logsByServer = { ...logsByServer, [s.id]: [] })}
-								>Очистить</button>
-							</div>
+					{#if s.users && s.users.length > 0}
+						<div class="kl-users-list">
+							{#each s.users as u (u.id)}
+								<div class="kl-user-row">
+									<div class="flex items-center gap-2.5 flex-wrap min-w-0">
+										<strong class="truncate">{u.name}</strong>
+										<span class="mono text-[12.5px]" style="color: var(--text-muted);">{u.maxWorkers} потоков</span>
+									</div>
+									<div class="flex items-center gap-1.5">
+										<button
+											type="button"
+											class="kl-act-btn sm"
+											title="Скопировать ссылку"
+											aria-label="Скопировать ссылку {u.name}"
+											onclick={() => quickCopyUserLink(s, u.id)}
+										>
+											<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+										</button>
+										<button
+											type="button"
+											class="kl-act-btn sm"
+											title="QR-код и ссылка"
+											aria-label="QR-код {u.name}"
+											onclick={() => showUserLink(s, u.id, u.name)}
+										>
+											<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><path d="M14 14h3v3h-3zM19 19h2v2h-2zM14 20h2" /></svg>
+										</button>
+										<button
+											type="button"
+											class="kl-act-btn sm is-danger"
+											title="Удалить пользователя"
+											aria-label="Удалить {u.name}"
+											onclick={() => api.deleteServerUser(s.id, u.id).then(load)}
+										>
+											<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /></svg>
+										</button>
+									</div>
+								</div>
+							{/each}
 						</div>
-						<pre
-							bind:this={logEls[s.id]}
-							class="mono text-[11.5px] leading-relaxed p-3.5 overflow-auto max-h-[260px] m-0 whitespace-pre-wrap break-all border-t"
-							style="background: var(--bg-code); color: var(--text-muted); border-color: var(--border);"
-						>{logsByServer[s.id]?.length ? logsByServer[s.id].join('\n') : 'Лог пока пуст — запустите сервер, чтобы увидеть вывод процесса в реальном времени.'}</pre>
-					</div>
-				{/if}
+					{:else}
+						<div class="text-[13px] px-1" style="color: var(--text-muted);">
+							Пользователей пока нет — нажмите «+ Добавить».
+						</div>
+					{/if}
+				</div>
 			</article>
 		{/each}
 	{/if}
 </div>
 
+<!-- Add Server Modal (Simple form + Collapsed Advanced Parameters) -->
 <dialog
 	bind:this={addDlg}
 	closedby="any"
 	aria-labelledby="addSrvTitle"
 	class="kl-dialog"
-	style="width: min(560px, calc(100vw - 24px));"
 	onclick={(e) => { if (e.target === addDlg) addDlg?.close(); }}
 >
-	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="addSrvTitle" class="text-[15px] font-bold m-0">Создать сервер на роутере</h2>
+	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
+		<h2 id="addSrvTitle" class="text-[15.5px] font-bold m-0">Создать сервер</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => addDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
-	<form onsubmit={createServer} class="p-4 flex flex-col gap-3 overflow-y-auto max-h-[calc(100dvh-120px)]">
-		<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-			<div class="flex flex-col gap-1">
-				<label for="srvName" class="text-xs font-semibold">Имя</label>
+	<form onsubmit={createServer} class="p-5 flex flex-col gap-3.5 overflow-y-auto max-h-[calc(100dvh-120px)]">
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+			<div class="flex flex-col gap-1.5">
+				<label for="srvName" class="kl-label">Имя сервера</label>
 				<input id="srvName" class="kl-input" type="text" bind:value={srvName} required />
 			</div>
-			<div class="flex flex-col gap-1">
-				<label for="srvEng" class="text-xs font-semibold">Движок</label>
+			<div class="flex flex-col gap-1.5">
+				<label for="srvEng" class="kl-label">Движок</label>
 				<select
 					id="srvEng"
-					class="kl-input"
+					name="srvEng"
+					class="kl-select"
 					bind:value={srvEngine}
 					onchange={() => applySuggestion(srvEngine, true)}
 				>
-					<option value="mrtt">MRTT 1.5 (Server-Binding VK / MAX)</option>
-					<option value="qwdtt">qWDTT (Raw-IP + DTLS пинг)</option>
-				</select>
-			</div>
-			<div class="flex flex-col gap-1 sm:col-span-2">
-				<label for="srvHost" class="text-xs font-semibold">Внешний хост (белый IP или KeenDNS / Netcraze)</label>
-				<div class="flex gap-2">
-					<input id="srvHost" class="kl-input mono flex-1" type="text" placeholder="109.106.138.237 или home.keenetic.pro" bind:value={srvHost} required />
-					<button
-						type="button"
-						class="kl-btn kl-btn-sm whitespace-nowrap"
-						disabled={detectingHost}
-						onclick={() => detectExternalHost('add')}
-					>
-						{detectingHost ? 'Поиск…' : 'Определить IP'}
-					</button>
-				</div>
-				{#if hostInfo && hostInfo.candidates?.length > 0}
-					<div class="flex flex-wrap gap-1.5 mt-0.5">
-						{#each hostInfo.candidates as cand}
-							<button
-								type="button"
-								class="kl-btn kl-btn-sm !py-0.5 !px-2 !text-[11px] mono"
-								style={srvHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
-								onclick={() => (srvHost = cand.value)}
-							>{cand.label}: {cand.value}</button>
-						{/each}
-					</div>
-				{/if}
-				{#if hostInfo?.behindNat}
-					<span class="text-[11px]" style="color: var(--warn);">
-						Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
-					</span>
-				{/if}
-			</div>
-			<div class="flex flex-col gap-1">
-				<label for="srvUdp" class="text-xs font-semibold">
-					{srvEngine === 'qwdtt' ? 'UDP порт (DTLS / пинг)' : 'UDP порт'}
-				</label>
-				<input id="srvUdp" class="kl-input mono" type="number" min="1" max={srvEngine === 'qwdtt' ? 65534 : 65535} bind:value={srvUdp} required />
-				{#if srvEngine === 'qwdtt'}
-					<span class="text-[11px]" style="color: var(--text-muted);">
-						RAW-трафик займёт порт <strong class="mono">{Number(srvUdp) + 1}</strong> (откроются оба)
-					</span>
-				{/if}
-			</div>
-			{#if srvEngine === 'mrtt'}
-				<div class="flex flex-col gap-1">
-					<label for="srvBind" class="text-xs font-semibold">TCP порт Binding API</label>
-					<input id="srvBind" class="kl-input mono" type="number" min="0" max="65535" bind:value={srvBind} />
-					<span class="text-[11px]" style="color: var(--text-muted);">Может совпадать с UDP (разные протоколы)</span>
-				</div>
-			{:else}
-				<div class="flex flex-col gap-1">
-					<label for="srvVkHash" class="text-xs font-semibold">VK-хеш звонка по ум. (опц.)</label>
-					<input id="srvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={srvDefaultVkHash} />
-				</div>
-			{/if}
-			<div class="flex flex-col gap-1">
-				<label for="srvSubnet" class="text-xs font-semibold">Подсеть туннеля (CIDR)</label>
-				<input id="srvSubnet" class="kl-input mono" type="text" bind:value={srvSubnet} required />
-				<span class="text-[11px]" style="color: var(--text-muted);">
-					{loadingSuggest ? 'Подбираем свободные порты и подсеть…' : 'Подобраны свободные порты и подсеть'}
-				</span>
-			</div>
-			<div class="flex flex-col gap-1">
-				<label for="srvWorkers" class="text-xs font-semibold">Потоки на клиента по ум. (кратно 9)</label>
-				<div class="flex gap-1.5 items-center flex-wrap">
-					<input id="srvWorkers" class="kl-input mono w-20" type="number" min="9" max="72" step="9" bind:value={srvDefaultWorkers} />
-					{#each WORKER_PRESETS as n}
-						<button
-							type="button"
-							class="kl-btn kl-btn-sm mono"
-							style={srvDefaultWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
-							onclick={() => (srvDefaultWorkers = n)}
-						>{n}</button>
-					{/each}
-				</div>
-				<span class="text-[11px]" style="color: var(--text-muted);">MIPS: 9 · ARM64: 27</span>
-			</div>
-			<div class="flex flex-col gap-1 sm:col-span-2">
-				<label for="srvAccessMode" class="text-xs font-semibold">Доступ клиентов сервера</label>
-				<select id="srvAccessMode" class="kl-input" bind:value={srvAccessMode}>
-					<option value="full">Полный доступ (Интернет + домашняя сеть LAN)</option>
-					<option value="internet">Только интернет (изоляция LAN 192.168/172.16 и сервисов роутера)</option>
+					<option value="qwdtt">qWDTT (Raw-IP + DTLS)</option>
+					<option value="mrtt">MRTT 1.5 (Server-Binding)</option>
 				</select>
 			</div>
 		</div>
 
+		<div class="flex flex-col gap-1.5">
+			<label for="srvHost" class="kl-label">Внешний хост (белый IP или KeenDNS / Netcraze)</label>
+			<div class="flex gap-2">
+				<input id="srvHost" class="kl-input mono flex-1" type="text" placeholder="109.106.138.237 или home.keenetic.pro" bind:value={srvHost} required />
+				<button
+					type="button"
+					class="kl-btn whitespace-nowrap"
+					disabled={detectingHost}
+					onclick={() => detectExternalHost('add')}
+				>
+					{detectingHost ? 'Поиск…' : 'Определить IP'}
+				</button>
+			</div>
+			{#if hostInfo && hostInfo.candidates?.length > 0}
+				<div class="flex flex-wrap gap-1.5 mt-0.5">
+					{#each hostInfo.candidates as cand}
+						<button
+							type="button"
+							class="kl-btn kl-btn-sm mono"
+							style={srvHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+							onclick={() => (srvHost = cand.value)}
+						>{cand.label}: {cand.value}</button>
+					{/each}
+				</div>
+			{/if}
+			{#if hostInfo?.behindNat}
+				<span class="kl-hint" style="color: var(--warn);">
+					Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
+				</span>
+			{/if}
+		</div>
+
+		<div class="flex flex-col gap-1.5">
+			<label for="srvAccessMode" class="kl-label">Доступ клиентов сервера</label>
+			<select id="srvAccessMode" name="srvAccessMode" class="kl-select" bind:value={srvAccessMode}>
+				<option value="full">Полный доступ (Интернет + домашняя сеть LAN)</option>
+				<option value="internet">Только интернет (изоляция LAN и сервисов роутера)</option>
+			</select>
+		</div>
+
 		{#if accounts.length > 0}
-			<div class="flex flex-col gap-1">
-				<span class="text-xs font-semibold">Пул аккаунтов VK / MAX</span>
+			<div class="flex flex-col gap-1.5">
+				<span class="kl-label">Пул аккаунтов VK / MAX</span>
 				<div class="flex flex-wrap gap-2">
 					{#each accounts as a}
-						<label class="text-xs flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer" style="border-color: var(--border-strong);">
+						<label class="text-[13px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
 							<input type="checkbox" checked={srvAccIds.includes(a.id)} onchange={() => toggleAcc(a.id)} />
 							{a.label} ({a.id})
 						</label>
@@ -677,118 +643,130 @@
 			</div>
 		{/if}
 
-		<div class="flex justify-end gap-2 pt-2">
+		<!-- Collapsed Advanced Parameters (auto-suggested!) -->
+		<details class="kl-adv">
+			<summary>
+				<span>Дополнительные параметры</span>
+				<span class="ml-auto mono text-xs" style="color: var(--text-faint);">
+					{loadingSuggest ? 'подбор…' : addAdvPreview}
+				</span>
+			</summary>
+			<div class="kl-adv-body">
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+					<div class="flex flex-col gap-1.5">
+						<label for="srvUdp" class="kl-label">
+							{srvEngine === 'qwdtt' ? 'UDP порт (DTLS / пинг)' : 'UDP порт'}
+						</label>
+						<input id="srvUdp" class="kl-input mono" type="number" min="1" max={srvEngine === 'qwdtt' ? 65534 : 65535} bind:value={srvUdp} required />
+						{#if srvEngine === 'qwdtt'}
+							<span class="kl-hint">RAW-трафик займёт порт <strong class="mono">{Number(srvUdp) + 1}</strong></span>
+						{/if}
+					</div>
+					{#if srvEngine === 'mrtt'}
+						<div class="flex flex-col gap-1.5">
+							<label for="srvBind" class="kl-label">TCP порт Binding API</label>
+							<input id="srvBind" class="kl-input mono" type="number" min="0" max="65535" bind:value={srvBind} />
+							<span class="kl-hint">Может совпадать с UDP-портом</span>
+						</div>
+					{:else}
+						<div class="flex flex-col gap-1.5">
+							<label for="srvVkHash" class="kl-label">VK-хеш звонка (опц.)</label>
+							<input id="srvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={srvDefaultVkHash} />
+						</div>
+					{/if}
+					<div class="flex flex-col gap-1.5">
+						<label for="srvSubnet" class="kl-label">Подсеть туннеля (CIDR)</label>
+						<input id="srvSubnet" class="kl-input mono" type="text" bind:value={srvSubnet} required />
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<label for="srvWorkers" class="kl-label">Потоки на клиента по ум.</label>
+						<div class="flex gap-1.5 items-center flex-wrap">
+							<input id="srvWorkers" class="kl-input mono w-20" type="number" min="9" max="72" step="9" bind:value={srvDefaultWorkers} />
+							{#each WORKER_PRESETS as n}
+								<button
+									type="button"
+									class="kl-btn kl-btn-sm mono"
+									style={srvDefaultWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+									onclick={() => (srvDefaultWorkers = n)}
+								>{n}</button>
+							{/each}
+						</div>
+					</div>
+				</div>
+			</div>
+		</details>
+
+		<div class="flex justify-end gap-2 pt-2 border-t" style="border-color: var(--border);">
 			<button type="button" class="kl-btn" onclick={() => addDlg?.close()}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={creating}>Создать сервер</button>
 		</div>
 	</form>
 </dialog>
 
+<!-- Edit Server Modal -->
 <dialog
 	bind:this={editDlg}
 	closedby="any"
 	aria-labelledby="editSrvTitle"
 	class="kl-dialog"
-	style="width: min(560px, calc(100vw - 24px));"
 	onclick={(e) => { if (e.target === editDlg) editDlg?.close(); }}
 >
-	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="editSrvTitle" class="text-[15px] font-bold m-0">Редактировать сервер ({editEngine.toUpperCase()})</h2>
+	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
+		<h2 id="editSrvTitle" class="text-[15.5px] font-bold m-0">Редактировать сервер ({editEngine.toUpperCase()})</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => editDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
-	<form onsubmit={saveEdit} class="p-4 flex flex-col gap-3 overflow-y-auto max-h-[calc(100dvh-120px)]">
-		<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-			<div class="flex flex-col gap-1 sm:col-span-2">
-				<label for="editSrvName" class="text-xs font-semibold">Имя</label>
-				<input id="editSrvName" class="kl-input" type="text" bind:value={editName} required />
+	<form onsubmit={saveEdit} class="p-5 flex flex-col gap-3.5 overflow-y-auto max-h-[calc(100dvh-120px)]">
+		<div class="flex flex-col gap-1.5">
+			<label for="editSrvName" class="kl-label">Имя сервера</label>
+			<input id="editSrvName" class="kl-input" type="text" bind:value={editName} required />
+		</div>
+
+		<div class="flex flex-col gap-1.5">
+			<label for="editSrvHost" class="kl-label">Внешний хост (белый IP или KeenDNS / Netcraze)</label>
+			<div class="flex gap-2">
+				<input id="editSrvHost" class="kl-input mono flex-1" type="text" bind:value={editHost} required />
+				<button
+					type="button"
+					class="kl-btn whitespace-nowrap"
+					disabled={detectingHost}
+					onclick={() => detectExternalHost('edit')}
+				>
+					{detectingHost ? 'Поиск…' : 'Определить IP'}
+				</button>
 			</div>
-			<div class="flex flex-col gap-1 sm:col-span-2">
-				<label for="editSrvHost" class="text-xs font-semibold">Внешний хост (белый IP или KeenDNS / Netcraze)</label>
-				<div class="flex gap-2">
-					<input id="editSrvHost" class="kl-input mono flex-1" type="text" bind:value={editHost} required />
-					<button
-						type="button"
-						class="kl-btn kl-btn-sm whitespace-nowrap"
-						disabled={detectingHost}
-						onclick={() => detectExternalHost('edit')}
-					>
-						{detectingHost ? 'Поиск…' : 'Определить IP'}
-					</button>
-				</div>
-				{#if hostInfo && hostInfo.candidates?.length > 0}
-					<div class="flex flex-wrap gap-1.5 mt-0.5">
-						{#each hostInfo.candidates as cand}
-							<button
-								type="button"
-								class="kl-btn kl-btn-sm !py-0.5 !px-2 !text-[11px] mono"
-								style={editHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
-								onclick={() => (editHost = cand.value)}
-							>{cand.label}: {cand.value}</button>
-						{/each}
-					</div>
-				{/if}
-				{#if hostInfo?.behindNat}
-					<span class="text-[11px]" style="color: var(--warn);">
-						Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
-					</span>
-				{/if}
-			</div>
-			<div class="flex flex-col gap-1">
-				<label for="editSrvUdp" class="text-xs font-semibold">
-					{editEngine === 'qwdtt' ? 'UDP порт (DTLS / пинг)' : 'UDP порт'}
-				</label>
-				<input id="editSrvUdp" class="kl-input mono" type="number" min="1" max={editEngine === 'qwdtt' ? 65534 : 65535} bind:value={editUdp} required />
-				{#if editEngine === 'qwdtt'}
-					<span class="text-[11px]" style="color: var(--text-muted);">
-						RAW-трафик займёт порт <strong class="mono">{Number(editUdp) + 1}</strong>
-					</span>
-				{/if}
-			</div>
-			{#if editEngine === 'mrtt'}
-				<div class="flex flex-col gap-1">
-					<label for="editSrvBind" class="text-xs font-semibold">TCP порт Binding API</label>
-					<input id="editSrvBind" class="kl-input mono" type="number" bind:value={editBind} />
-				</div>
-			{:else}
-				<div class="flex flex-col gap-1">
-					<label for="editSrvVkHash" class="text-xs font-semibold">VK-хеш звонка по ум. (опц.)</label>
-					<input id="editSrvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={editDefaultVkHash} />
-				</div>
-			{/if}
-			<div class="flex flex-col gap-1">
-				<label for="editSrvSubnet" class="text-xs font-semibold">Подсеть туннеля (CIDR)</label>
-				<input id="editSrvSubnet" class="kl-input mono" type="text" bind:value={editSubnet} required />
-			</div>
-			<div class="flex flex-col gap-1">
-				<label for="editSrvWorkers" class="text-xs font-semibold">Потоки на клиента по ум. (кратно 9)</label>
-				<div class="flex gap-1.5 items-center flex-wrap">
-					<input id="editSrvWorkers" class="kl-input mono w-20" type="number" min="9" max="72" step="9" bind:value={editDefaultWorkers} />
-					{#each WORKER_PRESETS as n}
+			{#if hostInfo && hostInfo.candidates?.length > 0}
+				<div class="flex flex-wrap gap-1.5 mt-0.5">
+					{#each hostInfo.candidates as cand}
 						<button
 							type="button"
 							class="kl-btn kl-btn-sm mono"
-							style={editDefaultWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
-							onclick={() => (editDefaultWorkers = n)}
-						>{n}</button>
+							style={editHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+							onclick={() => (editHost = cand.value)}
+						>{cand.label}: {cand.value}</button>
 					{/each}
 				</div>
-				<span class="text-[11px]" style="color: var(--text-muted);">Запущенный сервер перезапустится после сохранения.</span>
-			</div>
-			<div class="flex flex-col gap-1 sm:col-span-2">
-				<label for="editSrvAccessMode" class="text-xs font-semibold">Доступ клиентов сервера</label>
-				<select id="editSrvAccessMode" class="kl-input" bind:value={editAccessMode}>
-					<option value="full">Полный доступ (Интернет + домашняя сеть LAN)</option>
-					<option value="internet">Только интернет (изоляция LAN 192.168/172.16 и сервисов роутера)</option>
-				</select>
-			</div>
+			{/if}
+			{#if hostInfo?.behindNat}
+				<span class="kl-hint" style="color: var(--warn);">
+					Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
+				</span>
+			{/if}
+		</div>
+
+		<div class="flex flex-col gap-1.5">
+			<label for="editSrvAccessMode" class="kl-label">Доступ клиентов сервера</label>
+			<select id="editSrvAccessMode" name="editSrvAccessMode" class="kl-select" bind:value={editAccessMode}>
+				<option value="full">Полный доступ (Интернет + домашняя сеть LAN)</option>
+				<option value="internet">Только интернет (изоляция LAN и сервисов роутера)</option>
+			</select>
 		</div>
 
 		{#if accounts.length > 0}
-			<div class="flex flex-col gap-1">
-				<span class="text-xs font-semibold">Пул аккаунтов VK / MAX</span>
+			<div class="flex flex-col gap-1.5">
+				<span class="kl-label">Пул аккаунтов VK / MAX</span>
 				<div class="flex flex-wrap gap-2">
 					{#each accounts as a}
-						<label class="text-xs flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer" style="border-color: var(--border-strong);">
+						<label class="text-[13px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
 							<input type="checkbox" checked={editAccIds.includes(a.id)} onchange={() => toggleEditAcc(a.id)} />
 							{a.label} ({a.id})
 						</label>
@@ -797,7 +775,57 @@
 			</div>
 		{/if}
 
-		<div class="flex justify-end gap-2 pt-2">
+		<details class="kl-adv">
+			<summary>
+				<span>Дополнительные параметры</span>
+				<span class="ml-auto mono text-xs" style="color: var(--text-faint);">{editAdvPreview}</span>
+			</summary>
+			<div class="kl-adv-body">
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+					<div class="flex flex-col gap-1.5">
+						<label for="editSrvUdp" class="kl-label">
+							{editEngine === 'qwdtt' ? 'UDP порт (DTLS / пинг)' : 'UDP порт'}
+						</label>
+						<input id="editSrvUdp" class="kl-input mono" type="number" min="1" max={editEngine === 'qwdtt' ? 65534 : 65535} bind:value={editUdp} required />
+						{#if editEngine === 'qwdtt'}
+							<span class="kl-hint">RAW-трафик займёт порт <strong class="mono">{Number(editUdp) + 1}</strong></span>
+						{/if}
+					</div>
+					{#if editEngine === 'mrtt'}
+						<div class="flex flex-col gap-1.5">
+							<label for="editSrvBind" class="kl-label">TCP порт Binding API</label>
+							<input id="editSrvBind" class="kl-input mono" type="number" bind:value={editBind} />
+						</div>
+					{:else}
+						<div class="flex flex-col gap-1.5">
+							<label for="editSrvVkHash" class="kl-label">VK-хеш звонка (опц.)</label>
+							<input id="editSrvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={editDefaultVkHash} />
+						</div>
+					{/if}
+					<div class="flex flex-col gap-1.5">
+						<label for="editSrvSubnet" class="kl-label">Подсеть туннеля (CIDR)</label>
+						<input id="editSrvSubnet" class="kl-input mono" type="text" bind:value={editSubnet} required />
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<label for="editSrvWorkers" class="kl-label">Потоки на клиента по ум.</label>
+						<div class="flex gap-1.5 items-center flex-wrap">
+							<input id="editSrvWorkers" class="kl-input mono w-20" type="number" min="9" max="72" step="9" bind:value={editDefaultWorkers} />
+							{#each WORKER_PRESETS as n}
+								<button
+									type="button"
+									class="kl-btn kl-btn-sm mono"
+									style={editDefaultWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+									onclick={() => (editDefaultWorkers = n)}
+								>{n}</button>
+							{/each}
+						</div>
+					</div>
+				</div>
+				<span class="kl-hint">Запущенный сервер перезапустится после сохранения.</span>
+			</div>
+		</details>
+
+		<div class="flex justify-end gap-2 pt-2 border-t" style="border-color: var(--border);">
 			<button type="button" class="kl-btn" onclick={() => editDlg?.close()}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={savingEdit}>
 				{savingEdit ? 'Сохранение…' : 'Сохранить'}
@@ -806,6 +834,7 @@
 	</form>
 </dialog>
 
+<!-- Add User Modal -->
 <dialog
 	bind:this={userDlg}
 	closedby="any"
@@ -814,17 +843,17 @@
 	style="width: min(440px, calc(100vw - 24px));"
 	onclick={(e) => { if (e.target === userDlg) userDlg?.close(); }}
 >
-	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="addUserTitle" class="text-[15px] font-bold m-0">Новый пользователь: {userSrvName}</h2>
+	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
+		<h2 id="addUserTitle" class="text-[15.5px] font-bold m-0">Новый пользователь: {userSrvName}</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => userDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
-	<form onsubmit={submitAddUser} class="p-4 flex flex-col gap-3">
-		<div class="flex flex-col gap-1">
-			<label for="uName" class="text-xs font-semibold">Имя пользователя / устройства</label>
+	<form onsubmit={submitAddUser} class="p-5 flex flex-col gap-3.5">
+		<div class="flex flex-col gap-1.5">
+			<label for="uName" class="kl-label">Имя пользователя / устройства</label>
 			<input id="uName" class="kl-input" type="text" bind:value={userName} required />
 		</div>
-		<div class="flex flex-col gap-1">
-			<label for="uWorkers" class="text-xs font-semibold">Лимит потоков клиента (кратно 9)</label>
+		<div class="flex flex-col gap-1.5">
+			<label for="uWorkers" class="kl-label">Лимит потоков клиента (кратно 9)</label>
 			<div class="flex gap-1.5 items-center flex-wrap">
 				<input id="uWorkers" class="kl-input mono w-20" type="number" min="9" max="72" step="9" bind:value={userWorkers} />
 				{#each WORKER_PRESETS as n}
@@ -836,11 +865,8 @@
 					>{n}</button>
 				{/each}
 			</div>
-			<span class="text-[11px]" style="color: var(--text-muted);">
-				Для слабых MIPS-роутеров: 9 · Для ARM64 / ПК / смартфонов: 27
-			</span>
 		</div>
-		<div class="flex justify-end gap-2 pt-2">
+		<div class="flex justify-end gap-2 pt-2 border-t" style="border-color: var(--border);">
 			<button type="button" class="kl-btn" onclick={() => userDlg?.close()}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={addingUser}>
 				{addingUser ? 'Добавление…' : 'Добавить'}
@@ -849,31 +875,32 @@
 	</form>
 </dialog>
 
+<!-- Link & QR Modal -->
 <dialog
 	bind:this={linkDlg}
 	closedby="any"
 	aria-labelledby="linkDlgTitle"
 	class="kl-dialog"
-	style="width: min(520px, calc(100vw - 24px));"
+	style="width: min(500px, calc(100vw - 24px));"
 	onclick={(e) => { if (e.target === linkDlg) linkDlg?.close(); }}
 >
-	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="linkDlgTitle" class="text-[15px] font-bold m-0">Ссылка: {activeLinkTitle}</h2>
+	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
+		<h2 id="linkDlgTitle" class="text-[15.5px] font-bold m-0">Ссылка: {activeLinkTitle}</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => linkDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
-	<div class="p-4 flex flex-col gap-3">
+	<div class="p-5 flex flex-col gap-3.5">
 		{#if activeLinkQR}
-			<div class="flex flex-col items-center gap-1.5">
+			<div class="flex flex-col items-center gap-2">
 				<div class="p-3 rounded-lg bg-white border" style="border-color: var(--border);">
 					<img src={activeLinkQR} alt="QR-код ссылки подключения" class="w-[220px] h-[220px] block" />
 				</div>
-				<span class="text-[11px]" style="color: var(--text-muted);">Отсканируйте камерой в Rawline / qWDTT / MRTT</span>
+				<span class="kl-hint">Отсканируйте камерой в Rawline / qWDTT / MRTT</span>
 			</div>
 		{/if}
 		<textarea
 			readonly
 			rows="3"
-			class="kl-input mono text-xs break-all resize-none"
+			class="kl-input mono break-all resize-none"
 			value={activeLink}
 			onclick={(e) => (e.currentTarget as HTMLTextAreaElement).select()}
 		></textarea>
@@ -883,5 +910,42 @@
 				{linkCopied ? 'Скопировано ✓' : 'Скопировать ссылку'}
 			</button>
 		</div>
+	</div>
+</dialog>
+
+<!-- Unified Live Log Modal (PID shown here!) -->
+<dialog
+	bind:this={logDlg}
+	closedby="any"
+	onclose={() => (logInstId = '')}
+	aria-labelledby="srvLogTitle"
+	class="kl-dialog"
+	style="width: min(680px, calc(100vw - 24px));"
+	onclick={(e) => { if (e.target === logDlg) logDlg?.close(); }}
+>
+	<div class="px-5 py-3.5 border-b flex items-center justify-between gap-2" style="border-color: var(--border);">
+		<div class="flex items-center gap-2.5 min-w-0">
+			<span class="kl-status-dot" class:up={logState === 'up'} class:err={logState === 'error'}></span>
+			<h2 id="srvLogTitle" class="text-[15.5px] font-bold m-0 truncate">Живой лог: {logTitle}</h2>
+			{#if logPid}
+				<span class="kl-badge mono">pid {logPid}</span>
+			{/if}
+		</div>
+		<button type="button" class="kl-icon-btn" onclick={() => logDlg?.close()} aria-label="Закрыть">✕</button>
+	</div>
+	<div class="p-0">
+		<pre
+			bind:this={logPreEl}
+			class="mono text-[12.5px] leading-relaxed p-4 overflow-auto max-h-[380px] m-0 whitespace-pre-wrap break-all"
+			style="background: var(--bg-code); color: var(--text-muted);"
+		>{logLines.length ? logLines.join('\n') : 'Лог пока пуст — запустите сервер, чтобы увидеть вывод процесса в реальном времени.'}</pre>
+	</div>
+	<div class="px-5 py-3 border-t flex items-center justify-between gap-2" style="background: var(--surface-2); border-color: var(--border);">
+		<div class="flex items-center gap-2">
+			<button type="button" class="kl-btn kl-btn-sm" onclick={refreshLogModal}>Обновить</button>
+			<button type="button" class="kl-btn kl-btn-sm" onclick={() => (logLines = [])}>Очистить</button>
+			<button type="button" class="kl-btn kl-btn-sm" onclick={copyLog}>Копировать</button>
+		</div>
+		<button type="button" class="kl-btn kl-btn-primary kl-btn-sm" onclick={() => logDlg?.close()}>Закрыть</button>
 	</div>
 </dialog>
