@@ -98,6 +98,12 @@ func (m *Manager) ListViews() []InstanceView {
 			st.PID = r.proc.PID()
 			if r.proc.Running() && !r.startedAt.IsZero() {
 				st.UptimeSec = int64(time.Since(r.startedAt).Seconds())
+			} else if !r.proc.Running() && (st.State == "up" || st.State == "connecting") {
+				st.State = "error"
+				st.PID = 0
+				if st.LastError == "" {
+					st.LastError = "процесс завершился — проверьте логи"
+				}
 			}
 		}
 		out = append(out, InstanceView{Instance: inst, Runtime: st})
@@ -435,7 +441,41 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		})
 	}
 
-	proc := runtime.NewManagedProcess(*spec, ringLog)
+	var proc *runtime.ManagedProcess
+	spec.OnExit = func(exitErr error) {
+		m.mu.Lock()
+		cur, ok := m.running[id]
+		if !ok || cur.proc != proc {
+			m.mu.Unlock()
+			return
+		}
+		errMsg := "процесс завершился"
+		if exitErr != nil {
+			errMsg = fmt.Sprintf("процесс завершился (%v)", exitErr)
+		}
+		if tail := ringLog.Tail(3); len(tail) > 0 {
+			for i := len(tail) - 1; i >= 0; i-- {
+				if line := strings.TrimSpace(tail[i]); line != "" {
+					errMsg = line
+					break
+				}
+			}
+		}
+		cur.status = engines.RuntimeStatus{
+			ID:        id,
+			State:     "error",
+			PID:       0,
+			LastError: errMsg,
+		}
+		stCopy := cur.status
+		m.mu.Unlock()
+		if m.exits != nil {
+			m.exits.Remove(id)
+		}
+		m.emitState(stCopy)
+	}
+
+	proc = runtime.NewManagedProcess(*spec, ringLog)
 	if err := proc.Start(); err != nil {
 		if fdSrv != nil {
 			fdSrv.Close()

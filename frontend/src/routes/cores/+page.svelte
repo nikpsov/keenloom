@@ -138,11 +138,19 @@
 							{#if c.latestVersion}
 								<button
 									type="button"
-									class="kl-btn kl-btn-primary !py-1 !px-2.5 !text-xs"
+									class="kl-btn !py-1 !px-2.5 !text-xs {!c.installed || c.updateAvailable ? 'kl-btn-primary' : ''}"
 									disabled={busyEngine === c.engine}
 									onclick={() => install(c.engine)}
 								>
-									{busyEngine === c.engine ? 'Установка…' : c.installed ? 'Обновить' : 'Установить'}
+									{#if busyEngine === c.engine}
+										Установка…
+									{:else if !c.installed}
+										Установить
+									{:else if c.updateAvailable}
+										Обновить до {c.latestVersion}
+									{:else}
+										Переустановить
+									{/if}
 								</button>
 							{/if}
 							<label class="kl-btn !py-1 !px-2.5 !text-xs">

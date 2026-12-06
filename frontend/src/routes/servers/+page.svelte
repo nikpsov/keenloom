@@ -440,7 +440,20 @@
 			</div>
 			<div class="flex flex-col gap-1">
 				<label for="srvEng" class="text-xs font-semibold">Движок</label>
-				<select id="srvEng" class="kl-input" bind:value={srvEngine}>
+				<select
+					id="srvEng"
+					class="kl-input"
+					bind:value={srvEngine}
+					onchange={() => {
+						if (srvEngine === 'qwdtt') {
+							if (srvSubnet === '10.77.66.1/24') srvSubnet = '10.70.66.1/16';
+							if (srvUdp === 56000) srvUdp = 56100;
+						} else {
+							if (srvSubnet === '10.70.66.1/16') srvSubnet = '10.77.66.1/24';
+							if (srvUdp === 56100) srvUdp = 56000;
+						}
+					}}
+				>
 					<option value="mrtt">MRTT 1.5 (Server-Binding VK / MAX)</option>
 					<option value="qwdtt">qWDTT / WDTT (VK Creator)</option>
 				</select>

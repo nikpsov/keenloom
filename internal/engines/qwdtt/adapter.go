@@ -194,7 +194,8 @@ func (a *Adapter) BuildServerSpec(
 		cfg.UDPPort = 56100
 	}
 	if cfg.Subnet == "" {
-		cfg.Subnet = "10.73.0.1/24"
+		// Совпадает с rawServerCIDR (10.70.66.1/16) в qwdtt-server.
+		cfg.Subnet = "10.70.66.1/16"
 	}
 	if cfg.DNS == "" {
 		cfg.DNS = "8.8.8.8"
@@ -203,32 +204,16 @@ func (a *Adapter) BuildServerSpec(
 		return nil, engines.ServerFirewallPorts{}, err
 	}
 
-	// Записываем passwords.json для qwdtt-server.
-	type pwEntry struct {
-		Password      string `json:"password"`
-		IsDeactivated bool   `json:"is_deactivated"`
-		VKHash        string `json:"vk_hash,omitempty"`
-		Comment       string `json:"comment,omitempty"`
-	}
-	var entries []pwEntry
-	for _, u := range inst.Users {
-		entries = append(entries, pwEntry{
-			Password:      u.Password,
-			IsDeactivated: !u.Enabled,
-			VKHash:        u.VKHash,
-			Comment:       u.Name,
-		})
-	}
-	pwRaw, _ := json.MarshalIndent(map[string]any{"passwords": entries}, "", "  ")
-	if err := config.WriteFileAtomic(filepath.Join(stateDir, "passwords.json"), append(pwRaw, '\n'), 0o600); err != nil {
+	// Записываем passwords.json в родном формате Database (map[password]*PasswordEntry) qwdtt-server.
+	if err := syncQWDTTPasswordsDB(filepath.Join(stateDir, "passwords.json"), inst.Users); err != nil {
 		return nil, engines.ServerFirewallPorts{}, err
 	}
 
 	bin := bins("qwdtt", "qwdtt-server")
 	args := []string{
 		"-no-nat",
-		"-listen", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort),
-		"-listen-raw", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort+3),
+		"-raw-only",
+		"-listen-raw", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort),
 		"-raw-iface", inst.KernelIface,
 		"-config-dir", stateDir,
 		"-dns", cfg.DNS,
@@ -246,6 +231,43 @@ func (a *Adapter) BuildServerSpec(
 		WorkDir:         stateDir,
 		FatalSignatures: a.FatalLogSignatures(),
 	}, fw, nil
+}
+
+func syncQWDTTPasswordsDB(passwordsPath string, users []engines.ServerUser) error {
+	var db struct {
+		Passwords map[string]map[string]any `json:"passwords"`
+		Devices   map[string]any            `json:"devices"`
+	}
+	if existing, err := os.ReadFile(passwordsPath); err == nil {
+		_ = json.Unmarshal(existing, &db)
+	}
+	if db.Devices == nil {
+		db.Devices = map[string]any{}
+	}
+	prev := db.Passwords
+	next := make(map[string]map[string]any, len(users))
+	for _, u := range users {
+		entry := map[string]any{
+			"label":          u.Name,
+			"max_devices":    10,
+			"vk_hash":        u.VKHash,
+			"is_deactivated": !u.Enabled,
+		}
+		if old, ok := prev[u.Password]; ok {
+			for _, k := range []string{"device_id", "device_ids", "down_bytes", "up_bytes"} {
+				if v, exists := old[k]; exists {
+					entry[k] = v
+				}
+			}
+		}
+		next[u.Password] = entry
+	}
+	db.Passwords = next
+	raw, err := json.MarshalIndent(db, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(passwordsPath, append(raw, '\n'), 0o600)
 }
 
 func (a *Adapter) HandleControlLine(

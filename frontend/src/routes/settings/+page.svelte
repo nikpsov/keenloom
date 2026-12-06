@@ -11,6 +11,8 @@
 	let restartNote = $state(false);
 	let checkingUpd = $state(false);
 	let applyingUpd = $state(false);
+	let updProgress = $state(0);
+	let updStage = $state('');
 	let updInfo = $state<UpdateInfo | null>(null);
 
 	$effect(() => {
@@ -60,14 +62,58 @@
 	}
 
 	async function applyUpdate() {
+		const targetVer = updInfo?.latestVersion ?? '';
+		const prevVer = updInfo?.currentVersion ?? app.systemInfo?.version ?? '';
 		applyingUpd = true;
+		updProgress = 15;
+		updStage = 'Скачивание .ipk и проверка SHA-256…';
 		try {
 			const res = await api.applySelfUpdate();
-			app.notify(res.message);
-		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка обновления');
-		} finally {
+			if (!res.updated) {
+				updProgress = 0;
+				updStage = '';
+				applyingUpd = false;
+				app.notify(res.message);
+				return;
+			}
+			updProgress = 45;
+			updStage = 'Установка через opkg и перезапуск keenloom…';
+
+			// Ждём перезапуск демона и появление новой версии (до 60 сек).
+			let sawOffline = false;
+			for (let i = 0; i < 40; i++) {
+				await new Promise((r) => setTimeout(r, 1500));
+				updProgress = Math.min(92, 45 + Math.round((i / 40) * 45));
+				try {
+					const r = await fetch('/api/system/info', { credentials: 'same-origin', cache: 'no-store' });
+					if (r.ok) {
+						const info = (await r.json()) as { version?: string };
+						const ver = info.version ?? '';
+						if ((targetVer && ver === targetVer) || (sawOffline && ver && ver !== prevVer) || (sawOffline && i >= 4)) {
+							updProgress = 100;
+							updStage = `Обновлено до ${ver || targetVer}! Перезагрузка интерфейса…`;
+							setTimeout(() => location.reload(), 600);
+							return;
+						}
+					} else if (r.status === 401 && sawOffline) {
+						// Панель поднялась и сбросила in-memory сессию — перезагружаем на экран входа.
+						updProgress = 100;
+						updStage = 'Панель перезапустилась! Перезагрузка интерфейса…';
+						setTimeout(() => location.reload(), 600);
+						return;
+					}
+				} catch {
+					sawOffline = true;
+					updStage = 'Перезапуск сервиса keenloom на роутере…';
+				}
+			}
+			updStage = 'Таймаут ожидания — обновите страницу вручную.';
 			applyingUpd = false;
+		} catch (err) {
+			updProgress = 0;
+			updStage = '';
+			applyingUpd = false;
+			app.notify(err instanceof APIError ? err.message : 'Ошибка обновления');
 		}
 	}
 </script>
@@ -166,6 +212,20 @@
 			{#if updInfo}
 				<div class="mono text-xs p-2.5 rounded border" style="background: var(--surface-2); border-color: var(--border);">
 					Текущая: {updInfo.currentVersion} · В фиде: {updInfo.latestVersion} ({updInfo.arch})
+				</div>
+			{/if}
+			{#if applyingUpd || updStage}
+				<div class="flex flex-col gap-1.5">
+					<div class="w-full h-2 rounded-full overflow-hidden" style="background: var(--surface-2);">
+						<div
+							class="h-full transition-all duration-300"
+							style="width: {updProgress}%; background: var(--accent);"
+						></div>
+					</div>
+					<div class="text-xs flex items-center justify-between" style="color: var(--text-muted);">
+						<span>{updStage}</span>
+						<span class="mono">{updProgress}%</span>
+					</div>
 				</div>
 			{/if}
 			<div class="flex items-center gap-2 flex-wrap">
