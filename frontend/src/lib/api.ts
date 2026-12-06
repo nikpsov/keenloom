@@ -49,6 +49,16 @@ export interface SystemInfo {
 	listenPort: number;
 }
 
+export interface AccountMeta {
+	id: string;
+	provider: 'vk' | 'max';
+	label: string;
+	status: 'ok' | 'expired' | 'error' | 'unchecked';
+	lastError?: string;
+	lastChecked?: string;
+	createdAt: string;
+}
+
 export interface Settings {
 	listenPort: number;
 	feedUrl: string;
@@ -105,5 +115,25 @@ export const api = {
 		request<{ settings: Settings; restartRequired: boolean }>('/api/settings', {
 			method: 'PATCH',
 			body: JSON.stringify(patch)
-		})
+		}),
+	listAccounts: () => request<AccountMeta[]>('/api/accounts'),
+	importAccount: (payload: {
+		id?: string;
+		label?: string;
+		token?: string;
+		remixsid?: string;
+		record?: Record<string, unknown>;
+		rawText?: string;
+	}) =>
+		request<AccountMeta>('/api/accounts/import', {
+			method: 'POST',
+			body: JSON.stringify(payload)
+		}),
+	checkAccount: (id: string) =>
+		request<{ account: AccountMeta; ok: boolean; error?: string; urls?: string[] }>(
+			`/api/accounts/${encodeURIComponent(id)}/check`,
+			{ method: 'POST' }
+		),
+	deleteAccount: (id: string) =>
+		request<{ success: boolean }>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
 };

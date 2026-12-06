@@ -1,0 +1,190 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/nikpsov/keenloom/internal/accounts"
+	"github.com/nikpsov/keenloom/internal/extension"
+	"github.com/nikpsov/keenloom/internal/turnbroker"
+)
+
+type AccountHandlers struct {
+	vault  *accounts.Vault
+	broker *turnbroker.Broker
+	sse    *SSEHub
+}
+
+func NewAccountHandlers(vault *accounts.Vault, broker *turnbroker.Broker, sse *SSEHub) *AccountHandlers {
+	return &AccountHandlers{vault: vault, broker: broker, sse: sse}
+}
+
+func (h *AccountHandlers) List(w http.ResponseWriter, _ *http.Request) {
+	if h.vault == nil {
+		writeJSON(w, http.StatusOK, []accounts.AccountMeta{})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.vault.List())
+}
+
+// Import принимает:
+// 1) VK access_token (`{id, label, token}`) от расширения,
+// 2) MAX/MRTT record (`{id, label, record: {...}}`) от расширения или ручной вставки JSON,
+// 3) VK cookie (`{id, label, remixsid}`) — обменивается на web_token через login.vk.ru.
+func (h *AccountHandlers) Import(w http.ResponseWriter, r *http.Request) {
+	if h.vault == nil || h.broker == nil {
+		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
+		return
+	}
+	var req struct {
+		ID       string                  `json:"id"`
+		Label    string                  `json:"label"`
+		Token    string                  `json:"token"`
+		RemixSID string                  `json:"remixsid"`
+		Record   *accounts.AccountSecret `json:"record"`
+		RawText  string                  `json:"rawText"`
+		SkipTest bool                    `json:"skipTest"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный JSON", "BAD_REQUEST")
+		return
+	}
+
+	var sec accounts.AccountSecret
+	switch {
+	case req.Record != nil:
+		sec = *req.Record
+	case strings.TrimSpace(req.Token) != "":
+		sec = accounts.AccountSecret{Transport: "vk", Token: strings.TrimSpace(req.Token)}
+	case strings.TrimSpace(req.RemixSID) != "":
+		tok, err := h.broker.ExchangeVKRemixSID(r.Context(), req.RemixSID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error(), "VK_EXCHANGE_FAILED")
+			return
+		}
+		sec = accounts.AccountSecret{Transport: "vk", Token: tok}
+	case strings.TrimSpace(req.RawText) != "":
+		raw := strings.TrimSpace(req.RawText)
+		if strings.HasPrefix(raw, "{") {
+			if err := json.Unmarshal([]byte(raw), &sec); err != nil {
+				writeError(w, http.StatusBadRequest, "не удалось разобрать JSON аккаунта: "+err.Error(), "BAD_JSON")
+				return
+			}
+		} else if strings.Contains(raw, "remixsid=") || strings.HasPrefix(raw, "vk1.") {
+			if strings.HasPrefix(raw, "vk1.") {
+				sec = accounts.AccountSecret{Transport: "vk", Token: raw}
+			} else {
+				tok, err := h.broker.ExchangeVKRemixSID(r.Context(), raw)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, err.Error(), "VK_EXCHANGE_FAILED")
+					return
+				}
+				sec = accounts.AccountSecret{Transport: "vk", Token: tok}
+			}
+		} else {
+			writeError(w, http.StatusBadRequest, "ожидается JSON MRTT/wdtt-panel, VK токен (vk1...) или remixsid=...", "BAD_FORMAT")
+			return
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "не переданы данные аккаунта", "BAD_REQUEST")
+		return
+	}
+
+	meta, err := h.vault.Save(req.ID, req.Label, sec)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "SAVE_FAILED")
+		return
+	}
+
+	if !req.SkipTest {
+		if checkedMeta, _, cerr := h.broker.CheckAccount(r.Context(), meta.ID); cerr == nil {
+			meta = checkedMeta
+		} else {
+			meta, _ = h.vault.GetMeta(meta.ID)
+		}
+	}
+
+	h.sse.Publish("account.state", meta)
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (h *AccountHandlers) Check(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	meta, lease, err := h.broker.CheckAccount(r.Context(), id)
+	if errors.Is(err, accounts.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "аккаунт не найден", "NOT_FOUND")
+		return
+	}
+	h.sse.Publish("account.state", meta)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"account": meta,
+			"ok":      false,
+			"error":   err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"account": meta,
+		"ok":      true,
+		"urls":    lease.URLs,
+	})
+}
+
+func (h *AccountHandlers) Patch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Label string `json:"label"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный JSON", "BAD_REQUEST")
+		return
+	}
+	meta, err := h.vault.Rename(id, req.Label)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, accounts.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "RENAME_FAILED")
+		return
+	}
+	h.sse.Publish("account.state", meta)
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (h *AccountHandlers) Delete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := h.vault.Delete(id); err != nil {
+		if errors.Is(err, accounts.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "аккаунт не найден", "NOT_FOUND")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error(), "DELETE_FAILED")
+		return
+	}
+	h.sse.Publish("account.deleted", map[string]string{"id": id})
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+func (h *AccountHandlers) DownloadExtension(w http.ResponseWriter, r *http.Request) {
+	origin := strings.TrimSpace(r.URL.Query().Get("origin"))
+	if origin == "" {
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		origin = scheme + "://" + r.Host
+	}
+	zipBytes, err := extension.BuildZip(origin)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "BAD_ORIGIN")
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="keenloom-login.zip"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(zipBytes)
+}

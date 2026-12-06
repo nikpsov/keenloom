@@ -14,12 +14,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nikpsov/keenloom/internal/accounts"
 	"github.com/nikpsov/keenloom/internal/api"
 	"github.com/nikpsov/keenloom/internal/auth"
 	"github.com/nikpsov/keenloom/internal/config"
 	"github.com/nikpsov/keenloom/internal/exitreg"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/netctrl"
+	"github.com/nikpsov/keenloom/internal/turnbroker"
 	"github.com/nikpsov/keenloom/internal/version"
 )
 
@@ -90,6 +92,12 @@ func main() {
 		}
 	}
 
+	vault, err := accounts.NewVault(paths.AccountsDir(), paths.VaultKeyFile())
+	if err != nil {
+		log.Fatalf("[keenloom] init account vault: %v", err)
+	}
+	broker := turnbroker.NewBroker(vault, nil, nil)
+
 	exits := exitreg.NewRegistry(nil)
 
 	listenAddr := *listenOverride
@@ -107,6 +115,8 @@ func main() {
 		OpkgTun:           opkgMgr,
 		Exits:             exits,
 		HooksInstalled:    hooksInstalled,
+		Vault:             vault,
+		Broker:            broker,
 	})
 
 	httpSrv := &http.Server{

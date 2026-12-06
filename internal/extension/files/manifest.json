@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "keenloom: логин VK и MAX",
+  "version": "1.0.0",
+  "description": "Безопасный вход в VK и MAX для роутера keenloom (привязан к origin панели).",
+  "background": {"service_worker": "background.js"},
+  "permissions": ["storage", "scripting", "browsingData", "cookies"],
+  "host_permissions": ["__PANEL_MATCH__", "https://*.vk.ru/*", "https://*.vk.com/*"],
+  "content_scripts": [
+    {"matches": ["__PANEL_MATCH__"], "js": ["config.js", "panel.js"], "run_at": "document_start"},
+    {"matches": ["https://oauth.vk.com/blank.html*", "https://oauth.vk.ru/blank.html*"], "js": ["vk.js"], "run_at": "document_start"},
+    {"matches": ["https://vk.com/*", "https://vk.ru/*", "https://m.vk.ru/*", "https://m.vk.com/*", "https://id.vk.ru/*", "https://id.vk.com/*"], "js": ["vkpage.js"], "run_at": "document_idle"},
+    {"matches": ["https://web.max.ru/*"], "js": ["max.js"], "run_at": "document_idle"}
+  ]
+}
