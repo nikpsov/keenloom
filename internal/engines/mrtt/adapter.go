@@ -1,0 +1,412 @@
+package mrtt
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/engines"
+	"github.com/nikpsov/keenloom/internal/runtime"
+	"github.com/nikpsov/keenloom/internal/turnbroker"
+)
+
+type ClientConfig struct {
+	Host            string        `json:"host"`
+	PeerPort        int           `json:"peerPort"`
+	Password        string        `json:"password"`
+	Workers         int           `json:"workers"`
+	TurnTransport   string        `json:"turnTransport,omitempty"` // "udp" | "tcp"
+	Obfs            string        `json:"obfs,omitempty"`          // "audio" | "video"
+	DeviceID        string        `json:"deviceId,omitempty"`
+	SA              *ServerAccess `json:"sa,omitempty"`
+}
+
+type ServerConfig struct {
+	ExternalHost string `json:"externalHost"`
+	UDPPort      int    `json:"udpPort"`
+	BindPort     int    `json:"bindPort"`
+	Subnet       string `json:"subnet"`      // "10.77.66.1/24"
+	DNS          string `json:"dns"`         // "8.8.8.8"
+	NATOutIface  string `json:"natOutIface"` // "" = auto
+}
+
+type Adapter struct{}
+
+func NewAdapter() *Adapter { return &Adapter{} }
+
+func (a *Adapter) Name() string { return "mrtt" }
+
+func (a *Adapter) RequiredBinaries(role string, cfg json.RawMessage) []string {
+	if role == engines.RoleServer {
+		return []string{"mrtt-server"}
+	}
+	bins := []string{"mrtt-client"}
+	var c ClientConfig
+	if json.Unmarshal(cfg, &c) == nil && c.SA != nil && c.SA.DNS != "" {
+		bins = append(bins, "mdtt-client")
+	}
+	return bins
+}
+
+func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
+	p, err := DecodeLink(raw)
+	if err != nil {
+		return nil, err
+	}
+	hasSA := p.SA != nil && p.SA.Pin != ""
+	authMode := engines.AuthLocalAccount
+	prov := ""
+	hasMDTT := false
+	if hasSA {
+		authMode = engines.AuthServerBinding
+		prov = p.SA.Provider
+		hasMDTT = p.SA.DNS != ""
+	}
+	cfgBytes, _ := json.Marshal(ClientConfig{
+		Host:          p.Host,
+		PeerPort:      p.PeerPort,
+		Password:      p.Password,
+		Workers:       p.Workers,
+		TurnTransport: "udp",
+		Obfs:          "audio",
+		SA:            p.SA,
+	})
+	return &engines.DecodedLink{
+		Engine:              "mrtt",
+		Name:                p.Name,
+		Host:                p.Host,
+		PeerPort:            p.PeerPort,
+		HasServerBinding:    hasSA,
+		BindingProvider:     prov,
+		HasMDTT:             hasMDTT,
+		NeedsLocalAccount:   !hasSA,
+		SuggestedAuthMode:   authMode,
+		SuggestedClientConf: cfgBytes,
+	}, nil
+}
+
+func (a *Adapter) EncodeUserLink(inst *engines.Instance, user *engines.ServerUser, stateDir string) (string, error) {
+	var cfg ServerConfig
+	if err := json.Unmarshal(inst.Config, &cfg); err != nil {
+		return "", err
+	}
+	_, _, _, pin, err := EnsureServerTLS(stateDir, cfg.ExternalHost)
+	if err != nil {
+		return "", err
+	}
+	prov := inst.Provider
+	if prov == "" {
+		prov = "vk"
+	}
+	bindPort := cfg.BindPort
+	if bindPort == 0 {
+		bindPort = 56002
+	}
+	workers := user.MaxWorkers
+	if workers <= 0 {
+		workers = 9
+	}
+	return EncodeLink(LinkPayload{
+		Name:     user.Name,
+		Host:     cfg.ExternalHost,
+		PeerPort: cfg.UDPPort,
+		Password: user.Password,
+		Workers:  workers,
+		SA: &ServerAccess{
+			Pin:      pin,
+			Provider: prov,
+			BindPort: bindPort,
+		},
+	})
+}
+
+func (a *Adapter) BuildClientSpec(
+	ctx context.Context,
+	inst *engines.Instance,
+	tunSockPath, runDir string,
+	bins engines.BinaryLookup,
+	fetchTurn engines.TurnFetcher,
+) (*runtime.ProcessSpec, error) {
+	var cfg ClientConfig
+	if err := json.Unmarshal(inst.Config, &cfg); err != nil {
+		return nil, fmt.Errorf("parse mrtt client config: %w", err)
+	}
+	if cfg.Host == "" || cfg.Password == "" {
+		return nil, errors.New("mrtt client: не заданы host или password")
+	}
+	if cfg.PeerPort == 0 {
+		cfg.PeerPort = 56000
+	}
+	if cfg.Workers <= 0 {
+		cfg.Workers = 9
+	}
+	if cfg.DeviceID == "" {
+		hostname, _ := os.Hostname()
+		if hostname == "" {
+			hostname = "keenloom"
+		}
+		cfg.DeviceID = "kl-" + hostname + "-" + inst.ID
+	}
+
+	bin := bins("mrtt", "mrtt-client")
+	args := []string{
+		"-mode", "rawtun",
+		"-peer", fmt.Sprintf("%s:%d", cfg.Host, cfg.PeerPort),
+		"-password", cfg.Password,
+		"-device-id", cfg.DeviceID,
+		"-n", strconv.Itoa(cfg.Workers),
+		"-tun-fd-sock", tunSockPath,
+		"-vk-auth", "account",
+	}
+	if cfg.TurnTransport == "tcp" {
+		args = append(args, "-turn-transport", "tcp")
+	}
+	if cfg.Obfs == "video" {
+		args = append(args, "-obfs", "video")
+	}
+
+	var env []string
+	if inst.AuthMode == engines.AuthServerBinding && cfg.SA != nil && cfg.SA.Pin != "" {
+		prov := cfg.SA.Provider
+		if prov == "" {
+			prov = "vk"
+		}
+		bp := cfg.SA.BindPort
+		if bp == 0 {
+			bp = 56002
+		}
+		grant := DeriveBindingGrant(prov, cfg.Password)
+		env = append(env,
+			"MRTT_BINDING_PROVIDER="+prov,
+			fmt.Sprintf("MRTT_BINDING_URL=https://%s:%d/api/turn-binding", cfg.Host, bp),
+			"MRTT_BINDING_GRANT="+grant,
+			"MRTT_BINDING_PIN="+cfg.SA.Pin,
+		)
+		if cfg.SA.DNS != "" && cfg.SA.DNSKey != "" {
+			mdttBin := bins("mrtt", "mdtt-client")
+			env = append(env,
+				"MRTT_BINDING_DNS_DOMAIN="+cfg.SA.DNS,
+				"MRTT_BINDING_DNS_KEY="+cfg.SA.DNSKey,
+				"MRTT_DNS_TUNNEL_BIN="+mdttBin,
+			)
+		}
+	} else {
+		// Режим локального аккаунта (Pure Go TURN Broker -> -vk-creds-file + stdin TURN_CREDS).
+		if len(inst.AccountIDs) == 0 {
+			return nil, errors.New("для режима локального аккаунта выберите аккаунт VK или MAX")
+		}
+		u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], false)
+		if err != nil {
+			return nil, fmt.Errorf("получение TURN для %s: %w", inst.AccountIDs[0], err)
+		}
+		credsPath := filepath.Join(runDir, "creds-"+inst.ID+".json")
+		credsObj := map[string]any{
+			"hashes": map[string]any{
+				"local": map[string]any{"u": u, "p": p, "urls": urls},
+			},
+		}
+		rawCreds, _ := json.Marshal(credsObj)
+		if err := config.WriteFileAtomic(credsPath, rawCreds, 0o600); err != nil {
+			return nil, err
+		}
+		args = append(args, "-vk", "local", "-vk-creds-file", credsPath)
+	}
+
+	return &runtime.ProcessSpec{
+		ID:              inst.ID,
+		Binary:          bin,
+		Args:            args,
+		Env:             env,
+		FatalSignatures: a.FatalLogSignatures(),
+	}, nil
+}
+
+func (a *Adapter) BuildServerSpec(
+	ctx context.Context,
+	inst *engines.Instance,
+	stateDir string,
+	bins engines.BinaryLookup,
+	accs []engines.AccountWithSecret,
+) (*runtime.ProcessSpec, engines.ServerFirewallPorts, error) {
+	var cfg ServerConfig
+	if err := json.Unmarshal(inst.Config, &cfg); err != nil {
+		return nil, engines.ServerFirewallPorts{}, fmt.Errorf("parse mrtt server config: %w", err)
+	}
+	if cfg.UDPPort == 0 {
+		cfg.UDPPort = 56000
+	}
+	if cfg.BindPort == 0 {
+		cfg.BindPort = 56002
+	}
+	if cfg.Subnet == "" {
+		cfg.Subnet = "10.77.66.1/24"
+	}
+	if cfg.DNS == "" {
+		cfg.DNS = "8.8.8.8"
+	}
+
+	certPath, keyPath, tokenPath, _, err := EnsureServerTLS(stateDir, cfg.ExternalHost)
+	if err != nil {
+		return nil, engines.ServerFirewallPorts{}, err
+	}
+
+	accDir := filepath.Join(stateDir, "accounts")
+	accKey := filepath.Join(stateDir, "accounts.key")
+	bindingsPath := filepath.Join(stateDir, "turn-bindings.json")
+	desiredPath := filepath.Join(stateDir, "desired.json")
+
+	// Записываем декларативный desired.json пользователей.
+	type desiredUser struct {
+		Password string `json:"password"`
+		Active   bool   `json:"active"`
+		Comment  string `json:"comment,omitempty"`
+	}
+	var desired []desiredUser
+	for _, u := range inst.Users {
+		desired = append(desired, desiredUser{Password: u.Password, Active: u.Enabled, Comment: u.Name})
+	}
+	desiredRaw, _ := json.MarshalIndent(desired, "", "  ")
+	if err := config.WriteFileAtomic(desiredPath, append(desiredRaw, '\n'), 0o600); err != nil {
+		return nil, engines.ServerFirewallPorts{}, err
+	}
+
+	bin := bins("mrtt", "mrtt-server")
+	// Импортируем аккаунты и выпускаем TURN-гранты, если бинарник установлен.
+	if _, statErr := os.Stat(bin); statErr == nil && len(accs) > 0 {
+		_ = syncMRTTProviderAccounts(ctx, bin, accDir, accKey, bindingsPath, inst, cfg, accs)
+	}
+
+	args := []string{
+		"-no-nat",
+		"-no-web",
+		"-listen", fmt.Sprintf("0.0.0.0:%d", cfg.UDPPort),
+		"-admin-listen", fmt.Sprintf("0.0.0.0:%d", cfg.BindPort),
+		"-admin-cert", certPath,
+		"-admin-key", keyPath,
+		"-admin-token-file", tokenPath,
+		"-config-dir", stateDir,
+		"-iface", inst.KernelIface,
+		"-tun-addr", cfg.Subnet,
+		"-dns", cfg.DNS,
+		"-desired", desiredPath,
+		"-provider-accounts-dir", accDir,
+		"-provider-key-file", accKey,
+		"-turn-bindings", bindingsPath,
+	}
+
+	fw := engines.ServerFirewallPorts{
+		UDPPort:     cfg.UDPPort,
+		TCPPort:     cfg.BindPort,
+		Subnet:      cfg.Subnet,
+		NATOutIface: cfg.NATOutIface,
+	}
+	return &runtime.ProcessSpec{
+		ID:              inst.ID,
+		Binary:          bin,
+		Args:            args,
+		WorkDir:         stateDir,
+		FatalSignatures: a.FatalLogSignatures(),
+	}, fw, nil
+}
+
+func syncMRTTProviderAccounts(
+	ctx context.Context,
+	bin, accDir, accKey, bindingsPath string,
+	inst *engines.Instance,
+	cfg ServerConfig,
+	accs []engines.AccountWithSecret,
+) error {
+	_ = os.MkdirAll(accDir, 0o700)
+	var accIDs []string
+	for _, a := range accs {
+		raw, _ := json.Marshal(a.Secret)
+		cmd := exec.CommandContext(ctx, bin,
+			"-provider-accounts-dir", accDir,
+			"-provider-key-file", accKey,
+			"-turn-bindings", bindingsPath,
+			"-provider-import", a.Meta.ID,
+		)
+		cmd.Stdin = bytes.NewReader(raw)
+		_ = cmd.Run()
+		accIDs = append(accIDs, a.Meta.ID)
+	}
+
+	peer := fmt.Sprintf("%s:%d", cfg.ExternalHost, cfg.UDPPort)
+	for _, u := range inst.Users {
+		if !u.Enabled || len(accIDs) == 0 {
+			continue
+		}
+		chosen := u.AccountPin
+		if chosen == "" {
+			chosen = turnbroker.RendezvousPick(u.ID, accIDs)
+		}
+		grantReq, _ := json.Marshal(map[string]any{
+			"accounts": []string{chosen},
+			"peer":     peer,
+			"days":     365,
+			"password": u.Password,
+		})
+		cmd := exec.CommandContext(ctx, bin,
+			"-provider-accounts-dir", accDir,
+			"-provider-key-file", accKey,
+			"-turn-bindings", bindingsPath,
+			"-issue-turn-binding",
+		)
+		cmd.Stdin = bytes.NewReader(grantReq)
+		_ = cmd.Run()
+	}
+	return nil
+}
+
+func (a *Adapter) HandleControlLine(
+	ctx context.Context,
+	inst *engines.Instance,
+	line string,
+	stdin io.Writer,
+	fetchTurn engines.TurnFetcher,
+	onRawConf func(ip, dns string, mtu int),
+) error {
+	if strings.HasPrefix(line, "KL_RAWCONF|") {
+		parts := strings.Split(line, "|")
+		if len(parts) >= 4 && onRawConf != nil {
+			mtu, _ := strconv.Atoi(parts[3])
+			if mtu <= 0 {
+				mtu = 1300
+			}
+			onRawConf(parts[1], parts[2], mtu)
+		}
+		return nil
+	}
+	if strings.HasPrefix(line, "VK_AUTH_REQUIRED|") && inst.AuthMode == engines.AuthLocalAccount && len(inst.AccountIDs) > 0 {
+		hash := strings.TrimPrefix(line, "VK_AUTH_REQUIRED|")
+		u, p, urls, err := fetchTurn(ctx, inst.AccountIDs[0], true)
+		if err != nil {
+			return err
+		}
+		payload, _ := json.Marshal(map[string]any{"u": u, "p": p, "urls": urls})
+		b64 := base64.StdEncoding.EncodeToString(payload)
+		_, err = fmt.Fprintf(stdin, "TURN_CREDS|%s|%s\n", hash, b64)
+		return err
+	}
+	return nil
+}
+
+func (a *Adapter) FatalLogSignatures() []string {
+	return []string{
+		"error 401: Unauthorized",
+		"TURN Allocate: Allocate error",
+		"failed to allocate TURN",
+		"all streams down",
+		"Подключение без авторизации отключено",
+	}
+}

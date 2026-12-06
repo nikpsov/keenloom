@@ -59,6 +59,73 @@ export interface AccountMeta {
 	createdAt: string;
 }
 
+export interface CoreStatus {
+	engine: string;
+	arch: string;
+	installed: boolean;
+	version?: string;
+	latestVersion?: string;
+	updateAvailable: boolean;
+	notes?: string;
+	binaries: string[];
+	sizeBytes?: number;
+}
+
+export interface ServerUser {
+	id: string;
+	name: string;
+	password: string;
+	enabled: boolean;
+	maxWorkers: number;
+	accountPin?: string;
+	vkHash?: string;
+}
+
+export interface InstanceView {
+	id: string;
+	name: string;
+	role: 'client' | 'server';
+	engine: string;
+	enabled: boolean;
+	ifaceMode: string;
+	ndmsIface?: string;
+	kernelIface?: string;
+	policies?: string[];
+	authMode: 'server_binding' | 'local_account';
+	accountIds?: string[];
+	provider?: string;
+	config: Record<string, unknown>;
+	users?: ServerUser[];
+	runtime: {
+		id: string;
+		state: string;
+		pid?: number;
+		ip?: string;
+		mtu?: number;
+		lastError?: string;
+		uptimeSec?: number;
+	};
+}
+
+export interface DecodedLink {
+	engine: string;
+	name: string;
+	host: string;
+	peerPort: number;
+	hasServerBinding: boolean;
+	bindingProvider?: string;
+	hasMdtt: boolean;
+	needsLocalAccount: boolean;
+	suggestedAuthMode: 'server_binding' | 'local_account';
+	suggestedClientConf: Record<string, unknown>;
+}
+
+export interface PolicyInfo {
+	id: string;
+	description: string;
+	interfaces: string[];
+}
+
 export interface Settings {
 	listenPort: number;
 	feedUrl: string;
@@ -135,5 +202,31 @@ export const api = {
 			{ method: 'POST' }
 		),
 	deleteAccount: (id: string) =>
-		request<{ success: boolean }>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+		request<{ success: boolean }>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+	listPolicies: () => request<{ policies: PolicyInfo[]; wans: { id: string; systemName: string }[] }>('/api/ndms/policies'),
+	listCores: () => request<CoreStatus[]>('/api/cores'),
+	refreshCores: () => request<CoreStatus[]>('/api/cores/refresh', { method: 'POST' }),
+	installCore: (engine: string) => request<unknown>(`/api/cores/${encodeURIComponent(engine)}/install`, { method: 'POST' }),
+	deleteCore: (engine: string) => request<{ success: boolean }>(`/api/cores/${encodeURIComponent(engine)}`, { method: 'DELETE' }),
+	decodeLink: (link: string) =>
+		request<DecodedLink>('/api/links/decode', { method: 'POST', body: JSON.stringify({ link }) }),
+	listInstances: () => request<InstanceView[]>('/api/instances'),
+	createInstance: (payload: Record<string, unknown>) =>
+		request<InstanceView>('/api/instances', { method: 'POST', body: JSON.stringify(payload) }),
+	deleteInstance: (id: string) =>
+		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+	startInstance: (id: string) =>
+		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}/start`, { method: 'POST' }),
+	stopInstance: (id: string) =>
+		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+	restartInstance: (id: string) =>
+		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}/restart`, { method: 'POST' }),
+	instanceLogs: (id: string, tail = 200) =>
+		request<{ lines: string[] | null }>(`/api/instances/${encodeURIComponent(id)}/logs?tail=${tail}`),
+	addServerUser: (id: string, user: { name: string; maxWorkers?: number; accountPin?: string }) =>
+		request<ServerUser>(`/api/instances/${encodeURIComponent(id)}/users`, { method: 'POST', body: JSON.stringify(user) }),
+	deleteServerUser: (id: string, uid: string) =>
+		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
+	serverUserLink: (id: string, uid: string) =>
+		request<{ link: string }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}/link`)
 };

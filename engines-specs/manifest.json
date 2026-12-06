@@ -1,0 +1,37 @@
+{
+  "mrtt": {
+    "repo": "ttrroyy/MRTT",
+    "branch": "stable",
+    "revision": "b99c4e3",
+    "version": "1.5.0",
+    "binaries": ["mrtt-client", "mrtt-server", "mdtt-client"],
+    "watchPaths": [
+      "server/vk_binding.go",
+      "server/max_transport.go",
+      "server/max_calls.go",
+      "server/turn_binding.go",
+      "go_client/",
+      "mdtt/"
+    ]
+  },
+  "qwdtt": {
+    "repo": "SpaceNeuroX/proxy-turn-vk-android",
+    "branch": "main",
+    "revision": "5964f7f3524aa40accdb771ccab51f0aa1e41a6b",
+    "version": "1.4.6",
+    "binaries": ["qwdtt-client", "qwdtt-server"],
+    "watchPaths": [
+      "server/",
+      "client/"
+    ]
+  },
+  "extension_ref": {
+    "repo": "ttrroyy/wdtt-panel",
+    "branch": "main",
+    "revision": "69270c6",
+    "watchPaths": [
+      "panel/web/extension/",
+      "scripts/protocol-sources.json"
+    ]
+  }
+}

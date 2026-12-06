@@ -1,0 +1,68 @@
+name: Build Protocol Cores
+
+on:
+  push:
+    tags:
+      - 'cores-*'
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: 'Engine to build (mrtt | qwdtt | all)'
+        required: false
+        default: 'all'
+
+permissions:
+  contents: write
+
+jobs:
+  build-cores:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+
+      - name: Build protocol cores for 3 Entware arches
+        run: |
+          ENGINE="${{ github.event.inputs.engine || 'all' }}"
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}"
+          ./scripts/build-cores.sh "$ENGINE" "$BASE_URL"
+
+      - name: Generate cores-manifest.json
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, pathlib
+          out = pathlib.Path("dist/cores")
+          spec = json.loads(pathlib.Path("engines-specs/manifest.json").read_text())
+          base_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['GITHUB_REF_NAME']}"
+          manifest = {"generatedAt": datetime.datetime.utcnow().isoformat() + "Z", "engines": {}}
+          for eng in ("mrtt", "qwdtt"):
+              arts = {}
+              for arch in ("aarch64-3.10", "mipsel-3.4", "mips-3.4"):
+                  p = out / f"keenloom-core-{eng}-{arch}.tar.gz"
+                  if p.exists():
+                      data = p.read_bytes()
+                      arts[arch] = {
+                          "url": f"{base_url}/{p.name}",
+                          "sha256": hashlib.sha256(data).hexdigest(),
+                          "size": len(data),
+                      }
+              if arts:
+                  manifest["engines"][eng] = {
+                      "version": spec[eng]["version"],
+                      "upstreamSha": spec[eng]["revision"],
+                      "binaries": spec[eng]["binaries"],
+                      "artifacts": arts,
+                  }
+          (out / "cores-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+
+      - name: Publish Cores Release
+        if: startsWith(github.ref, 'refs/tags/cores-')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/cores/*.tar.gz
+            dist/cores/cores-manifest.json

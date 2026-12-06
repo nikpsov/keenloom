@@ -1,0 +1,463 @@
+package instances
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/nikpsov/keenloom/internal/accounts"
+	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/cores"
+	"github.com/nikpsov/keenloom/internal/engines"
+	"github.com/nikpsov/keenloom/internal/exitreg"
+	"github.com/nikpsov/keenloom/internal/ndms"
+	"github.com/nikpsov/keenloom/internal/netctrl"
+	"github.com/nikpsov/keenloom/internal/runtime"
+	"github.com/nikpsov/keenloom/internal/turnbroker"
+)
+
+type runningEntry struct {
+	proc      *runtime.ManagedProcess
+	fdServer  *netctrl.FDPassServer
+	ringLog   *runtime.RingLog
+	backoff   *runtime.Backoff
+	startedAt time.Time
+	status    engines.RuntimeStatus
+	fwRule    *netctrl.ServerFirewallRule
+	stopCh    chan struct{}
+}
+
+type Manager struct {
+	paths    config.Paths
+	store    *Store
+	registry *engines.Registry
+	cores    *cores.Manager
+	opkgTun  *ndms.OpkgTunManager
+	vault    *accounts.Vault
+	broker   *turnbroker.Broker
+	exits    *exitreg.Registry
+	onEvent  func(event string, payload any)
+
+	mu      sync.Mutex
+	running map[string]*runningEntry
+	logs    map[string]*runtime.RingLog
+}
+
+func NewManager(
+	paths config.Paths,
+	store *Store,
+	registry *engines.Registry,
+	coreMgr *cores.Manager,
+	opkgTun *ndms.OpkgTunManager,
+	vault *accounts.Vault,
+	broker *turnbroker.Broker,
+	exits *exitreg.Registry,
+	onEvent func(event string, payload any),
+) *Manager {
+	return &Manager{
+		paths:    paths,
+		store:    store,
+		registry: registry,
+		cores:    coreMgr,
+		opkgTun:  opkgTun,
+		vault:    vault,
+		broker:   broker,
+		exits:    exits,
+		onEvent:  onEvent,
+		running:  make(map[string]*runningEntry),
+		logs:     make(map[string]*runtime.RingLog),
+	}
+}
+
+func (m *Manager) Store() *Store                  { return m.store }
+func (m *Manager) Registry() *engines.Registry    { return m.registry }
+
+type InstanceView struct {
+	engines.Instance
+	Runtime engines.RuntimeStatus `json:"runtime"`
+}
+
+func (m *Manager) ListViews() []InstanceView {
+	list := m.store.List()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	out := make([]InstanceView, 0, len(list))
+	for _, inst := range list {
+		st := engines.RuntimeStatus{ID: inst.ID, State: "stopped"}
+		if r, ok := m.running[inst.ID]; ok {
+			st = r.status
+			st.PID = r.proc.PID()
+			if r.proc.Running() && !r.startedAt.IsZero() {
+				st.UptimeSec = int64(time.Since(r.startedAt).Seconds())
+			}
+		}
+		out = append(out, InstanceView{Instance: inst, Runtime: st})
+	}
+	return out
+}
+
+func (m *Manager) getRingLog(id string) *runtime.RingLog {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rl, ok := m.logs[id]; ok {
+		return rl
+	}
+	rl := runtime.NewRingLog(filepath.Join(m.paths.LogsDir(), id+".log"), runtime.DefaultRingLogCap, func(ts, line string) {
+		if m.onEvent != nil {
+			m.onEvent("log.line", map[string]string{"instanceId": id, "ts": ts, "line": line})
+		}
+	})
+	m.logs[id] = rl
+	return rl
+}
+
+func (m *Manager) Logs(id string, tail int) []string {
+	if tail <= 0 {
+		tail = 200
+	}
+	return m.getRingLog(id).Tail(tail)
+}
+
+func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.Instance, error) {
+	adapter, ok := m.registry.Get(inst.Engine)
+	if !ok {
+		return engines.Instance{}, fmt.Errorf("неизвестный движок: %q", inst.Engine)
+	}
+	if inst.Role != engines.RoleClient && inst.Role != engines.RoleServer {
+		return engines.Instance{}, fmt.Errorf("некорректная роль: %q", inst.Role)
+	}
+	inst.IfaceMode = "rawtun"
+
+	// Выделяем свободный OpkgTun, если RCI доступен.
+	if inst.NDMSIface == "" && m.opkgTun != nil {
+		if allocated, err := m.opkgTun.AllocateFree(ctx, m.cores.Arch(), m.store.ReservedIfaces()); err == nil {
+			inst.NDMSIface = allocated
+			inst.KernelIface = ndms.OpkgTunKernelName(allocated)
+		}
+	}
+	if inst.NDMSIface != "" && inst.KernelIface == "" {
+		inst.KernelIface = ndms.OpkgTunKernelName(inst.NDMSIface)
+	}
+	_ = adapter
+
+	saved, err := m.store.Save(inst)
+	if err != nil {
+		return engines.Instance{}, err
+	}
+	if saved.Enabled {
+		_ = m.Start(ctx, saved.ID)
+	}
+	return saved, nil
+}
+
+func (m *Manager) Delete(ctx context.Context, id string) error {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return ErrNotFound
+	}
+	m.Stop(ctx, id)
+	if inst.NDMSIface != "" && m.opkgTun != nil {
+		_ = m.opkgTun.SafeDelete(ctx, inst.NDMSIface)
+	}
+	_ = os.RemoveAll(filepath.Join(m.paths.StateDir(), id))
+	if err := m.store.Delete(id); err != nil {
+		return err
+	}
+	m.syncFirewall()
+	return nil
+}
+
+func (m *Manager) AddUser(id string, user engines.ServerUser) (engines.ServerUser, error) {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return engines.ServerUser{}, ErrNotFound
+	}
+	if inst.Role != engines.RoleServer {
+		return engines.ServerUser{}, errors.New("пользователи доступны только для серверов")
+	}
+	if user.ID == "" {
+		user.ID = "u-" + NewRandomPassword(4)
+	}
+	if user.Password == "" {
+		user.Password = NewRandomPassword(12)
+	}
+	if user.MaxWorkers <= 0 {
+		user.MaxWorkers = 9
+	}
+	user.Enabled = true
+	inst.Users = append(inst.Users, user)
+	if _, err := m.store.Save(inst); err != nil {
+		return engines.ServerUser{}, err
+	}
+	return user, nil
+}
+
+func (m *Manager) DeleteUser(id, uid string) error {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return ErrNotFound
+	}
+	next := inst.Users[:0]
+	for _, u := range inst.Users {
+		if u.ID != uid {
+			next = append(next, u)
+		}
+	}
+	inst.Users = next
+	_, err := m.store.Save(inst)
+	return err
+}
+
+func (m *Manager) UserLink(id, uid string) (string, error) {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return "", ErrNotFound
+	}
+	adapter, ok := m.registry.Get(inst.Engine)
+	if !ok {
+		return "", fmt.Errorf("движок %q не найден", inst.Engine)
+	}
+	var target *engines.ServerUser
+	for i := range inst.Users {
+		if inst.Users[i].ID == uid {
+			target = &inst.Users[i]
+			break
+		}
+	}
+	if target == nil {
+		return "", errors.New("пользователь не найден")
+	}
+	stateDir := filepath.Join(m.paths.StateDir(), inst.ID)
+	return adapter.EncodeUserLink(&inst, target, stateDir)
+}
+
+func (m *Manager) Start(ctx context.Context, id string) error {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return ErrNotFound
+	}
+	adapter, ok := m.registry.Get(inst.Engine)
+	if !ok {
+		return fmt.Errorf("движок %q не зарегистрирован", inst.Engine)
+	}
+
+	// Проверяем наличие требуемых бинарников ядра.
+	for _, bin := range adapter.RequiredBinaries(inst.Role, inst.Config) {
+		if !m.cores.HasBinary(inst.Engine, bin) {
+			err := fmt.Errorf("не установлено ядро %s (отсутствует %s) — установите в разделе «Ядра»", inst.Engine, bin)
+			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: err.Error()})
+			return err
+		}
+	}
+
+	m.Stop(ctx, id)
+
+	ringLog := m.getRingLog(id)
+	fetchTurn := func(tctx context.Context, accountID string, bypass bool) (string, string, []string, error) {
+		lease, err := m.broker.AcquireForAccount(tctx, accountID, bypass)
+		return lease.Username, lease.Password, lease.URLs, err
+	}
+
+	var (
+		spec     *runtime.ProcessSpec
+		fdSrv    *netctrl.FDPassServer
+		fwRule   *netctrl.ServerFirewallRule
+		buildErr error
+	)
+
+	if inst.Role == engines.RoleClient {
+		sockPath := filepath.Join(m.paths.SocketsDir(), "tun-"+inst.ID+".sock")
+		if inst.KernelIface != "" {
+			if tunFile, err := netctrl.OpenTUN(inst.KernelIface); err == nil {
+				if srv, ferr := netctrl.StartFDPassServer(sockPath, tunFile); ferr == nil {
+					fdSrv = srv
+				} else {
+					_ = tunFile.Close()
+				}
+			}
+		}
+		spec, buildErr = adapter.BuildClientSpec(ctx, &inst, sockPath, m.paths.RunDir, m.cores.BinaryPath, fetchTurn)
+	} else {
+		stateDir := filepath.Join(m.paths.StateDir(), inst.ID)
+		var accs []engines.AccountWithSecret
+		for _, aid := range inst.AccountIDs {
+			meta, ok := m.vault.GetMeta(aid)
+			if !ok {
+				continue
+			}
+			sec, err := m.vault.GetSecret(aid)
+			if err != nil {
+				continue
+			}
+			accs = append(accs, engines.AccountWithSecret{Meta: meta, Secret: sec})
+		}
+		var fw engines.ServerFirewallPorts
+		spec, fw, buildErr = adapter.BuildServerSpec(ctx, &inst, stateDir, m.cores.BinaryPath, accs)
+		if buildErr == nil {
+			fwRule = &netctrl.ServerFirewallRule{
+				ID:          inst.ID,
+				KernelIface: inst.KernelIface,
+				Subnet:      fw.Subnet,
+				NATOutIface: fw.NATOutIface,
+				UDPPort:     fw.UDPPort,
+				TCPPort:     fw.TCPPort,
+			}
+			if inst.NDMSIface != "" && m.opkgTun != nil {
+				ip, mask, cidrErr := ndms.CIDRToIPMask(fw.Subnet)
+				if cidrErr == nil {
+					_ = m.opkgTun.EnsureUp(ctx, ndms.OpkgTunSpec{
+						Name:        inst.NDMSIface,
+						Description: "KL Host: " + inst.Name,
+						IP:          ip,
+						Mask:        mask,
+						MTU:         1300,
+						Public:      false,
+						PermitAll:   true,
+					})
+				}
+			}
+		}
+	}
+
+	if buildErr != nil {
+		if fdSrv != nil {
+			fdSrv.Close()
+		}
+		m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: buildErr.Error()})
+		return buildErr
+	}
+
+	spec.OnLine = func(line string, stdin io.Writer) {
+		_ = adapter.HandleControlLine(context.Background(), &inst, line, stdin, fetchTurn, func(ip, _ string, mtu int) {
+			if inst.NDMSIface != "" && m.opkgTun != nil {
+				_ = m.opkgTun.EnsureUp(context.Background(), ndms.OpkgTunSpec{
+					Name:        inst.NDMSIface,
+					Description: "KL: " + inst.Name,
+					IP:          ip,
+					Mask:        "255.255.255.255",
+					MTU:         mtu,
+					Public:      true,
+					IPGlobal:    true,
+					PermitAll:   true,
+					Policies:    inst.Policies,
+				})
+			}
+			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "up", IP: ip + "/32", MTU: mtu})
+			if m.exits != nil {
+				m.exits.Upsert(exitreg.ExitDescriptor{
+					InstanceID:  inst.ID,
+					Name:        inst.Name,
+					Engine:      inst.Engine,
+					Kind:        "tun",
+					KernelIface: inst.KernelIface,
+					NDMSIface:   inst.NDMSIface,
+					LocalAddr:   ip + "/32",
+					MTU:         mtu,
+					State:       "up",
+				})
+			}
+		})
+	}
+
+	proc := runtime.NewManagedProcess(*spec, ringLog)
+	if err := proc.Start(); err != nil {
+		if fdSrv != nil {
+			fdSrv.Close()
+		}
+		m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: err.Error()})
+		return err
+	}
+
+	initState := "connecting"
+	if inst.Role == engines.RoleServer {
+		initState = "up"
+	}
+	entry := &runningEntry{
+		proc:      proc,
+		fdServer:  fdSrv,
+		ringLog:   ringLog,
+		backoff:   runtime.NewBackoff(),
+		startedAt: time.Now(),
+		status:    engines.RuntimeStatus{ID: id, State: initState, PID: proc.PID()},
+		fwRule:    fwRule,
+		stopCh:    make(chan struct{}),
+	}
+	m.mu.Lock()
+	m.running[id] = entry
+	m.mu.Unlock()
+
+	if fwRule != nil {
+		m.syncFirewall()
+	}
+	m.emitState(entry.status)
+	return nil
+}
+
+func (m *Manager) Stop(ctx context.Context, id string) {
+	m.mu.Lock()
+	entry, ok := m.running[id]
+	if ok {
+		delete(m.running, id)
+	}
+	m.mu.Unlock()
+
+	if ok {
+		entry.proc.Stop(ctx)
+		if entry.fdServer != nil {
+			entry.fdServer.Close()
+		}
+		if entry.fwRule != nil {
+			m.syncFirewall()
+		}
+	}
+	if m.exits != nil {
+		m.exits.Remove(id)
+	}
+	m.emitState(engines.RuntimeStatus{ID: id, State: "stopped"})
+}
+
+func (m *Manager) Shutdown(ctx context.Context) {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.running))
+	for id := range m.running {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Stop(ctx, id)
+	}
+}
+
+func (m *Manager) setStatus(id string, st engines.RuntimeStatus) {
+	m.mu.Lock()
+	if r, ok := m.running[id]; ok {
+		st.PID = r.proc.PID()
+		r.status = st
+	}
+	m.mu.Unlock()
+	m.emitState(st)
+}
+
+func (m *Manager) emitState(st engines.RuntimeStatus) {
+	if m.onEvent != nil {
+		m.onEvent("instance.state", st)
+	}
+}
+
+func (m *Manager) syncFirewall() {
+	m.mu.Lock()
+	var rules []netctrl.ServerFirewallRule
+	for _, r := range m.running {
+		if r.fwRule != nil {
+			rules = append(rules, *r.fwRule)
+		}
+	}
+	m.mu.Unlock()
+	_ = netctrl.ApplyNetfilterHook(netctrl.DefaultNetfilterHook, filepath.Join(m.paths.RunDir, "netfilter.lock"), rules)
+}

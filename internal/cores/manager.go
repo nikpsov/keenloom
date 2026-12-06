@@ -1,0 +1,354 @@
+package cores
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nikpsov/keenloom/internal/config"
+)
+
+const DefaultCoresDir = "/opt/lib/keenloom/cores"
+
+type InstalledMeta struct {
+	Engine      string    `json:"engine"`
+	Version     string    `json:"version"`
+	UpstreamSHA string    `json:"upstreamSha,omitempty"`
+	SHA256      string    `json:"sha256,omitempty"`
+	InstalledAt time.Time `json:"installedAt"`
+	Binaries    []string  `json:"binaries"`
+}
+
+type CoreStatus struct {
+	Engine          string   `json:"engine"`
+	Arch            string   `json:"arch"`
+	Installed       bool     `json:"installed"`
+	Version         string   `json:"version,omitempty"`
+	LatestVersion   string   `json:"latestVersion,omitempty"`
+	UpdateAvailable bool     `json:"updateAvailable"`
+	Notes           string   `json:"notes,omitempty"`
+	Binaries        []string `json:"binaries"`
+	SizeBytes       int64    `json:"sizeBytes,omitempty"`
+}
+
+type Manager struct {
+	mu         sync.RWMutex
+	baseDir    string
+	arch       string
+	pubKeyB64  string
+	httpClient *http.Client
+	manifest   *Manifest
+	known      []string
+}
+
+func NewManager(baseDir, arch, pubKeyB64 string, httpClient *http.Client) *Manager {
+	if baseDir == "" {
+		baseDir = DefaultCoresDir
+	}
+	if arch == "" {
+		arch = DetectEntwareArch()
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 5 * time.Minute}
+	}
+	return &Manager{
+		baseDir:    baseDir,
+		arch:       arch,
+		pubKeyB64:  pubKeyB64,
+		httpClient: httpClient,
+		known:      []string{"mrtt", "qwdtt"},
+	}
+}
+
+func (m *Manager) Arch() string { return m.arch }
+
+func (m *Manager) BinaryPath(engine, binName string) string {
+	return filepath.Join(m.baseDir, engine, binName)
+}
+
+func (m *Manager) HasBinary(engine, binName string) bool {
+	info, err := os.Stat(m.BinaryPath(engine, binName))
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+func (m *Manager) RefreshManifest(ctx context.Context, manifestURL string) (Manifest, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
+	if err != nil {
+		return Manifest{}, err
+	}
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("fetch cores manifest: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Manifest{}, fmt.Errorf("cores manifest HTTP %d", resp.StatusCode)
+	}
+	var parsed Manifest
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&parsed); err != nil {
+		return Manifest{}, fmt.Errorf("decode cores manifest: %w", err)
+	}
+	if err := VerifySignature(m.pubKeyB64, parsed); err != nil {
+		return Manifest{}, err
+	}
+	m.mu.Lock()
+	m.manifest = &parsed
+	m.mu.Unlock()
+	return parsed, nil
+}
+
+func (m *Manager) ListStatus() []CoreStatus {
+	m.mu.RLock()
+	manifest := m.manifest
+	m.mu.RUnlock()
+
+	out := make([]CoreStatus, 0, len(m.known))
+	for _, eng := range m.known {
+		st := CoreStatus{Engine: eng, Arch: m.arch}
+		if meta, err := m.readInstalledMeta(eng); err == nil {
+			st.Installed = true
+			st.Version = meta.Version
+			st.Binaries = meta.Binaries
+		}
+		if manifest != nil {
+			if entry, ok := manifest.Engines[eng]; ok {
+				st.LatestVersion = entry.Version
+				st.Notes = entry.Notes
+				if len(st.Binaries) == 0 {
+					st.Binaries = entry.Binaries
+				}
+				if art, ok := entry.Artifacts[m.arch]; ok {
+					st.SizeBytes = art.Size
+				}
+				if st.Installed && entry.Version != "" && entry.Version != st.Version {
+					st.UpdateAvailable = true
+				}
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func (m *Manager) InstallFromManifest(ctx context.Context, engine string, onProgress func(pct int)) (InstalledMeta, error) {
+	m.mu.RLock()
+	manifest := m.manifest
+	m.mu.RUnlock()
+	if manifest == nil {
+		return InstalledMeta{}, errors.New("манифест ядер не загружен; сначала нажмите «Проверить манифест»")
+	}
+	entry, ok := manifest.Engines[engine]
+	if !ok {
+		return InstalledMeta{}, fmt.Errorf("движок %q отсутствует в манифесте", engine)
+	}
+	art, ok := entry.Artifacts[m.arch]
+	if !ok || art.URL == "" {
+		return InstalledMeta{}, fmt.Errorf("артефакт для архитектуры %q не найден", m.arch)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, art.URL, nil)
+	if err != nil {
+		return InstalledMeta{}, err
+	}
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return InstalledMeta{}, fmt.Errorf("download core %s: %w", engine, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return InstalledMeta{}, fmt.Errorf("download core %s HTTP %d", engine, resp.StatusCode)
+	}
+
+	tmpFile, err := os.CreateTemp("", "keenloom-core-*.tar.gz")
+	if err != nil {
+		return InstalledMeta{}, err
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	h := sha256.New()
+	var written int64
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := tmpFile.Write(buf[:n]); werr != nil {
+				_ = tmpFile.Close()
+				return InstalledMeta{}, werr
+			}
+			_, _ = h.Write(buf[:n])
+			written += int64(n)
+			if onProgress != nil && art.Size > 0 {
+				pct := int((written * 100) / art.Size)
+				if pct > 99 {
+					pct = 99
+				}
+				onProgress(pct)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			_ = tmpFile.Close()
+			return InstalledMeta{}, rerr
+		}
+	}
+	_ = tmpFile.Close()
+
+	gotSHA := hex.EncodeToString(h.Sum(nil))
+	if art.SHA256 != "" && !strings.EqualFold(gotSHA, strings.TrimSpace(art.SHA256)) {
+		return InstalledMeta{}, fmt.Errorf("SHA-256 mismatch: got %s want %s", gotSHA, art.SHA256)
+	}
+
+	f, err := os.Open(tmpPath)
+	if err != nil {
+		return InstalledMeta{}, err
+	}
+	defer f.Close()
+
+	meta, err := m.InstallFromTarGz(engine, entry.Version, entry.UpstreamSHA, gotSHA, f)
+	if err == nil && onProgress != nil {
+		onProgress(100)
+	}
+	return meta, err
+}
+
+// InstallFromTarGz атомарно распаковывает .tar.gz с бинарниками ядра (с защитой от path traversal).
+func (m *Manager) InstallFromTarGz(engine, ver, upstreamSHA, archiveSHA string, r io.Reader) (InstalledMeta, error) {
+	if !isSafeName(engine) {
+		return InstalledMeta{}, fmt.Errorf("некорректное имя движка: %q", engine)
+	}
+	if err := os.MkdirAll(m.baseDir, 0o755); err != nil {
+		return InstalledMeta{}, err
+	}
+
+	stageDir, err := os.MkdirTemp(m.baseDir, ".stage-"+engine+"-*")
+	if err != nil {
+		return InstalledMeta{}, err
+	}
+	cleanupStage := true
+	defer func() {
+		if cleanupStage {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
+
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return InstalledMeta{}, fmt.Errorf("gzip reader: %w", err)
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	var extracted []string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return InstalledMeta{}, fmt.Errorf("tar next: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		base := filepath.Base(hdr.Name)
+		if !isSafeName(base) || strings.HasPrefix(base, ".") {
+			return InstalledMeta{}, fmt.Errorf("недопустимое имя файла в архиве: %q", hdr.Name)
+		}
+		dstPath := filepath.Join(stageDir, base)
+		out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			return InstalledMeta{}, err
+		}
+		if _, err := io.Copy(out, io.LimitReader(tr, 64<<20)); err != nil {
+			_ = out.Close()
+			return InstalledMeta{}, err
+		}
+		_ = out.Close()
+		extracted = append(extracted, base)
+	}
+	if len(extracted) == 0 {
+		return InstalledMeta{}, errors.New("архив не содержит бинарных файлов")
+	}
+
+	if ver == "" {
+		ver = "manual"
+	}
+	meta := InstalledMeta{
+		Engine:      engine,
+		Version:     ver,
+		UpstreamSHA: upstreamSHA,
+		SHA256:      archiveSHA,
+		InstalledAt: time.Now(),
+		Binaries:    extracted,
+	}
+	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
+	if err := config.WriteFileAtomic(filepath.Join(stageDir, "meta.json"), append(metaBytes, '\n'), 0o644); err != nil {
+		return InstalledMeta{}, err
+	}
+
+	targetDir := filepath.Join(m.baseDir, engine)
+	backupDir := filepath.Join(m.baseDir, "."+engine+".bak")
+	_ = os.RemoveAll(backupDir)
+	hadOld := false
+	if _, err := os.Stat(targetDir); err == nil {
+		if err := os.Rename(targetDir, backupDir); err != nil {
+			return InstalledMeta{}, fmt.Errorf("backup old core: %w", err)
+		}
+		hadOld = true
+	}
+	if err := os.Rename(stageDir, targetDir); err != nil {
+		if hadOld {
+			_ = os.Rename(backupDir, targetDir)
+		}
+		return InstalledMeta{}, fmt.Errorf("activate new core: %w", err)
+	}
+	cleanupStage = false
+	_ = os.RemoveAll(backupDir)
+	return meta, nil
+}
+
+func (m *Manager) Delete(engine string) error {
+	if !isSafeName(engine) {
+		return fmt.Errorf("некорректное имя движка: %q", engine)
+	}
+	return os.RemoveAll(filepath.Join(m.baseDir, engine))
+}
+
+func (m *Manager) readInstalledMeta(engine string) (InstalledMeta, error) {
+	raw, err := os.ReadFile(filepath.Join(m.baseDir, engine, "meta.json"))
+	if err != nil {
+		return InstalledMeta{}, err
+	}
+	var meta InstalledMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return InstalledMeta{}, err
+	}
+	return meta, nil
+}
+
+func isSafeName(s string) bool {
+	if s == "" || s == "." || s == ".." || strings.ContainsAny(s, `/\`) {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return true
+}

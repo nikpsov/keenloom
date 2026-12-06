@@ -6,7 +6,9 @@ import (
 	"github.com/nikpsov/keenloom/internal/accounts"
 	"github.com/nikpsov/keenloom/internal/auth"
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/cores"
 	"github.com/nikpsov/keenloom/internal/exitreg"
+	"github.com/nikpsov/keenloom/internal/instances"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/turnbroker"
 )
@@ -23,6 +25,9 @@ type ServerConfig struct {
 	HooksInstalled    bool
 	Vault             *accounts.Vault
 	Broker            *turnbroker.Broker
+	Cores             *cores.Manager
+	Instances         *instances.Manager
+	SSE               *SSEHub
 }
 
 type Server struct {
@@ -33,10 +38,15 @@ type Server struct {
 
 func NewServer(cfg ServerConfig) *Server {
 	sessions := auth.NewSessionStore(auth.DefaultSessionTTL)
-	sse := NewSSEHub()
+	sse := cfg.SSE
+	if sse == nil {
+		sse = NewSSEHub()
+	}
 	authH := NewAuthHandlers(cfg.Authenticator, sessions, cfg.RouterLimiterFile, cfg.DevNoAuth)
 	sysH := NewSystemHandlers(cfg.Settings, sse, cfg.NDMS, cfg.OpkgTun, cfg.Exits, cfg.HooksInstalled, cfg.MemInfoFn)
 	accH := NewAccountHandlers(cfg.Vault, cfg.Broker, sse)
+	coreH := NewCoreHandlers(cfg.Cores, cfg.Settings, sse)
+	instH := NewInstanceHandlers(cfg.Instances)
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/system/info", sysH.Info)
@@ -49,6 +59,22 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("PATCH /api/accounts/{id}", accH.Patch)
 	protected.HandleFunc("DELETE /api/accounts/{id}", accH.Delete)
 	protected.HandleFunc("GET /api/extension/download", accH.DownloadExtension)
+	protected.HandleFunc("GET /api/cores", coreH.List)
+	protected.HandleFunc("POST /api/cores/refresh", coreH.Refresh)
+	protected.HandleFunc("POST /api/cores/{engine}/install", coreH.Install)
+	protected.HandleFunc("POST /api/cores/{engine}/upload", coreH.Upload)
+	protected.HandleFunc("DELETE /api/cores/{engine}", coreH.Delete)
+	protected.HandleFunc("POST /api/links/decode", instH.DecodeLink)
+	protected.HandleFunc("GET /api/instances", instH.List)
+	protected.HandleFunc("POST /api/instances", instH.Create)
+	protected.HandleFunc("DELETE /api/instances/{id}", instH.Delete)
+	protected.HandleFunc("POST /api/instances/{id}/start", instH.Start)
+	protected.HandleFunc("POST /api/instances/{id}/stop", instH.Stop)
+	protected.HandleFunc("POST /api/instances/{id}/restart", instH.Restart)
+	protected.HandleFunc("GET /api/instances/{id}/logs", instH.Logs)
+	protected.HandleFunc("POST /api/instances/{id}/users", instH.AddUser)
+	protected.HandleFunc("DELETE /api/instances/{id}/users/{uid}", instH.DeleteUser)
+	protected.HandleFunc("GET /api/instances/{id}/users/{uid}/link", instH.UserLink)
 	protected.Handle("GET /api/events", sse)
 
 	root := http.NewServeMux()
