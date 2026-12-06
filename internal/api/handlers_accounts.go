@@ -141,6 +141,22 @@ func (h *AccountHandlers) Check(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *AccountHandlers) TestVKTeams(w http.ResponseWriter, r *http.Request) {
+	lease, err := h.broker.AcquireVKTeams(r.Context(), true)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"error": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"urls":      lease.URLs,
+		"expiresAt": lease.ExpiresAt,
+	})
+}
+
 func (h *AccountHandlers) Patch(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {

@@ -62,6 +62,7 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("POST /api/accounts/import", accH.Import)
 	protected.HandleFunc("POST /api/accounts/vk-qr/start", accH.VKQRStart)
 	protected.HandleFunc("GET /api/accounts/vk-qr/{sid}", accH.VKQRPoll)
+	protected.HandleFunc("POST /api/accounts/vkteams/test", accH.TestVKTeams)
 	protected.HandleFunc("POST /api/accounts/{id}/check", accH.Check)
 	protected.HandleFunc("PATCH /api/accounts/{id}", accH.Patch)
 	protected.HandleFunc("DELETE /api/accounts/{id}", accH.Delete)

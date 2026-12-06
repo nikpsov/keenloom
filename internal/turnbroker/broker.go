@@ -15,6 +15,7 @@ type Broker struct {
 	vault *accounts.Vault
 	vk    *VKClient
 	max   *MAXClient
+	teams *VKTeamsClient
 
 	mu    sync.Mutex
 	cache map[string]TURNLease
@@ -31,8 +32,17 @@ func NewBroker(vault *accounts.Vault, vk *VKClient, max *MAXClient) *Broker {
 		vault: vault,
 		vk:    vk,
 		max:   max,
+		teams: NewVKTeamsClient(nil),
 		cache: make(map[string]TURNLease),
 	}
+}
+
+// AcquireVKTeams получает TURN-лиз анонимно через гостевой звонок VK Teams (без аккаунта VK).
+func (b *Broker) AcquireVKTeams(ctx context.Context, bypassCache bool) (TURNLease, error) {
+	if b.teams == nil {
+		b.teams = NewVKTeamsClient(nil)
+	}
+	return b.teams.FetchTURN(ctx, bypassCache)
 }
 
 func (b *Broker) ExchangeVKRemixSID(ctx context.Context, remixsid string) (string, error) {
