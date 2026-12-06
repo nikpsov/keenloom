@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+:root {
+	color-scheme: light dark;
+
+	--bg: light-dark(#f6f8fb, #0b0f17);
+	--surface: light-dark(#ffffff, #111827);
+	--surface-2: light-dark(#f1f5f9, #172031);
+	--border: light-dark(#e2e8f0, #233044);
+	--border-strong: light-dark(#cbd5e1, #334155);
+
+	--text: light-dark(#0f172a, #f1f5f9);
+	--text-muted: light-dark(#475569, #94a3b8);
+
+	--accent: light-dark(#2563eb, #3b82f6);
+	--accent-hover: light-dark(#1d4ed8, #2563eb);
+	--accent-soft: light-dark(#eff6ff, rgba(59, 130, 246, 0.14));
+	--accent-border: light-dark(#bfdbfe, rgba(59, 130, 246, 0.35));
+
+	--ok: light-dark(#059669, #10b981);
+	--ok-soft: light-dark(#ecfdf5, rgba(16, 185, 129, 0.14));
+	--warn: light-dark(#d97706, #f59e0b);
+	--warn-soft: light-dark(#fffbeb, rgba(245, 158, 11, 0.14));
+	--err: light-dark(#dc2626, #ef4444);
+	--err-soft: light-dark(#fef2f2, rgba(239, 68, 68, 0.14));
+
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+	color-scheme: dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+	color-scheme: light;
+}
+
+html, body {
+	margin: 0;
+	min-height: 100dvh;
+	background: var(--bg);
+	color: var(--text);
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	font-size: 14px;
+	line-height: 1.5;
+	-webkit-font-smoothing: antialiased;
+}
+
+.mono {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+.kl-card {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 10px;
+}
+
+.kl-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 7px 12px;
+	border-radius: 6px;
+	border: 1px solid var(--border-strong);
+	background: var(--surface);
+	color: var(--text);
+	font-size: 13px;
+	font-weight: 550;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+.kl-btn:hover { background: var(--surface-2); }
+.kl-btn:active { transform: scale(0.97); }
+.kl-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kl-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+
+.kl-btn-primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #ffffff;
+}
+.kl-btn-primary:hover {
+	background: var(--accent-hover);
+	border-color: var(--accent-hover);
+}
+
+.kl-input {
+	width: 100%;
+	padding: 8px 10px;
+	border-radius: 6px;
+	border: 1px solid var(--border-strong);
+	background: var(--surface);
+	color: var(--text);
+	font-size: 13px;
+}
+.kl-input:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+	border-color: var(--accent);
+}
+
+.kl-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 8px;
+	border-radius: 9999px;
+	font-size: 11.5px;
+	font-weight: 600;
+	white-space: nowrap;
+}

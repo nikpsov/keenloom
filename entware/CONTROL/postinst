@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+mkdir -p /opt/etc/keenloom /opt/etc/keenloom/accounts /opt/etc/keenloom/state /opt/lib/keenloom/cores
+chmod 700 /opt/etc/keenloom /opt/etc/keenloom/accounts /opt/etc/keenloom/state
+chmod 755 /opt/bin/keenloom /opt/etc/init.d/S99keenloom
+
+if [ -x /opt/etc/init.d/S99keenloom ]; then
+    /opt/etc/init.d/S99keenloom restart </dev/null >/dev/null 2>&1 || true
+fi
+
+exit 0

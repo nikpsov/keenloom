@@ -1,0 +1,69 @@
+name: Release & OPKG Feed
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run tests
+        run: go test -race ./...
+
+      - name: Build frontend
+        run: ./scripts/build-frontend.sh
+
+      - name: Build & package all architectures
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
+            ./scripts/build-backend.sh "$VER" "$ARCH"
+            ./scripts/build-ipk.sh "$VER" "$ARCH"
+          done
+          (cd dist/ipk && sha256sum *.ipk > SHA256SUMS.txt)
+
+      - name: Build OPKG repository for GitHub Pages
+        run: ./scripts/build-opkg-index.sh dist/ipk dist/site
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ipk/*.ipk
+            dist/ipk/SHA256SUMS.txt
+            entware/install.sh
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+
+  deploy-pages:
+    needs: build-release
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy OPKG feed to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

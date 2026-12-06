@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<script>
+			try {
+				var s = localStorage.getItem('keenloom-color-scheme');
+				if (s === 'light' || s === 'dark') {
+					document.querySelector('meta[name="color-scheme"]').content = s;
+				}
+			} catch (_) {}
+		</script>
+		<title>keenloom</title>
+		%sveltekit.head%
+	</head>
+	<body>
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

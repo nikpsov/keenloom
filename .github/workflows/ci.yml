@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Go vet & unit tests
+        run: |
+          go mod tidy
+          go vet ./...
+          go test -race ./...
+
+      - name: Build frontend
+        run: ./scripts/build-frontend.sh
+
+      - name: Cross-compile & package IPK (3 Entware arches)
+        run: |
+          VER="0.1.0-ci.${GITHUB_RUN_NUMBER}"
+          for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
+            ./scripts/build-backend.sh "$VER" "$ARCH"
+            ./scripts/build-ipk.sh "$VER" "$ARCH"
+          done
+
+      - name: Generate opkg index check
+        run: ./scripts/build-opkg-index.sh dist/ipk dist/site
+
+      - name: Upload IPK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: keenloom-ipk
+          path: dist/ipk/*.ipk

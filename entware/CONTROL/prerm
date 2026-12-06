@@ -1,0 +1,25 @@
+#!/bin/sh
+
+if [ -x /opt/etc/init.d/S99keenloom ]; then
+    /opt/etc/init.d/S99keenloom stop </dev/null >/dev/null 2>&1 || true
+fi
+
+# При обновлении пакета (opkg upgrade) сохраняем активные туннели и настройки.
+if [ "$1" = "upgrade" ]; then
+    exit 0
+fi
+
+# При удалении (opkg remove) очищаем системные хуки и рантайм, сохраняя /opt/etc/keenloom.
+if [ -x /opt/bin/keenloom ] && [ -s /opt/bin/keenloom ]; then
+    /opt/bin/keenloom -cleanup </dev/null >/dev/null 2>&1 || true
+fi
+
+rm -f /opt/etc/ndm/netfilter.d/*-keenloom*.sh \
+      /opt/etc/ndm/iflayerchanged.d/*-keenloom*.sh \
+      /opt/etc/ndm/ifcreated.d/*-keenloom*.sh \
+      /opt/etc/ndm/ifdestroyed.d/*-keenloom*.sh \
+      /opt/etc/ndm/ifipchanged.d/*-keenloom*.sh \
+      /var/run/keenloom.pid
+rm -rf /var/run/keenloom
+
+exit 0
