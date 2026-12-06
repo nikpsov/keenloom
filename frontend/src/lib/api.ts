@@ -142,6 +142,32 @@ export interface Settings {
 	updateViaExit: string;
 }
 
+export interface ServerSuggestion {
+	name: string;
+	engine: 'mrtt' | 'qwdtt';
+	udpPort: number;
+	rawPort?: number;
+	bindPort?: number;
+	subnet: string;
+	defaultWorkers: number;
+	externalHost?: string;
+}
+
+export interface ExternalHostCandidate {
+	value: string;
+	label: string;
+	source: 'wan' | 'keendns' | 'public';
+}
+
+export interface ExternalHostInfo {
+	recommended: string;
+	wanIp: string;
+	publicIp: string;
+	keendns: string;
+	behindNat: boolean;
+	candidates: ExternalHostCandidate[];
+}
+
 export class APIError extends Error {
 	status: number;
 	code: string;
@@ -186,6 +212,7 @@ export const api = {
 		}),
 	logout: () => request<{ success: boolean }>('/api/auth/logout', { method: 'POST' }),
 	systemInfo: () => request<SystemInfo>('/api/system/info'),
+	detectExternalHost: () => request<ExternalHostInfo>('/api/system/external-host'),
 	getSettings: () => request<Settings>('/api/settings'),
 	patchSettings: (patch: Partial<Settings>) =>
 		request<{ settings: Settings; restartRequired: boolean }>('/api/settings', {
@@ -229,6 +256,8 @@ export const api = {
 	decodeLink: (link: string) =>
 		request<DecodedLink>('/api/links/decode', { method: 'POST', body: JSON.stringify({ link }) }),
 	listInstances: () => request<InstanceView[]>('/api/instances'),
+	suggestServer: (engine: string) =>
+		request<ServerSuggestion>(`/api/instances/suggest?engine=${encodeURIComponent(engine)}`),
 	createInstance: (payload: Record<string, unknown>) =>
 		request<InstanceView>('/api/instances', { method: 'POST', body: JSON.stringify(payload) }),
 	updateInstance: (id: string, payload: Record<string, unknown>) =>
@@ -248,7 +277,9 @@ export const api = {
 	deleteServerUser: (id: string, uid: string) =>
 		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
 	serverUserLink: (id: string, uid: string) =>
-		request<{ link: string }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}/link`),
+		request<{ link: string; qrDataUrl?: string }>(
+			`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}/link`
+		),
 	checkSelfUpdate: () => request<UpdateInfo>('/api/system/update'),
 	applySelfUpdate: () => request<{ updated: boolean; version?: string; message: string }>('/api/system/update/apply', { method: 'POST' })
 };

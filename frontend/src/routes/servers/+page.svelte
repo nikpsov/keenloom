@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { api, APIError, type AccountMeta, type InstanceView } from '$lib/api';
+	import { api, APIError, type AccountMeta, type ExternalHostInfo, type InstanceView } from '$lib/api';
 	import { app } from '$lib/app.svelte';
+	import { copyText } from '$lib/clipboard';
 
 	const WORKER_PRESETS = [9, 18, 27, 36];
 
@@ -23,21 +24,24 @@
 	let srvName = $state('home-mrtt');
 	let srvEngine = $state('mrtt');
 	let srvHost = $state('');
-	let srvUdp = $state(56000);
-	let srvBind = $state(56002);
+	let srvUdp = $state(56100);
+	let srvBind = $state(56100);
 	let srvSubnet = $state('10.77.66.1/24');
 	let srvDefaultWorkers = $state(27);
 	let srvDefaultVkHash = $state('');
 	let srvAccIds = $state<string[]>([]);
 	let creating = $state(false);
+	let loadingSuggest = $state(false);
+	let detectingHost = $state(false);
+	let hostInfo = $state<ExternalHostInfo | null>(null);
 
 	let editDlg: HTMLDialogElement | undefined;
 	let editId = $state('');
 	let editEngine = $state('mrtt');
 	let editName = $state('');
 	let editHost = $state('');
-	let editUdp = $state(56000);
-	let editBind = $state(56002);
+	let editUdp = $state(56100);
+	let editBind = $state(56100);
 	let editSubnet = $state('10.77.66.1/24');
 	let editDefaultWorkers = $state(27);
 	let editDefaultVkHash = $state('');
@@ -54,6 +58,9 @@
 	let linkDlg: HTMLDialogElement | undefined;
 	let activeLinkTitle = $state('');
 	let activeLink = $state('');
+	let activeLinkQR = $state('');
+	let linkCopied = $state(false);
+	let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 	async function load() {
 		loading = true;
@@ -120,11 +127,65 @@
 	onDestroy(() => {
 		es?.close();
 		es = null;
+		if (copyResetTimer) clearTimeout(copyResetTimer);
 	});
 
-	function openAdd() {
+	async function applySuggestion(engine: string, preserveHost = false) {
+		loadingSuggest = true;
+		try {
+			const s = await api.suggestServer(engine);
+			srvName = s.name;
+			srvUdp = s.udpPort;
+			if (engine === 'mrtt' && s.bindPort) {
+				srvBind = s.bindPort;
+			}
+			srvSubnet = s.subnet;
+			srvDefaultWorkers = s.defaultWorkers || archDefaultWorkers();
+			if (!preserveHost && s.externalHost && !srvHost.trim()) {
+				srvHost = s.externalHost;
+			}
+		} catch {
+			// Если бэкенд не ответил, оставляем текущие значения формы.
+		} finally {
+			loadingSuggest = false;
+		}
+	}
+
+	async function detectExternalHost(target: 'add' | 'edit', silentIfEmpty = false) {
+		detectingHost = true;
+		try {
+			const info = await api.detectExternalHost();
+			hostInfo = info;
+			if (info.recommended) {
+				if (target === 'add') {
+					if (!silentIfEmpty || !srvHost.trim()) srvHost = info.recommended;
+				} else {
+					editHost = info.recommended;
+				}
+				if (!silentIfEmpty) {
+					app.notify(`Определён хост: ${info.recommended}`);
+				}
+			} else if (!silentIfEmpty) {
+				app.notify('Не удалось определить внешний IP — укажите хост вручную');
+			}
+		} catch (e) {
+			if (!silentIfEmpty) {
+				app.notify(e instanceof APIError ? e.message : 'Ошибка определения внешнего IP');
+			}
+		} finally {
+			detectingHost = false;
+		}
+	}
+
+	async function openAdd() {
 		srvDefaultWorkers = archDefaultWorkers();
+		srvDefaultVkHash = '';
+		hostInfo = null;
 		addDlg?.showModal();
+		await applySuggestion(srvEngine, false);
+		if (!srvHost.trim()) {
+			void detectExternalHost('add', true);
+		}
 	}
 
 	function toggleAcc(id: string) {
@@ -176,11 +237,12 @@
 		editName = s.name;
 		editHost = String(s.config?.externalHost ?? '');
 		editUdp = Number(s.config?.udpPort ?? (s.engine === 'qwdtt' ? 56100 : 56000));
-		editBind = Number(s.config?.bindPort ?? 56002);
-		editSubnet = String(s.config?.subnet ?? (s.engine === 'qwdtt' ? '10.73.0.1/24' : '10.77.66.1/24'));
+		editBind = Number(s.config?.bindPort ?? editUdp);
+		editSubnet = String(s.config?.subnet ?? '10.77.66.1/24');
 		editDefaultWorkers = Number(s.config?.defaultWorkers ?? archDefaultWorkers());
 		editDefaultVkHash = String(s.config?.defaultVkHash ?? '');
 		editAccIds = [...(s.accountIds ?? [])];
+		hostInfo = null;
 		editDlg?.showModal();
 	}
 
@@ -255,8 +317,10 @@
 	async function showUserLink(srv: InstanceView, uid: string, uname: string) {
 		try {
 			const res = await api.serverUserLink(srv.id, uid);
-			activeLinkTitle = uname;
+			activeLinkTitle = `${srv.name} · ${uname}`;
 			activeLink = res.link;
+			activeLinkQR = res.qrDataUrl ?? '';
+			linkCopied = false;
 			linkDlg?.showModal();
 		} catch (e) {
 			app.notify(e instanceof APIError ? e.message : 'Ошибка генерации ссылки');
@@ -264,11 +328,16 @@
 	}
 
 	async function copyLink() {
-		try {
-			await navigator.clipboard.writeText(activeLink);
+		const ok = await copyText(activeLink, linkDlg);
+		if (ok) {
+			linkCopied = true;
 			app.notify('Ссылка скопирована');
-		} catch {
-			app.notify('Скопируйте ссылку вручную');
+			if (copyResetTimer) clearTimeout(copyResetTimer);
+			copyResetTimer = setTimeout(() => {
+				linkCopied = false;
+			}, 2000);
+		} else {
+			app.notify('Не удалось скопировать — выделите текст вручную');
 		}
 	}
 </script>
@@ -360,9 +429,12 @@
 					<div>
 						<div style="color: var(--text-muted);">Порты / Подсеть</div>
 						<div class="mono font-medium mt-0.5">
-							UDP {String(s.config?.udpPort ?? (s.engine === 'qwdtt' ? 56100 : 56000))}
-							{#if s.engine === 'mrtt'} · TCP {String(s.config?.bindPort ?? 56002)}{/if}
-							· {String(s.config?.subnet ?? '')}
+							{#if s.engine === 'qwdtt'}
+								{@const dtlsPort = Number(s.config?.udpPort ?? 56100)}
+								DTLS :{dtlsPort} · RAW :{dtlsPort + 1} · {String(s.config?.subnet ?? '')}
+							{:else}
+								UDP :{String(s.config?.udpPort ?? 56000)} · TCP :{String(s.config?.bindPort ?? 56002)} · {String(s.config?.subnet ?? '')}
+							{/if}
 						</div>
 					</div>
 					<div>
@@ -444,15 +516,7 @@
 					id="srvEng"
 					class="kl-input"
 					bind:value={srvEngine}
-					onchange={() => {
-						if (srvEngine === 'qwdtt') {
-							if (srvSubnet === '10.77.66.1/24') srvSubnet = '10.73.0.1/24';
-							if (srvUdp === 56000) srvUdp = 56100;
-						} else {
-							if (srvSubnet === '10.73.0.1/24') srvSubnet = '10.77.66.1/24';
-							if (srvUdp === 56100) srvUdp = 56000;
-						}
-					}}
+					onchange={() => applySuggestion(srvEngine, true)}
 				>
 					<option value="mrtt">MRTT 1.5 (Server-Binding VK / MAX)</option>
 					<option value="qwdtt">qWDTT / WDTT (VK Creator)</option>
@@ -460,16 +524,51 @@
 			</div>
 			<div class="flex flex-col gap-1 sm:col-span-2">
 				<label for="srvHost" class="text-xs font-semibold">Внешний хост (белый IP или KeenDNS / Netcraze)</label>
-				<input id="srvHost" class="kl-input mono" type="text" placeholder="home.keenetic.link" bind:value={srvHost} required />
+				<div class="flex gap-2">
+					<input id="srvHost" class="kl-input mono flex-1" type="text" placeholder="109.106.138.237 или home.keenetic.pro" bind:value={srvHost} required />
+					<button
+						type="button"
+						class="kl-btn !py-1.5 !px-3 !text-xs whitespace-nowrap"
+						disabled={detectingHost}
+						onclick={() => detectExternalHost('add')}
+					>
+						{detectingHost ? 'Поиск…' : 'Определить IP'}
+					</button>
+				</div>
+				{#if hostInfo && hostInfo.candidates?.length > 0}
+					<div class="flex flex-wrap gap-1.5 mt-0.5">
+						{#each hostInfo.candidates as cand}
+							<button
+								type="button"
+								class="kl-btn !py-0.5 !px-2 !text-[11px] mono"
+								style={srvHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+								onclick={() => (srvHost = cand.value)}
+							>{cand.label}: {cand.value}</button>
+						{/each}
+					</div>
+				{/if}
+				{#if hostInfo?.behindNat}
+					<span class="text-[11px]" style="color: var(--warn);">
+						Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
+					</span>
+				{/if}
 			</div>
 			<div class="flex flex-col gap-1">
-				<label for="srvUdp" class="text-xs font-semibold">UDP порт</label>
-				<input id="srvUdp" class="kl-input mono" type="number" bind:value={srvUdp} required />
+				<label for="srvUdp" class="text-xs font-semibold">
+					{srvEngine === 'qwdtt' ? 'UDP порт (DTLS / пинг)' : 'UDP порт'}
+				</label>
+				<input id="srvUdp" class="kl-input mono" type="number" min="1" max={srvEngine === 'qwdtt' ? 65534 : 65535} bind:value={srvUdp} required />
+				{#if srvEngine === 'qwdtt'}
+					<span class="text-[11px]" style="color: var(--text-muted);">
+						RAW-трафик займёт порт <strong class="mono">{Number(srvUdp) + 1}</strong> (откроются оба)
+					</span>
+				{/if}
 			</div>
 			{#if srvEngine === 'mrtt'}
 				<div class="flex flex-col gap-1">
 					<label for="srvBind" class="text-xs font-semibold">TCP порт Binding API</label>
-					<input id="srvBind" class="kl-input mono" type="number" bind:value={srvBind} />
+					<input id="srvBind" class="kl-input mono" type="number" min="0" max="65535" bind:value={srvBind} />
+					<span class="text-[11px]" style="color: var(--text-muted);">Может совпадать с UDP (разные протоколы)</span>
 				</div>
 			{:else}
 				<div class="flex flex-col gap-1">
@@ -480,6 +579,9 @@
 			<div class="flex flex-col gap-1">
 				<label for="srvSubnet" class="text-xs font-semibold">Подсеть туннеля (CIDR)</label>
 				<input id="srvSubnet" class="kl-input mono" type="text" bind:value={srvSubnet} required />
+				<span class="text-[11px]" style="color: var(--text-muted);">
+					{loadingSuggest ? 'Подбираем свободные порты и подсеть…' : 'Подобраны свободные порты и подсеть'}
+				</span>
 			</div>
 			<div class="flex flex-col gap-1">
 				<label for="srvWorkers" class="text-xs font-semibold">Потоки на клиента по ум. (кратно 9)</label>
@@ -531,17 +633,51 @@
 	</div>
 	<form onsubmit={saveEdit} class="p-4 flex flex-col gap-3">
 		<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-			<div class="flex flex-col gap-1">
+			<div class="flex flex-col gap-1 sm:col-span-2">
 				<label for="editSrvName" class="text-xs font-semibold">Имя</label>
 				<input id="editSrvName" class="kl-input" type="text" bind:value={editName} required />
 			</div>
-			<div class="flex flex-col gap-1">
-				<label for="editSrvHost" class="text-xs font-semibold">Внешний хост</label>
-				<input id="editSrvHost" class="kl-input mono" type="text" bind:value={editHost} required />
+			<div class="flex flex-col gap-1 sm:col-span-2">
+				<label for="editSrvHost" class="text-xs font-semibold">Внешний хост (белый IP или KeenDNS / Netcraze)</label>
+				<div class="flex gap-2">
+					<input id="editSrvHost" class="kl-input mono flex-1" type="text" bind:value={editHost} required />
+					<button
+						type="button"
+						class="kl-btn !py-1.5 !px-3 !text-xs whitespace-nowrap"
+						disabled={detectingHost}
+						onclick={() => detectExternalHost('edit')}
+					>
+						{detectingHost ? 'Поиск…' : 'Определить IP'}
+					</button>
+				</div>
+				{#if hostInfo && hostInfo.candidates?.length > 0}
+					<div class="flex flex-wrap gap-1.5 mt-0.5">
+						{#each hostInfo.candidates as cand}
+							<button
+								type="button"
+								class="kl-btn !py-0.5 !px-2 !text-[11px] mono"
+								style={editHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+								onclick={() => (editHost = cand.value)}
+							>{cand.label}: {cand.value}</button>
+						{/each}
+					</div>
+				{/if}
+				{#if hostInfo?.behindNat}
+					<span class="text-[11px]" style="color: var(--warn);">
+						Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
+					</span>
+				{/if}
 			</div>
 			<div class="flex flex-col gap-1">
-				<label for="editSrvUdp" class="text-xs font-semibold">UDP порт</label>
-				<input id="editSrvUdp" class="kl-input mono" type="number" bind:value={editUdp} required />
+				<label for="editSrvUdp" class="text-xs font-semibold">
+					{editEngine === 'qwdtt' ? 'UDP порт (DTLS / пинг)' : 'UDP порт'}
+				</label>
+				<input id="editSrvUdp" class="kl-input mono" type="number" min="1" max={editEngine === 'qwdtt' ? 65534 : 65535} bind:value={editUdp} required />
+				{#if editEngine === 'qwdtt'}
+					<span class="text-[11px]" style="color: var(--text-muted);">
+						RAW-трафик займёт порт <strong class="mono">{Number(editUdp) + 1}</strong>
+					</span>
+				{/if}
 			</div>
 			{#if editEngine === 'mrtt'}
 				<div class="flex flex-col gap-1">
@@ -650,12 +786,26 @@
 		<button type="button" class="kl-btn !py-1 !px-2 !text-xs" onclick={() => linkDlg?.close()}>Закрыть</button>
 	</div>
 	<div class="p-4 flex flex-col gap-3">
-		<div class="mono text-xs p-3 rounded-md border break-all max-h-[140px] overflow-auto" style="background: var(--surface-2); border-color: var(--border);">
-			{activeLink}
-		</div>
+		{#if activeLinkQR}
+			<div class="flex flex-col items-center gap-1.5">
+				<div class="p-3 rounded-lg bg-white border" style="border-color: var(--border);">
+					<img src={activeLinkQR} alt="QR-код ссылки подключения" class="w-[220px] h-[220px] block" />
+				</div>
+				<span class="text-[11px]" style="color: var(--text-muted);">Отсканируйте камерой в Rawline / qWDTT / MRTT</span>
+			</div>
+		{/if}
+		<textarea
+			readonly
+			rows="3"
+			class="kl-input mono text-xs break-all resize-none"
+			value={activeLink}
+			onclick={(e) => (e.currentTarget as HTMLTextAreaElement).select()}
+		></textarea>
 		<div class="flex justify-end gap-2">
 			<button type="button" class="kl-btn" onclick={() => linkDlg?.close()}>Закрыть</button>
-			<button type="button" class="kl-btn kl-btn-primary" onclick={copyLink}>Скопировать ссылку</button>
+			<button type="button" class="kl-btn kl-btn-primary" onclick={copyLink}>
+				{linkCopied ? 'Скопировано ✓' : 'Скопировать ссылку'}
+			</button>
 		</div>
 	</div>
 </dialog>
