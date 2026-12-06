@@ -71,6 +71,7 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("POST /api/links/decode", instH.DecodeLink)
 	protected.HandleFunc("GET /api/instances", instH.List)
 	protected.HandleFunc("POST /api/instances", instH.Create)
+	protected.HandleFunc("PATCH /api/instances/{id}", instH.Update)
 	protected.HandleFunc("DELETE /api/instances/{id}", instH.Delete)
 	protected.HandleFunc("POST /api/instances/{id}/start", instH.Start)
 	protected.HandleFunc("POST /api/instances/{id}/stop", instH.Stop)

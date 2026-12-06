@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goRuntime "runtime"
 	"strconv"
 	"strings"
 
@@ -28,12 +29,13 @@ type ClientConfig struct {
 }
 
 type ServerConfig struct {
-	ExternalHost string `json:"externalHost"`
-	UDPPort      int    `json:"udpPort"`
-	Subnet       string `json:"subnet"`      // "10.73.0.1/24"
-	DNS          string `json:"dns"`         // "8.8.8.8"
-	NATOutIface  string `json:"natOutIface"` // "" = auto
-	DefaultHash  string `json:"defaultVkHash,omitempty"`
+	ExternalHost   string `json:"externalHost"`
+	UDPPort        int    `json:"udpPort"`
+	Subnet         string `json:"subnet"`      // "10.73.0.1/24"
+	DNS            string `json:"dns"`         // "8.8.8.8"
+	NATOutIface    string `json:"natOutIface"` // "" = auto
+	DefaultHash    string `json:"defaultVkHash,omitempty"`
+	DefaultWorkers int    `json:"defaultWorkers,omitempty"`
 }
 
 type Adapter struct{}
@@ -59,7 +61,7 @@ func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
 		PeerPort: p.DTLSPort,
 		Password: p.Password,
 		VKHashes: p.VKHashes,
-		Workers:  9,
+		Workers:  engines.DefaultWorkers(goRuntime.GOARCH),
 		Obfs:     "audio",
 	})
 	return &engines.DecodedLink{
@@ -112,9 +114,7 @@ func (a *Adapter) BuildClientSpec(
 	if cfg.PeerPort == 0 {
 		cfg.PeerPort = 56100
 	}
-	if cfg.Workers <= 0 {
-		cfg.Workers = 9
-	}
+	cfg.Workers = engines.NormalizeWorkers(cfg.Workers, goRuntime.GOARCH)
 	if len(inst.AccountIDs) == 0 {
 		return nil, errors.New("qwdtt client: выберите локальный аккаунт VK / MAX в Account Vault")
 	}

@@ -3,20 +3,35 @@
 	import { api, APIError, type AccountMeta, type DecodedLink, type InstanceView, type PolicyInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 
+	const WORKER_PRESETS = [9, 18, 27, 36];
+
 	let clients = $state<InstanceView[]>([]);
 	let accounts = $state<AccountMeta[]>([]);
 	let policies = $state<PolicyInfo[]>([]);
 	let loading = $state(true);
+
+	function archDefaultWorkers(): number {
+		return app.systemInfo?.defaultWorkers ?? 27;
+	}
 
 	let addDlg: HTMLDialogElement | undefined;
 	let rawLink = $state('');
 	let decoded = $state<DecodedLink | null>(null);
 	let decodeErr = $state('');
 	let cliName = $state('');
-	let cliWorkers = $state(9);
+	let cliWorkers = $state(27);
 	let selectedAccId = $state('');
 	let selectedPolicies = $state<string[]>([]);
 	let creating = $state(false);
+
+	let editDlg: HTMLDialogElement | undefined;
+	let editId = $state('');
+	let editName = $state('');
+	let editWorkers = $state(27);
+	let editAuthMode = $state<'server_binding' | 'local_account'>('server_binding');
+	let editAccId = $state('');
+	let editPolicies = $state<string[]>([]);
+	let savingEdit = $state(false);
 
 	let logDlg: HTMLDialogElement | undefined;
 	let logTitle = $state('');
@@ -42,8 +57,14 @@
 	}
 
 	onMount(() => {
+		cliWorkers = archDefaultWorkers();
 		void load();
 	});
+
+	function openAdd() {
+		cliWorkers = archDefaultWorkers();
+		addDlg?.showModal();
+	}
 
 	async function handleDecode() {
 		decoded = null;
@@ -54,6 +75,8 @@
 			decoded = await api.decodeLink(val);
 			if (!cliName && decoded.name) cliName = decoded.name;
 			if (!cliName) cliName = `${decoded.engine}-${decoded.host.split('.')[0]}`;
+			const suggestedW = Number(decoded.suggestedClientConf?.workers ?? 0);
+			cliWorkers = suggestedW > 0 ? suggestedW : archDefaultWorkers();
 		} catch (e) {
 			decodeErr = e instanceof APIError ? e.message : 'Не удалось разобрать ссылку';
 		}
@@ -64,6 +87,14 @@
 			selectedPolicies = selectedPolicies.filter((p) => p !== id);
 		} else {
 			selectedPolicies = [...selectedPolicies, id];
+		}
+	}
+
+	function toggleEditPolicy(id: string) {
+		if (editPolicies.includes(id)) {
+			editPolicies = editPolicies.filter((p) => p !== id);
+		} else {
+			editPolicies = [...editPolicies, id];
 		}
 	}
 
@@ -95,6 +126,36 @@
 			app.notify(err instanceof APIError ? err.message : 'Ошибка создания клиента');
 		} finally {
 			creating = false;
+		}
+	}
+
+	function openEdit(c: InstanceView) {
+		editId = c.id;
+		editName = c.name;
+		editWorkers = Number(c.config?.workers ?? archDefaultWorkers());
+		editAuthMode = c.authMode;
+		editAccId = c.accountIds?.[0] ?? accounts[0]?.id ?? '';
+		editPolicies = [...(c.policies ?? [])];
+		editDlg?.showModal();
+	}
+
+	async function saveEdit(e: SubmitEvent) {
+		e.preventDefault();
+		savingEdit = true;
+		try {
+			await api.updateInstance(editId, {
+				name: editName.trim(),
+				policies: editPolicies,
+				accountIds: editAuthMode === 'local_account' && editAccId ? [editAccId] : undefined,
+				config: { workers: Number(editWorkers) }
+			});
+			editDlg?.close();
+			app.notify('Настройки клиента обновлены');
+			await load();
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Ошибка сохранения клиента');
+		} finally {
+			savingEdit = false;
 		}
 	}
 
@@ -131,8 +192,12 @@
 </script>
 
 <div class="flex flex-col gap-4">
-	<div class="flex justify-end">
-		<button type="button" class="kl-btn kl-btn-primary" onclick={() => addDlg?.showModal()}>
+	<div class="flex items-center justify-between flex-wrap gap-2">
+		<div class="text-xs" style="color: var(--text-muted);">
+			Рекомендуемое число потоков для этого роутера ({app.systemInfo?.goArch ?? '—'}):
+			<strong class="mono" style="color: var(--text);">{archDefaultWorkers()}</strong>
+		</div>
+		<button type="button" class="kl-btn kl-btn-primary" onclick={openAdd}>
 			+ Подключить по ссылке
 		</button>
 	</div>
@@ -151,6 +216,7 @@
 						<h2 class="text-sm font-semibold m-0">{c.name}</h2>
 						<span class="kl-badge" style="background: var(--accent-soft); color: var(--accent);">{c.engine.toUpperCase()}</span>
 						{#if c.ndmsIface}<span class="kl-badge mono" style="background: var(--surface-2); color: var(--text-muted);">{c.ndmsIface}</span>{/if}
+						<span class="kl-badge mono" style="background: var(--surface-2); color: var(--text-muted);">потоки: {Number(c.config?.workers ?? archDefaultWorkers())}</span>
 						<span
 							class="kl-badge"
 							style="
@@ -183,6 +249,7 @@
 					<div class="px-4 pb-3 text-xs" style="color: var(--err);">{c.runtime.lastError}</div>
 				{/if}
 				<div class="px-4 py-2.5 border-t flex justify-end gap-2" style="background: var(--surface-2); border-color: var(--border);">
+					<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" onclick={() => openEdit(c)}>Изменить</button>
 					<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" onclick={() => api.restartInstance(c.id).then(load)}>Перезапустить</button>
 					<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" onclick={() => openLogs(c)}>Логи</button>
 					<button type="button" class="kl-btn !py-1 !px-2.5 !text-xs" style="color: var(--err);" onclick={() => removeClient(c.id)}>Удалить</button>
@@ -233,8 +300,23 @@
 					<input id="cliName" class="kl-input" type="text" bind:value={cliName} required />
 				</div>
 				<div class="flex flex-col gap-1">
-					<label for="cliWorkers" class="text-xs font-semibold">Воркеры</label>
-					<input id="cliWorkers" class="kl-input mono" type="number" min="1" max="30" bind:value={cliWorkers} />
+					<label for="cliWorkers" class="text-xs font-semibold">Потоки (-n, кратно 9)</label>
+					<div class="flex gap-1.5">
+						<input id="cliWorkers" class="kl-input mono w-20" type="number" min="9" max="72" step="9" bind:value={cliWorkers} />
+						<div class="flex gap-1">
+							{#each WORKER_PRESETS as n}
+								<button
+									type="button"
+									class="kl-btn !py-1 !px-2 !text-xs mono"
+									style={cliWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+									onclick={() => (cliWorkers = n)}
+								>{n}</button>
+							{/each}
+						</div>
+					</div>
+					<span class="text-[11px]" style="color: var(--text-muted);">
+						MIPS: оптимально 9 · ARM64: 27 (рек. для этого роутера: {archDefaultWorkers()})
+					</span>
 				</div>
 			</div>
 
@@ -268,6 +350,70 @@
 			<button type="button" class="kl-btn" onclick={() => addDlg?.close()}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={!decoded || creating}>
 				{creating ? 'Создание…' : 'Создать и запустить'}
+			</button>
+		</div>
+	</form>
+</dialog>
+
+<dialog
+	bind:this={editDlg}
+	aria-labelledby="editCliTitle"
+	class="p-0 rounded-[10px] border w-[min(500px,calc(100vw-24px))] m-auto"
+	style="background: var(--surface); color: var(--text); border-color: var(--border);"
+>
+	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
+		<h1 id="editCliTitle" class="text-base font-bold m-0">Редактировать клиент</h1>
+		<button type="button" class="kl-btn !py-1 !px-2 !text-xs" onclick={() => editDlg?.close()}>Закрыть</button>
+	</div>
+	<form onsubmit={saveEdit} class="p-4 flex flex-col gap-3">
+		<div class="flex flex-col gap-1">
+			<label for="editCliName" class="text-xs font-semibold">Название</label>
+			<input id="editCliName" class="kl-input" type="text" bind:value={editName} required />
+		</div>
+		<div class="flex flex-col gap-1">
+			<label for="editCliWorkers" class="text-xs font-semibold">Потоки (-n, кратно 9)</label>
+			<div class="flex gap-1.5 items-center flex-wrap">
+				<input id="editCliWorkers" class="kl-input mono w-24" type="number" min="9" max="72" step="9" bind:value={editWorkers} />
+				{#each WORKER_PRESETS as n}
+					<button
+						type="button"
+						class="kl-btn !py-1 !px-2.5 !text-xs mono"
+						style={editWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+						onclick={() => (editWorkers = n)}
+					>{n}</button>
+				{/each}
+			</div>
+			<span class="text-[11px]" style="color: var(--text-muted);">
+				Рекомендуется для этого роутера: {archDefaultWorkers()} (MIPS → 9, ARM64 → 27). Запущенный клиент перезапустится.
+			</span>
+		</div>
+		{#if editAuthMode === 'local_account' && accounts.length > 0}
+			<div class="flex flex-col gap-1">
+				<label for="editCliAcc" class="text-xs font-semibold">Аккаунт VK / MAX из Vault</label>
+				<select id="editCliAcc" class="kl-input" bind:value={editAccId}>
+					{#each accounts as a}
+						<option value={a.id}>{a.label} ({a.id}, {a.provider.toUpperCase()})</option>
+					{/each}
+				</select>
+			</div>
+		{/if}
+		{#if policies.length > 0}
+			<div class="flex flex-col gap-1">
+				<span class="text-xs font-semibold">Политики Keenetic</span>
+				<div class="flex flex-wrap gap-2">
+					{#each policies as p}
+						<label class="text-xs flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer" style="border-color: var(--border-strong);">
+							<input type="checkbox" checked={editPolicies.includes(p.id)} onchange={() => toggleEditPolicy(p.id)} />
+							{p.id} {p.description ? `· ${p.description}` : ''}
+						</label>
+					{/each}
+				</div>
+			</div>
+		{/if}
+		<div class="flex justify-end gap-2 pt-2">
+			<button type="button" class="kl-btn" onclick={() => editDlg?.close()}>Отмена</button>
+			<button type="submit" class="kl-btn kl-btn-primary" disabled={savingEdit}>
+				{savingEdit ? 'Сохранение…' : 'Сохранить'}
 			</button>
 		</div>
 	</form>

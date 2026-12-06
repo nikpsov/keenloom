@@ -44,6 +44,7 @@ export interface SystemInfo {
 	osSupported: boolean;
 	router: RouterInfo;
 	opkgTunMax: number;
+	defaultWorkers: number;
 	hooksInstalled: boolean;
 	exits: ExitDescriptor[] | null;
 	listenPort: number;
@@ -221,6 +222,8 @@ export const api = {
 	listInstances: () => request<InstanceView[]>('/api/instances'),
 	createInstance: (payload: Record<string, unknown>) =>
 		request<InstanceView>('/api/instances', { method: 'POST', body: JSON.stringify(payload) }),
+	updateInstance: (id: string, payload: Record<string, unknown>) =>
+		request<InstanceView>(`/api/instances/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
 	deleteInstance: (id: string) =>
 		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 	startInstance: (id: string) =>

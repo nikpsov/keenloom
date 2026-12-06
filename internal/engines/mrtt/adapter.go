@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goRuntime "runtime"
 	"strconv"
 	"strings"
 
@@ -32,12 +33,13 @@ type ClientConfig struct {
 }
 
 type ServerConfig struct {
-	ExternalHost string `json:"externalHost"`
-	UDPPort      int    `json:"udpPort"`
-	BindPort     int    `json:"bindPort"`
-	Subnet       string `json:"subnet"`      // "10.77.66.1/24"
-	DNS          string `json:"dns"`         // "8.8.8.8"
-	NATOutIface  string `json:"natOutIface"` // "" = auto
+	ExternalHost   string `json:"externalHost"`
+	UDPPort        int    `json:"udpPort"`
+	BindPort       int    `json:"bindPort"`
+	Subnet         string `json:"subnet"`      // "10.77.66.1/24"
+	DNS            string `json:"dns"`         // "8.8.8.8"
+	NATOutIface    string `json:"natOutIface"` // "" = auto
+	DefaultWorkers int    `json:"defaultWorkers,omitempty"`
 }
 
 type Adapter struct{}
@@ -72,11 +74,12 @@ func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
 		prov = p.SA.Provider
 		hasMDTT = p.SA.DNS != ""
 	}
+	workers := engines.NormalizeWorkers(p.Workers, goRuntime.GOARCH)
 	cfgBytes, _ := json.Marshal(ClientConfig{
 		Host:          p.Host,
 		PeerPort:      p.PeerPort,
 		Password:      p.Password,
-		Workers:       p.Workers,
+		Workers:       workers,
 		TurnTransport: "udp",
 		Obfs:          "audio",
 		SA:            p.SA,
@@ -114,8 +117,9 @@ func (a *Adapter) EncodeUserLink(inst *engines.Instance, user *engines.ServerUse
 	}
 	workers := user.MaxWorkers
 	if workers <= 0 {
-		workers = 9
+		workers = cfg.DefaultWorkers
 	}
+	workers = engines.NormalizeWorkers(workers, goRuntime.GOARCH)
 	return EncodeLink(LinkPayload{
 		Name:     user.Name,
 		Host:     cfg.ExternalHost,
@@ -147,9 +151,7 @@ func (a *Adapter) BuildClientSpec(
 	if cfg.PeerPort == 0 {
 		cfg.PeerPort = 56000
 	}
-	if cfg.Workers <= 0 {
-		cfg.Workers = 9
-	}
+	cfg.Workers = engines.NormalizeWorkers(cfg.Workers, goRuntime.GOARCH)
 	if cfg.DeviceID == "" {
 		hostname, _ := os.Hostname()
 		if hostname == "" {
@@ -283,7 +285,7 @@ func (a *Adapter) BuildServerSpec(
 	bin := bins("mrtt", "mrtt-server")
 	// Импортируем аккаунты и выпускаем TURN-гранты, если бинарник установлен.
 	if _, statErr := os.Stat(bin); statErr == nil && len(accs) > 0 {
-		_ = syncMRTTProviderAccounts(ctx, bin, accDir, accKey, bindingsPath, inst, cfg, accs)
+		_ = syncMRTTProviderAccounts(ctx, bin, stateDir, accDir, accKey, bindingsPath, inst, cfg, accs)
 	}
 
 	args := []string{
@@ -321,7 +323,7 @@ func (a *Adapter) BuildServerSpec(
 
 func syncMRTTProviderAccounts(
 	ctx context.Context,
-	bin, accDir, accKey, bindingsPath string,
+	bin, stateDir, accDir, accKey, bindingsPath string,
 	inst *engines.Instance,
 	cfg ServerConfig,
 	accs []engines.AccountWithSecret,
@@ -341,6 +343,10 @@ func syncMRTTProviderAccounts(
 		accIDs = append(accIDs, a.Meta.ID)
 	}
 
+	prov := inst.Provider
+	if prov == "" {
+		prov = "vk"
+	}
 	peer := fmt.Sprintf("%s:%d", cfg.ExternalHost, cfg.UDPPort)
 	for _, u := range inst.Users {
 		if !u.Enabled || len(accIDs) == 0 {
@@ -364,6 +370,22 @@ func syncMRTTProviderAccounts(
 		)
 		cmd.Stdin = bytes.NewReader(grantReq)
 		_ = cmd.Run()
+
+		limit := u.MaxWorkers
+		if limit <= 0 {
+			limit = cfg.DefaultWorkers
+		}
+		if limit > 0 {
+			limReq, _ := json.Marshal(map[string]any{
+				"op":       "config",
+				"password": u.Password,
+				"provider": prov,
+				"workers":  engines.NormalizeWorkers(limit, goRuntime.GOARCH),
+			})
+			lcmd := exec.CommandContext(ctx, bin, "-config-dir", stateDir, "-worker-limits")
+			lcmd.Stdin = bytes.NewReader(limReq)
+			_ = lcmd.Run()
+		}
 	}
 	return nil
 }

@@ -56,6 +56,25 @@ func (h *InstanceHandlers) Create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, created)
 }
 
+func (h *InstanceHandlers) Update(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var patch instances.InstancePatch
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&patch); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный JSON обновления", "BAD_REQUEST")
+		return
+	}
+	updated, err := h.mgr.Update(r.Context(), id, patch)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, instances.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "UPDATE_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
 func (h *InstanceHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.mgr.Delete(r.Context(), id); err != nil {

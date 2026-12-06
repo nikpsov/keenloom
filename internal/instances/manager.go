@@ -2,11 +2,14 @@ package instances
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	goRuntime "runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -156,6 +159,59 @@ func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.In
 	return saved, nil
 }
 
+type InstancePatch struct {
+	Name       *string         `json:"name,omitempty"`
+	Policies   *[]string       `json:"policies,omitempty"`
+	AccountIDs *[]string       `json:"accountIds,omitempty"`
+	Provider   *string         `json:"provider,omitempty"`
+	AuthMode   *string         `json:"authMode,omitempty"`
+	Config     json.RawMessage `json:"config,omitempty"`
+}
+
+func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (engines.Instance, error) {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return engines.Instance{}, ErrNotFound
+	}
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
+		inst.Name = strings.TrimSpace(*patch.Name)
+	}
+	if patch.Policies != nil {
+		inst.Policies = *patch.Policies
+	}
+	if patch.AccountIDs != nil {
+		inst.AccountIDs = *patch.AccountIDs
+	}
+	if patch.Provider != nil && strings.TrimSpace(*patch.Provider) != "" {
+		inst.Provider = strings.TrimSpace(*patch.Provider)
+	}
+	if patch.AuthMode != nil && strings.TrimSpace(*patch.AuthMode) != "" {
+		inst.AuthMode = strings.TrimSpace(*patch.AuthMode)
+	}
+	if len(patch.Config) > 0 && string(patch.Config) != "null" {
+		// Объединяем поля JSON-конфига, чтобы не затирать неизменённые поля (например SA/password).
+		var curMap, patchMap map[string]any
+		if json.Unmarshal(inst.Config, &curMap) == nil && json.Unmarshal(patch.Config, &patchMap) == nil && curMap != nil && patchMap != nil {
+			for k, v := range patchMap {
+				curMap[k] = v
+			}
+			if merged, err := json.Marshal(curMap); err == nil {
+				inst.Config = merged
+			}
+		} else {
+			inst.Config = patch.Config
+		}
+	}
+	saved, err := m.store.Save(inst)
+	if err != nil {
+		return engines.Instance{}, err
+	}
+	if saved.Enabled {
+		_ = m.Start(ctx, saved.ID)
+	}
+	return saved, nil
+}
+
 func (m *Manager) Delete(ctx context.Context, id string) error {
 	inst, ok := m.store.Get(id)
 	if !ok {
@@ -188,7 +244,13 @@ func (m *Manager) AddUser(id string, user engines.ServerUser) (engines.ServerUse
 		user.Password = NewRandomPassword(12)
 	}
 	if user.MaxWorkers <= 0 {
-		user.MaxWorkers = 9
+		var srvCfg struct {
+			DefaultWorkers int `json:"defaultWorkers"`
+		}
+		_ = json.Unmarshal(inst.Config, &srvCfg)
+		user.MaxWorkers = engines.NormalizeWorkers(srvCfg.DefaultWorkers, goRuntime.GOARCH)
+	} else {
+		user.MaxWorkers = engines.NormalizeWorkers(user.MaxWorkers, goRuntime.GOARCH)
 	}
 	user.Enabled = true
 	inst.Users = append(inst.Users, user)

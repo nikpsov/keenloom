@@ -161,6 +161,14 @@ func TestFullAPIRoutesIntegration(t *testing.T) {
 		t.Fatalf("user link failed: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// 3b. Patch server (edit defaultWorkers & name, preserving externalHost/udpPort)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/api/instances/"+created.ID,
+		bytes.NewBufferString(`{"name":"host1-tuned","config":{"defaultWorkers":27}}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"host1-tuned"`) || !strings.Contains(rec.Body.String(), `"home.keenetic.link"`) {
+		t.Fatalf("patch server failed: %d %s", rec.Code, rec.Body.String())
+	}
+
 	// 4. List cores
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cores", nil))
