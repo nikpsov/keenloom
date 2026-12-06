@@ -67,11 +67,16 @@ cd frontend && npm run check
 Локальный запуск без роутера:
 
 ```sh
-go run ./cmd/keenloom -data-dir ./.dev-data -run-dir ./.dev-run -listen 127.0.0.1:2223 -dev-no-auth
+go run ./cmd/keenloom -data-dir ./.dev-data -run-dir ./.dev-run -listen 127.0.0.1:7780 -dev-no-auth
 ```
 
 ## Релизы и отслеживание upstream
 
-- **Релиз пакета (`v*`):** `.github/workflows/release.yml` собирает 3 `.ipk`, `Packages.gz`, публикует GitHub Release и обновляет `opkg`-фид на GitHub Pages.
-- **Релиз ядер (`cores-*`):** `.github/workflows/cores.yml` собирает `mrtt`/`qwdtt` из коммитов `engines-specs/manifest.json` и публикует `cores-manifest.json`.
-- **Мониторинг upstream:** `.github/workflows/check-upstream.yml` раз в сутки проверяет отслеживаемые пути в `ttrroyy/MRTT`, `ttrroyy/wdtt-panel` и `SpaceNeuroX/proxy-turn-vk-android`.
+- **Релиз пакета (`0.0.1` / `v*`):** `.github/workflows/release.yml` собирает 3 `.ipk`, `Packages.gz`, публикует GitHub Release и обновляет `opkg`-фид на GitHub Pages.
+- **Мониторинг upstream и авто-PR:** `.github/workflows/check-upstream.yml` раз в сутки проверяет отслеживаемые пути (`watchPaths`) в `engines-specs/manifest.json`. При изменениях он создаёт или обновляет **единый PR** (`chore/upstream-cores-update`) и запускает пробную кросс-сборку ядер (`dry-run-build-cores`) под все 3 архитектуры Entware **без публикации релиза и без доступа к секрету подписи**. Артефакты `.tar.gz` можно скачать из PR и проверить на роутере до релиза.
+- **Релиз ядер (`cores-*`):** после ревью и мержа PR публикация запускается вручную тегом `cores-YYYYMMDD` (`.github/workflows/cores.yml`). При наличии секрета `CORES_ED25519_PRIVATE_KEY` манифест `cores-manifest.json` подписывается через `go run ./cmd/sign-manifest`.
+- **Генерация ключей Ed25519:**
+  ```sh
+  go run ./cmd/sign-manifest -keygen
+  ```
+  Публичный ключ (`PUBLIC_KEY_B64`) вписывается в `internal/config/settings.go`, приватный (`PRIVATE_KEY_B64`) — в GitHub Actions Secret `CORES_ED25519_PRIVATE_KEY`.

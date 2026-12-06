@@ -1,9 +1,25 @@
 name: Build Protocol Cores
 
 on:
+  pull_request:
+    paths:
+      - 'engines-specs/**'
+      - 'scripts/build-cores.sh'
   push:
     tags:
       - 'cores-*'
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to checkout for dry-run build'
+        required: false
+        type: string
+        default: ''
+      engine:
+        description: 'Engine to build (mrtt | qwdtt | all)'
+        required: false
+        type: string
+        default: 'all'
   workflow_dispatch:
     inputs:
       engine:
@@ -19,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: actions/setup-go@v5
         with:
@@ -26,8 +44,9 @@ jobs:
 
       - name: Build protocol cores for 3 Entware arches
         run: |
-          ENGINE="${{ github.event.inputs.engine || 'all' }}"
-          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}"
+          ENGINE="${{ inputs.engine || github.event.inputs.engine || 'all' }}"
+          TAG="${GITHUB_REF_NAME:-dry-run}"
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
           bash ./scripts/build-cores.sh "$ENGINE" "$BASE_URL"
 
       - name: Generate cores-manifest.json
@@ -35,9 +54,13 @@ jobs:
           python3 - <<'PY'
           import datetime, hashlib, json, os, pathlib
           out = pathlib.Path("dist/cores")
-          spec = json.loads(pathlib.Path("engines-specs/manifest.json").read_text())
-          base_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['GITHUB_REF_NAME']}"
-          manifest = {"generatedAt": datetime.datetime.utcnow().isoformat() + "Z", "engines": {}}
+          spec = json.loads(pathlib.Path("engines-specs/manifest.json").read_text(encoding="utf-8"))
+          tag = os.environ.get("GITHUB_REF_NAME") or "dry-run"
+          base_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+          manifest = {
+              "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "engines": {},
+          }
           for eng in ("mrtt", "qwdtt"):
               arts = {}
               for arch in ("aarch64-3.10", "mipsel-3.4", "mips-3.4"):
@@ -56,10 +79,30 @@ jobs:
                       "binaries": spec[eng]["binaries"],
                       "artifacts": arts,
                   }
-          (out / "cores-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          (out / "cores-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           PY
 
-      - name: Publish Cores Release
+      - name: Sign cores-manifest.json (Ed25519, release tags only)
+        if: startsWith(github.ref, 'refs/tags/cores-')
+        env:
+          CORES_ED25519_PRIVATE_KEY: ${{ secrets.CORES_ED25519_PRIVATE_KEY }}
+        run: |
+          if [ -n "$CORES_ED25519_PRIVATE_KEY" ]; then
+            go run ./cmd/sign-manifest -in dist/cores/cores-manifest.json
+          else
+            echo "::warning::CORES_ED25519_PRIVATE_KEY secret is not set; publishing unsigned cores-manifest.json"
+          fi
+
+      - name: Upload test core artifacts (for manual verification before release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: keenloom-cores-${{ github.run_number }}
+          retention-days: 14
+          path: |
+            dist/cores/*.tar.gz
+            dist/cores/cores-manifest.json
+
+      - name: Publish Cores Release (manual cores-* tag only)
         if: startsWith(github.ref, 'refs/tags/cores-')
         uses: softprops/action-gh-release@v2
         with:

@@ -6,13 +6,18 @@ on:
   workflow_dispatch:
 
 permissions:
-  issues: write
+  contents: write
+  pull-requests: write
 
 jobs:
-  check-upstream:
+  detect-and-pr:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Compare pinned revisions against upstream watchPaths
         id: check
@@ -22,12 +27,14 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, urllib.request
 
-          spec = json.loads(pathlib.Path("engines-specs/manifest.json").read_text())
+          spec_path = pathlib.Path("engines-specs/manifest.json")
+          spec = json.loads(spec_path.read_text(encoding="utf-8"))
           headers = {"Accept": "application/vnd.github+json", "User-Agent": "keenloom-upstream-check"}
           if os.environ.get("GH_TOKEN"):
               headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
 
-          report = []
+          rows = []
+          updated = False
           for name, entry in spec.items():
               repo = entry["repo"]
               branch = entry.get("branch", "main")
@@ -37,36 +44,77 @@ jobs:
               req = urllib.request.Request(url, headers=headers)
               try:
                   with urllib.request.urlopen(req, timeout=20) as resp:
-                      data = json.loads(resp.read().decode())
+                      data = json.loads(resp.read().decode("utf-8"))
               except Exception as exc:
-                  report.append(f"- **{name}** (`{repo}`): ошибка проверки ({exc})")
+                  rows.append(f"| `{name}` | `{repo}` | `{pinned[:8]}` | ошибка проверки (`{exc}`) |")
                   continue
               if data.get("ahead_by", 0) == 0:
                   continue
               changed = [f["filename"] for f in data.get("files", [])]
               matched = [p for p in changed if any(p == w or p.startswith(w) for w in watch)]
               if matched:
-                  head_sha = data["commits"][-1]["sha"][:8]
-                  report.append(
-                      f"- **{name}** (`{repo}` `{pinned[:8]}..{head_sha}`, +{data['ahead_by']} коммитов): "
-                      f"затронуты `{', '.join(matched[:6])}` — {data.get('html_url', '')}"
+                  head_full = data["commits"][-1]["sha"]
+                  entry["revision"] = head_full
+                  updated = True
+                  files_md = ", ".join(f"`{p}`" for p in matched[:6])
+                  diff_url = data.get("html_url", "")
+                  rows.append(
+                      f"| `{name}` | `{repo}` | `{pinned[:8]}` → [`{head_full[:8]}`]({diff_url}) (+{data['ahead_by']}) | {files_md} |"
                   )
 
-          out_path = pathlib.Path("upstream_report.md")
-          if report:
-              out_path.write_text("Обнаружены изменения в отслеживаемых файлах upstream:\n\n" + "\n".join(report) + "\n")
-              with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+          if updated:
+              spec_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+              body = (
+                  "## Обнаружены обновления в отслеживаемых upstream-репозиториях\n\n"
+                  "| Движок | Репозиторий | Коммит | Затронутые файлы |\n"
+                  "|---|---|---|---|\n"
+                  + "\n".join(rows)
+                  + "\n\n### Что делать дальше\n"
+                  "- [ ] Проверить diff upstream по ссылкам выше (нет ли breaking-изменений флагов/формата ссылок).\n"
+                  "- [ ] Убедиться, что пробная кросс-сборка под 3 архитектуры Entware (`dry-run-build-cores`) прошла успешно.\n"
+                  "- [ ] При необходимости скачать `.tar.gz` из Artifacts этого прогона и проверить на роутере.\n"
+                  "- [ ] Смержить PR и выпустить релиз ядер вручную тегом `git tag cores-$(date +%Y%m%d) && git push origin --tags`.\n\n"
+                  "> Этот PR **не публикует** релиз и не имеет доступа к ключу подписи Ed25519.\n"
+              )
+              pathlib.Path("pr_body.md").write_text(body, encoding="utf-8")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
                   fh.write("changed=true\n")
           else:
-              with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
                   fh.write("changed=false\n")
           PY
 
-      - name: Open issue on relevant upstream changes
+      - name: Create or update single upstream-bump PR
         if: steps.check.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh issue create \
-            --title "Upstream updates detected ($(date -u +%Y-%m-%d))" \
-            --body-file upstream_report.md
+          BRANCH="chore/upstream-cores-update"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add engines-specs/manifest.json
+          git commit -m "chore(cores): bump pinned upstream revisions"
+          git push --force origin "$BRANCH"
+
+          EXISTING="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" \
+              --title "chore(cores): update pinned upstream revisions" \
+              --body-file pr_body.md
+            echo "Updated PR #$EXISTING"
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(cores): update pinned upstream revisions" \
+              --body-file pr_body.md
+          fi
+
+  dry-run-build-cores:
+    needs: detect-and-pr
+    if: needs.detect-and-pr.outputs.changed == 'true'
+    uses: ./.github/workflows/cores.yml
+    with:
+      ref: chore/upstream-cores-update
+      engine: all
