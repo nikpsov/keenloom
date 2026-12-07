@@ -87,6 +87,81 @@ func TestVKBrokerFullChainAndRemixSID(t *testing.T) {
 	}
 }
 
+func TestVKBrokerAutoRefreshOnError5(t *testing.T) {
+	callsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.FormValue("method") {
+		case "auth.anonymLogin":
+			_, _ = w.Write([]byte(`{"session_key":"sk-refreshed"}`))
+		case "vchat.startConversation":
+			_, _ = w.Write([]byte(`{"conversationId":"conv-refreshed"}`))
+		case "vchat.getConversationParams":
+			_, _ = w.Write([]byte(`{"turn_server":{"username":"turn-u2","credential":"turn-p2","urls":["turn:1.2.3.4:3478?transport=udp"]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer callsSrv.Close()
+
+	vkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Query().Get("act") == "web_token":
+			if ck, err := r.Cookie("remixsid"); err == nil && ck.Value == "long-lived-sid" {
+				_, _ = w.Write([]byte(`{"type":"okay","data":{"access_token":"vk1.a.refreshed"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"type":"error"}`))
+		case strings.HasSuffix(r.URL.Path, "/messages.getCallToken"):
+			_ = r.ParseForm()
+			if r.FormValue("access_token") == "vk1.a.expired" {
+				_, _ = w.Write([]byte(`{"error":{"error_code":5,"error_msg":"User authorization failed: access_token has expired"}}`))
+				return
+			}
+			if r.FormValue("access_token") == "vk1.a.refreshed" {
+				_, _ = w.Write([]byte(`{"response":{"token":"call-tok-ok","api_base_url":"` + callsSrv.URL + `"}}`))
+				return
+			}
+			http.Error(w, "unexpected token", http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer vkSrv.Close()
+
+	dir := t.TempDir()
+	vault, err := accounts.NewVault(filepath.Join(dir, "acc"), filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vkc := NewVKClient(vkSrv.Client())
+	vkc.APIURL = vkSrv.URL
+	vkc.LoginURL = vkSrv.URL
+	vkc.CallsURL = callsSrv.URL
+	vkc.SkipHostCheck = true
+
+	broker := NewBroker(vault, vkc, nil)
+	meta, err := vault.Save("", "VK AutoRefresh", accounts.AccountSecret{
+		Transport: "vk",
+		Token:     "vk1.a.expired",
+		Cookies:   "remixlang=0; remixsid=long-lived-sid",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updatedMeta, lease, err := broker.CheckAccount(context.Background(), meta.ID)
+	if err != nil {
+		t.Fatalf("CheckAccount after expired token failed: %v", err)
+	}
+	if updatedMeta.Status != accounts.StatusOK || lease.Username != "turn-u2" {
+		t.Fatalf("unexpected meta/lease: %+v %+v", updatedMeta, lease)
+	}
+	sec, err := vault.GetSecret(meta.ID)
+	if err != nil || sec.Token != "vk1.a.refreshed" {
+		t.Fatalf("expected refreshed token persisted in vault, got %q err=%v", sec.Token, err)
+	}
+}
+
 func TestMAXBrokerWebSocketLZ4AndTokenRotation(t *testing.T) {
 	callsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()

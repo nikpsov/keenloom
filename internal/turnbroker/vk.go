@@ -42,11 +42,29 @@ func NewVKClient(httpClient *http.Client) *VKClient {
 	}
 }
 
+// parseRemixSID извлекает значение cookie remixsid как из сырой строки ("abc"),
+// так и из заголовка Cookie ("remixlang=0; remixsid=abc; ...").
+func parseRemixSID(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "=") {
+		return raw
+	}
+	for _, part := range strings.Split(raw, ";") {
+		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(kv) == 2 && strings.TrimSpace(kv[0]) == "remixsid" {
+			return strings.TrimSpace(kv[1])
+		}
+	}
+	return ""
+}
+
 // ExchangeRemixSID обменивает cookie remixsid на VK access_token (app_id=6287487).
 func (c *VKClient) ExchangeRemixSID(ctx context.Context, remixsid string) (string, error) {
-	remixsid = strings.TrimSpace(remixsid)
-	remixsid = strings.TrimPrefix(remixsid, "remixsid=")
-	if remixsid == "" {
+	sidVal := parseRemixSID(remixsid)
+	if sidVal == "" {
 		return "", errors.New("пустая cookie remixsid")
 	}
 	form := url.Values{
@@ -61,7 +79,11 @@ func (c *VKClient) ExchangeRemixSID(ctx context.Context, remixsid string) (strin
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "https://vk.ru")
 	req.Header.Set("Referer", "https://vk.ru/")
-	req.AddCookie(&http.Cookie{Name: "remixsid", Value: remixsid})
+	if strings.Contains(remixsid, ";") {
+		req.Header.Set("Cookie", strings.TrimSpace(remixsid))
+	} else {
+		req.AddCookie(&http.Cookie{Name: "remixsid", Value: sidVal})
+	}
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
@@ -101,11 +123,32 @@ func (c *VKClient) CreateCallHash(ctx context.Context, accessToken string) (stri
 }
 
 // FetchTURN получает свежие TURN-креды на чистом Go (messages.getCallToken -> calls.okcdn.ru).
-func (c *VKClient) FetchTURN(ctx context.Context, secret accounts.AccountSecret, saveConv func(convID string) error) (TURNLease, error) {
-	reply, err := c.postVKMethod(ctx, "messages.getCallToken", "5.285", url.Values{
-		"env":          {"production"},
-		"access_token": {secret.Token},
-	})
+// При протухании access_token (VK error 5) и наличии cookie remixsid автоматически обновляет токен.
+func (c *VKClient) FetchTURN(
+	ctx context.Context,
+	secret accounts.AccountSecret,
+	saveToken func(newTok string) error,
+	saveConv func(convID string) error,
+) (TURNLease, error) {
+	callToken := func(tok string) (json.RawMessage, error) {
+		return c.postVKMethod(ctx, "messages.getCallToken", "5.285", url.Values{
+			"env":          {"production"},
+			"access_token": {tok},
+		})
+	}
+
+	reply, err := callToken(secret.Token)
+	if err != nil && errors.Is(err, ErrAccountExpired) && parseRemixSID(secret.Cookies) != "" {
+		newTok, rerr := c.ExchangeRemixSID(ctx, secret.Cookies)
+		if rerr != nil {
+			return TURNLease{}, rerr
+		}
+		secret.Token = newTok
+		if saveToken != nil {
+			_ = saveToken(newTok)
+		}
+		reply, err = callToken(secret.Token)
+	}
 	if err != nil {
 		return TURNLease{}, err
 	}

@@ -38,6 +38,7 @@ type VKQRPollResult struct {
 	Status   string `json:"status"` // pending | scanned | need_otp | confirmed | declined | expired | error
 	Message  string `json:"message,omitempty"`
 	Token    string `json:"-"`
+	Cookies  string `json:"-"`
 	UserID   int64  `json:"userId,omitempty"`
 	Label    string `json:"-"`
 	TargetID string `json:"-"`
@@ -280,11 +281,13 @@ func (m *VKQRManager) Poll(ctx context.Context, sid string) (VKQRPollResult, err
 			m.deleteSession(sid)
 			return VKQRPollResult{Status: "error", Message: "VK подтвердил вход, но не вернул access_token"}, nil
 		}
+		cookies := extractJarCookies(sess.httpClient.Jar, m.loginBase)
 		m.deleteSession(sid)
 		return VKQRPollResult{
 			Status:   "confirmed",
 			Message:  "Вход в VK подтверждён",
 			Token:    tok,
+			Cookies:  cookies,
 			UserID:   uid,
 			Label:    sess.label,
 			TargetID: sess.targetID,
@@ -434,6 +437,27 @@ func (m *VKQRManager) exchangeSuperAppToken(ctx context.Context, sess *vkQRSessi
 		return "", 0, fmt.Errorf("web_token не вернул access_token (%s)", r2.ErrorInfo)
 	}
 	return r2.Data.AccessToken, r2.Data.UserID, nil
+}
+
+func extractJarCookies(jar http.CookieJar, baseURL string) string {
+	if jar == nil {
+		return ""
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	cookies := jar.Cookies(u)
+	if len(cookies) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(cookies))
+	for _, c := range cookies {
+		if c.Name != "" && c.Value != "" {
+			parts = append(parts, c.Name+"="+c.Value)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 func vkQRPostForm(ctx context.Context, client *http.Client, endpoint string, form url.Values) ([]byte, error) {

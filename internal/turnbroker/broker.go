@@ -57,7 +57,18 @@ func (b *Broker) CreateVKCallHash(ctx context.Context, accountID string) (string
 	if sec.Transport != "vk" {
 		return "", errors.New("VK Creator требует аккаунт провайдера VK")
 	}
-	return b.vk.CreateCallHash(ctx, sec.Token)
+	hash, err := b.vk.CreateCallHash(ctx, sec.Token)
+	if err != nil && errors.Is(err, ErrAccountExpired) && parseRemixSID(sec.Cookies) != "" {
+		newTok, rerr := b.vk.ExchangeRemixSID(ctx, sec.Cookies)
+		if rerr != nil {
+			return "", rerr
+		}
+		_ = b.vault.MutateSecret(accountID, func(s *accounts.AccountSecret) {
+			s.Token = newTok
+		})
+		return b.vk.CreateCallHash(ctx, newTok)
+	}
+	return hash, err
 }
 
 // AcquireForAccount получает свежий TURN-лиз для конкретного аккаунта (с кэшем 90с).
@@ -90,7 +101,7 @@ func (b *Broker) AcquireForAccount(ctx context.Context, accountID string, bypass
 	var lease TURNLease
 	switch sec.Transport {
 	case "vk":
-		lease, err = b.vk.FetchTURN(ctx, sec, saveConv)
+		lease, err = b.vk.FetchTURN(ctx, sec, saveToken, saveConv)
 	case "web", "app":
 		lease, err = b.max.FetchTURN(ctx, sec, saveToken, saveConv)
 	default:

@@ -65,6 +65,9 @@ func TestVKQRManagerFullFlow(t *testing.T) {
 	if err != nil || p3.Status != "confirmed" || p3.Token != "vk1.a.qr-final-token" || p3.UserID != 123456 || p3.Label != "Мой VK" {
 		t.Fatalf("poll 3: %+v err=%v", p3, err)
 	}
+	if !strings.Contains(p3.Cookies, "remixsid=mock-sid") {
+		t.Fatalf("expected remixsid cookie in PollResult, got %q", p3.Cookies)
+	}
 }
 
 func TestVKQRManagerNeedOTPFlow(t *testing.T) {
