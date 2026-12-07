@@ -39,7 +39,9 @@ type ServerConfig struct {
 	DefaultWorkers int    `json:"defaultWorkers,omitempty"`
 }
 
-type Adapter struct{}
+type Adapter struct {
+	rawConf engines.RawConfTracker
+}
 
 func NewAdapter() *Adapter { return &Adapter{} }
 
@@ -297,14 +299,9 @@ func (a *Adapter) HandleControlLine(
 	fetchTurn engines.TurnFetcher,
 	onRawConf func(ip, dns string, mtu int),
 ) error {
-	if strings.HasPrefix(line, "KL_RAWCONF|") {
-		parts := strings.Split(line, "|")
-		if len(parts) >= 4 && onRawConf != nil {
-			mtu, _ := strconv.Atoi(parts[3])
-			if mtu <= 0 {
-				mtu = 1280
-			}
-			onRawConf(parts[1], parts[2], mtu)
+	if ip, dns, mtu, ok := a.rawConf.Feed(inst.ID, line, 1280); ok {
+		if onRawConf != nil {
+			onRawConf(ip, dns, mtu)
 		}
 		return nil
 	}

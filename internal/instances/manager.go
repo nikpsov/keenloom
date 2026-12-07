@@ -379,12 +379,18 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	if inst.Role == engines.RoleClient {
 		sockPath := filepath.Join(m.paths.SocketsDir(), "tun-"+inst.ID+".sock")
 		if inst.KernelIface != "" {
-			if tunFile, err := netctrl.OpenTUN(inst.KernelIface); err == nil {
-				if srv, ferr := netctrl.StartFDPassServer(sockPath, tunFile); ferr == nil {
-					fdSrv = srv
-				} else {
-					_ = tunFile.Close()
-				}
+			tunFile, err := netctrl.OpenTUN(inst.KernelIface)
+			if err != nil {
+				msg := fmt.Sprintf("[keenloom] OpenTUN(%s): %v", inst.KernelIface, err)
+				log.Print(msg)
+				ringLog.Append(msg)
+			} else if srv, ferr := netctrl.StartFDPassServer(sockPath, tunFile); ferr != nil {
+				_ = tunFile.Close()
+				msg := fmt.Sprintf("[keenloom] StartFDPassServer(%s): %v", sockPath, ferr)
+				log.Print(msg)
+				ringLog.Append(msg)
+			} else {
+				fdSrv = srv
 			}
 		}
 		spec, buildErr = adapter.BuildClientSpec(ctx, &inst, sockPath, m.paths.RunDir, m.cores.BinaryPath, fetchTurn)
@@ -444,7 +450,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	spec.OnLine = func(line string, stdin io.Writer) {
 		_ = adapter.HandleControlLine(context.Background(), &inst, line, stdin, fetchTurn, func(ip, _ string, mtu int) {
 			if inst.NDMSIface != "" && m.opkgTun != nil {
-				_ = m.opkgTun.EnsureUp(context.Background(), ndms.OpkgTunSpec{
+				if err := m.opkgTun.EnsureUp(context.Background(), ndms.OpkgTunSpec{
 					Name:        inst.NDMSIface,
 					Description: "KL: " + inst.Name,
 					IP:          ip,
@@ -454,7 +460,11 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 					IPGlobal:    true,
 					PermitAll:   true,
 					Policies:    inst.Policies,
-				})
+				}); err != nil {
+					msg := fmt.Sprintf("[keenloom] OpkgTun EnsureUp(%s): %v", inst.NDMSIface, err)
+					log.Print(msg)
+					ringLog.Append(msg)
+				}
 			}
 			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "up", IP: ip + "/32", MTU: mtu})
 			if m.exits != nil {
