@@ -295,42 +295,24 @@
 	}
 </script>
 
-<div class="flex flex-col gap-3.5">
-	<div class="kl-kpi-grid kl-summary-strip">
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Клиенты онлайн</span>
-			<span class="text-[19px] font-bold tabular">
-				{onlineCount} <span class="text-sm font-medium" style="color: var(--text-muted);">/ {clients.length}</span>
+<div class="flex flex-col gap-4">
+	<div class="kl-toolbar-c">
+		<div class="kl-summary-chips kl-summary-strip">
+			<span class="kl-summary-chip">
+				<span class="kl-status-dot" class:up={onlineCount > 0}></span>
+				Онлайн <strong>{onlineCount} / {clients.length}</strong>
 			</span>
-			<span class="text-xs" style="color: var(--text-faint);">Исходящие выходы OpkgTun</span>
+			<span class="kl-summary-chip">Потоки <strong>{totalWorkers}</strong></span>
 		</div>
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Активных потоков</span>
-			<span class="text-[19px] font-bold tabular">{totalWorkers}</span>
-			<span class="text-xs" style="color: var(--text-faint);">Суммарно по всем клиентам</span>
-		</div>
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">VK Teams (без акк.)</span>
-			<span class="text-[19px] font-bold tabular">{vkTeamsCount}</span>
-			<span class="text-xs" style="color: var(--text-faint);">Гостевой TURN без логина VK</span>
-		</div>
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Политик Keenetic</span>
-			<span class="text-[19px] font-bold tabular">{policies.length}</span>
-			<span class="text-xs" style="color: var(--text-faint);">Доступно для привязки</span>
-		</div>
-	</div>
-
-	<div class="flex items-center justify-end">
 		<button type="button" class="kl-btn kl-btn-primary" onclick={openAdd}>
 			+ Подключить по ссылке
 		</button>
 	</div>
 
 	{#if loading}
-		<div class="kl-card p-5 text-[13.5px]" style="color: var(--text-muted);">Загрузка…</div>
+		<div class="kl-card p-5 text-[14px]" style="color: var(--text-muted);">Загрузка…</div>
 	{:else if clients.length === 0}
-		<div class="kl-card p-5 text-[13.5px]" style="color: var(--text-muted);">
+		<div class="kl-card p-5 text-[14px]" style="color: var(--text-muted);">
 			Клиентов пока нет. Нажмите «+ Подключить по ссылке», чтобы вставить <span class="mono">mrtt://</span>, <span class="mono">qwdtt://</span> или <span class="mono">wdtt://</span>.
 		</div>
 	{:else}
@@ -345,7 +327,7 @@
 							class:warn={c.runtime.state === 'connecting' || c.runtime.state === 'starting'}
 							title={c.runtime.state}
 						></span>
-						<h2 class="text-[15px] font-semibold m-0 truncate">{c.name}</h2>
+						<h2 class="text-[16px] font-semibold m-0 truncate">{c.name}</h2>
 						<span class="kl-badge {c.engine === 'qwdtt' ? 'kl-badge-teal' : 'kl-badge-blue'}">{c.engine.toUpperCase()}</span>
 						{#if c.exposeInNdms === false}
 							<span class="kl-badge" title="Интерфейс скрыт из «Приоритетов подключений» Keenetic (только маршрутизация ПО)">Скрыт из NDMS</span>
@@ -397,7 +379,7 @@
 						<span class="kl-spec-k">Keenetic / Политики</span>
 						<span class="kl-spec-v" style={c.exposeInNdms === false || !c.policies?.length ? 'color: var(--text-faint); font-weight: 450;' : ''}>
 							{#if c.exposeInNdms === false}
-								Скрыт (маршрутизация ПО)
+								Скрыт из меню роутера
 							{:else if c.policies?.length}
 								{c.policies.join(', ')}
 							{:else}
@@ -426,7 +408,7 @@
 	onclick={(e) => { if (e.target === addDlg) addDlg?.close(); }}
 >
 	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="addCliTitle" class="text-[15.5px] font-bold m-0">Подключить клиент</h2>
+		<h2 id="addCliTitle" class="text-[16px] font-bold m-0">Подключить клиент</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => addDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 
@@ -476,8 +458,8 @@
 			>
 				<div>
 					<div class="font-semibold text-[14px] mono">{decoded.engine.toUpperCase()} · {decoded.host}:{decoded.peerPort}</div>
-					<div class="text-[12.5px]" style="color: var(--text-muted);">
-						{decoded.hasServerBinding ? 'Поддерживает Server-Binding' : 'Поддерживает VK Teams (без аккаунта) или локальный VK/MAX'}
+					<div class="text-[13px]" style="color: var(--text-muted);">
+						{decoded.hasServerBinding ? 'Поддерживает авторизацию ключом сервера' : 'Поддерживает VK Teams (без аккаунта) или ваш аккаунт VK/MAX'}
 					</div>
 				</div>
 				<button type="button" class="kl-btn kl-btn-sm" onclick={() => (addStep = 1)}>Другая ссылка</button>
@@ -489,15 +471,15 @@
 			</div>
 
 			<div class="flex flex-col gap-1.5">
-				<label for="cliAuthMode" class="kl-label">Источник TURN-кредов</label>
+				<label for="cliAuthMode" class="kl-label">Способ авторизации</label>
 				<div class="flex gap-2">
 					<select id="cliAuthMode" name="cliAuthMode" class="kl-select flex-1" bind:value={cliAuthMode}>
 						{#if decoded.hasServerBinding}
-							<option value="server_binding">Server-Binding (от сервера, без аккаунта)</option>
+							<option value="server_binding">Ключ сервера (без вашего аккаунта)</option>
 						{/if}
 						<option value="vk_teams">VK Teams (анонимно, без аккаунта VK)</option>
 						<option value="local_account" disabled={accounts.length === 0}>
-							Локальный аккаунт VK / MAX из Vault{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
+							Мой аккаунт VK / MAX{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
 						</option>
 					</select>
 					{#if cliAuthMode === 'vk_teams'}
@@ -515,7 +497,7 @@
 
 			{#if cliAuthMode === 'local_account'}
 				<div class="flex flex-col gap-1.5">
-					<label for="cliAcc" class="kl-label">Аккаунт VK / MAX из Vault</label>
+					<label for="cliAcc" class="kl-label">Мой аккаунт VK / MAX</label>
 					<select id="cliAcc" name="cliAcc" class="kl-select" bind:value={selectedAccId} required>
 						{#each accounts as a}
 							<option value={a.id}>{a.label} ({a.id}, {a.provider.toUpperCase()})</option>
@@ -527,11 +509,11 @@
 			<div class="flex flex-col gap-1.5">
 				<label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
 					<span class="flex flex-col gap-0.5">
-						<span class="text-[13.5px] font-medium">Показывать в «Приоритетах подключений» Keenetic</span>
+						<span class="text-[14px] font-medium">Показывать в «Приоритетах подключений» Keenetic</span>
 						<span class="text-[12px]" style="color: var(--text-muted);">
 							{cliExposeInNdms
-								? 'Интерфейс доступен в политиках KeeneticOS (public + ip global).'
-								: 'Интерфейс скрыт из политик Keenetic (private) — для маршрутизации keenloom или стороннего ПО.'}
+								? 'Туннель виден в «Приоритетах подключений» Keenetic — его можно назначить устройствам.'
+								: 'Туннель скрыт из меню Keenetic и используется только для внутренней маршрутизации.'}
 						</span>
 					</span>
 					<input type="checkbox" switch bind:checked={cliExposeInNdms} aria-label="Показывать в Keenetic" />
@@ -594,7 +576,7 @@
 	onclick={(e) => { if (e.target === editDlg) editDlg?.close(); }}
 >
 	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="editCliTitle" class="text-[15.5px] font-bold m-0">Редактировать клиент</h2>
+		<h2 id="editCliTitle" class="text-[16px] font-bold m-0">Редактировать клиент</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => editDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 	<form onsubmit={saveEdit} class="p-5 flex flex-col gap-3.5 overflow-y-auto max-h-[calc(100dvh-120px)]">
@@ -604,15 +586,15 @@
 		</div>
 
 		<div class="flex flex-col gap-1.5">
-			<label for="editCliAuthMode" class="kl-label">Источник TURN-кредов</label>
+			<label for="editCliAuthMode" class="kl-label">Способ авторизации</label>
 			<div class="flex gap-2">
 				<select id="editCliAuthMode" name="editCliAuthMode" class="kl-select flex-1" bind:value={editAuthMode}>
 					{#if editHasSA || editAuthMode === 'server_binding'}
-						<option value="server_binding">Server-Binding (от сервера)</option>
+						<option value="server_binding">Ключ сервера (без вашего аккаунта)</option>
 					{/if}
 					<option value="vk_teams">VK Teams (анонимно, без аккаунта VK)</option>
 					<option value="local_account" disabled={accounts.length === 0}>
-						Локальный аккаунт VK / MAX из Vault{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
+						Мой аккаунт VK / MAX{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
 					</option>
 				</select>
 				{#if editAuthMode === 'vk_teams'}
@@ -628,7 +610,7 @@
 
 		{#if editAuthMode === 'local_account' && accounts.length > 0}
 			<div class="flex flex-col gap-1.5">
-				<label for="editCliAcc" class="kl-label">Аккаунт VK / MAX из Vault</label>
+				<label for="editCliAcc" class="kl-label">Мой аккаунт VK / MAX</label>
 				<select id="editCliAcc" name="editCliAcc" class="kl-select" bind:value={editAccId}>
 					{#each accounts as a}
 						<option value={a.id}>{a.label} ({a.id}, {a.provider.toUpperCase()})</option>
@@ -640,11 +622,11 @@
 		<div class="flex flex-col gap-1.5">
 			<label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
 				<span class="flex flex-col gap-0.5">
-					<span class="text-[13.5px] font-medium">Показывать в «Приоритетах подключений» Keenetic</span>
+					<span class="text-[14px] font-medium">Показывать в «Приоритетах подключений» Keenetic</span>
 					<span class="text-[12px]" style="color: var(--text-muted);">
 						{editExposeInNdms
-							? 'Интерфейс доступен в политиках KeeneticOS (public + ip global).'
-							: 'Интерфейс скрыт из политик Keenetic (private) — для маршрутизации keenloom или стороннего ПО.'}
+							? 'Туннель виден в «Приоритетах подключений» Keenetic — его можно назначить устройствам.'
+							: 'Туннель скрыт из меню Keenetic и используется только для внутренней маршрутизации.'}
 					</span>
 				</span>
 				<input type="checkbox" switch bind:checked={editExposeInNdms} aria-label="Показывать в Keenetic" />
@@ -711,7 +693,7 @@
 	<div class="px-5 py-3.5 border-b flex items-center justify-between gap-2" style="border-color: var(--border);">
 		<div class="flex items-center gap-2.5 min-w-0">
 			<span class="kl-status-dot" class:up={logState === 'up'} class:err={logState === 'error'}></span>
-			<h2 id="logDlgTitle" class="text-[15.5px] font-bold m-0 truncate">Живой лог: {logTitle}</h2>
+			<h2 id="logDlgTitle" class="text-[16px] font-bold m-0 truncate">Живой лог: {logTitle}</h2>
 			{#if logPid}
 				<span class="kl-badge mono">pid {logPid}</span>
 			{/if}
@@ -721,7 +703,7 @@
 	<div class="p-0">
 		<pre
 			bind:this={logPreEl}
-			class="mono text-[12.5px] leading-relaxed p-4 overflow-auto max-h-[380px] m-0 whitespace-pre-wrap break-all"
+			class="mono text-[13px] leading-relaxed p-4 overflow-auto max-h-[380px] m-0 whitespace-pre-wrap break-all"
 			style="background: var(--bg-code); color: var(--text-muted);"
 		>{logLines.length ? logLines.join('\n') : 'Лог пока пуст'}</pre>
 	</div>

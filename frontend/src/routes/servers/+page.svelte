@@ -442,43 +442,28 @@
 	}
 </script>
 
-<div class="flex flex-col gap-3.5">
-	<div class="kl-kpi-grid kl-summary-strip">
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Серверы раздачи</span>
-			<span class="text-[19px] font-bold tabular">
-				{upServers} <span class="text-sm font-medium" style="color: var(--text-muted);">/ {servers.length}</span>
+<div class="flex flex-col gap-4">
+	<div class="kl-toolbar-c">
+		<div class="kl-summary-chips kl-summary-strip">
+			<span class="kl-summary-chip">
+				<span class="kl-status-dot" class:up={upServers > 0}></span>
+				Серверы <strong>{upServers} / {servers.length}</strong>
 			</span>
-			<span class="text-xs" style="color: var(--text-faint);">qWDTT + MRTT на роутере</span>
+			<span class="kl-summary-chip">Пользователей <strong>{totalUsers}</strong></span>
+			{#if primaryHost && primaryHost !== '—'}
+				<span class="kl-summary-chip">IP <strong class="mono">{primaryHost}</strong></span>
+			{/if}
 		</div>
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Пользователей</span>
-			<span class="text-[19px] font-bold tabular">{totalUsers}</span>
-			<span class="text-xs" style="color: var(--text-faint);">Уникальные ключи и QR</span>
-		</div>
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Внешний хост</span>
-			<span class="text-[15px] font-bold mono mt-0.5 truncate">{primaryHost}</span>
-			<span class="text-xs" style="color: var(--text-faint);">WAN IP или KeenDNS</span>
-		</div>
-		<div class="kl-kpi-card">
-			<span class="text-[12.5px] font-medium" style="color: var(--text-muted);">Firewall / NAT</span>
-			<span class="text-[16px] font-bold mt-0.5">{app.systemInfo?.hooksInstalled ? 'NDM auto' : 'Ручной'}</span>
-			<span class="text-xs" style="color: var(--text-faint);">Автоподбор свободных портов</span>
-		</div>
-	</div>
-
-	<div class="flex items-center justify-end">
 		<button type="button" class="kl-btn kl-btn-primary" onclick={openAdd}>
 			+ Создать сервер
 		</button>
 	</div>
 
 	{#if loading}
-		<div class="kl-card p-5 text-[13.5px]" style="color: var(--text-muted);">Загрузка…</div>
+		<div class="kl-card p-5 text-[14px]" style="color: var(--text-muted);">Загрузка…</div>
 	{:else if servers.length === 0}
-		<div class="kl-card p-5 text-[13.5px]" style="color: var(--text-muted);">
-			Серверов пока нет. Создайте хост MRTT или qWDTT на роутере и раздавайте клиентские ссылки или QR-коды.
+		<div class="kl-card p-5 text-[14px]" style="color: var(--text-muted);">
+			Серверов пока нет. Создайте сервер на роутере и поделитесь ссылкой или QR-кодом с другими устройствами.
 		</div>
 	{:else}
 		{#each servers as s (s.id)}
@@ -494,7 +479,7 @@
 							class:warn={s.runtime.state === 'starting'}
 							title={s.runtime.state}
 						></span>
-						<h2 class="text-[15px] font-semibold m-0 truncate">{s.name}</h2>
+						<h2 class="text-[16px] font-semibold m-0 truncate">{s.name}</h2>
 						<span class="kl-badge {s.engine === 'qwdtt' ? 'kl-badge-teal' : 'kl-badge-blue'}">{s.engine.toUpperCase()}</span>
 					</div>
 
@@ -518,7 +503,7 @@
 
 				{#if s.engine === 'mrtt' && (!s.accountIds || s.accountIds.length === 0)}
 					<div class="px-3.5 py-2 border-b text-[13px]" style="background: var(--warn-soft); color: var(--warn); border-color: var(--border);">
-						<strong>Аккаунт VK / MAX не привязан:</strong> ссылки выдаются без Server-Binding. Добавьте аккаунт во вкладке «Аккаунты» и выберите его в редактировании.
+						<strong>Аккаунт VK / MAX не выбран:</strong> клиентам потребуется свой аккаунт или вход через VK Teams. Добавьте аккаунт во вкладке «Аккаунты» и выберите его в редактировании.
 					</div>
 				{/if}
 
@@ -559,7 +544,7 @@
 				<!-- Clearly Separated Nested Users Section -->
 				<div class="kl-users-section">
 					<div class="flex items-center justify-between gap-2">
-						<span class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold" style="color: var(--text-muted);">
+						<span class="inline-flex items-center gap-1.5 text-[13px] font-semibold" style="color: var(--text-muted);">
 							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
 							<span>Пользователи · {s.users?.length ?? 0}</span>
 						</span>
@@ -574,7 +559,7 @@
 								<div class="kl-user-row">
 									<div class="flex items-center gap-2.5 flex-wrap min-w-0">
 										<strong class="truncate">{u.name}</strong>
-										<span class="mono text-[12.5px]" style="color: var(--text-muted);">{u.maxWorkers} потоков</span>
+										<span class="mono text-[13px]" style="color: var(--text-muted);">{u.maxWorkers} потоков</span>
 									</div>
 									<div class="flex items-center gap-1.5">
 										<button
@@ -647,7 +632,7 @@
 	onclick={(e) => { if (e.target === addDlg) addDlg?.close(); }}
 >
 	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="addSrvTitle" class="text-[15.5px] font-bold m-0">Создать сервер</h2>
+		<h2 id="addSrvTitle" class="text-[16px] font-bold m-0">Создать сервер</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => addDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 	<form onsubmit={createServer} class="p-5 flex flex-col gap-3.5 overflow-y-auto max-h-[calc(100dvh-120px)]">
@@ -794,7 +779,7 @@
 	onclick={(e) => { if (e.target === editDlg) editDlg?.close(); }}
 >
 	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="editSrvTitle" class="text-[15.5px] font-bold m-0">Редактировать сервер ({editEngine.toUpperCase()})</h2>
+		<h2 id="editSrvTitle" class="text-[16px] font-bold m-0">Редактировать сервер ({editEngine.toUpperCase()})</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => editDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 	<form onsubmit={saveEdit} class="p-5 flex flex-col gap-3.5 overflow-y-auto max-h-[calc(100dvh-120px)]">
@@ -926,7 +911,7 @@
 	onclick={(e) => { if (e.target === userDlg) userDlg?.close(); }}
 >
 	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="addUserTitle" class="text-[15.5px] font-bold m-0">Новый пользователь: {userSrvName}</h2>
+		<h2 id="addUserTitle" class="text-[16px] font-bold m-0">Новый пользователь: {userSrvName}</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => userDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 	<form onsubmit={submitAddUser} class="p-5 flex flex-col gap-3.5">
@@ -972,7 +957,7 @@
 	onclick={(e) => { if (e.target === editUserDlg) editUserDlg?.close(); }}
 >
 	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="editUserTitle" class="text-[15.5px] font-bold m-0">Редактировать пользователя: {editUserSrvName}</h2>
+		<h2 id="editUserTitle" class="text-[16px] font-bold m-0">Редактировать пользователя: {editUserSrvName}</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => editUserDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 	<form onsubmit={submitEditUser} class="p-5 flex flex-col gap-3.5">
@@ -1018,7 +1003,7 @@
 	onclick={(e) => { if (e.target === linkDlg) linkDlg?.close(); }}
 >
 	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="linkDlgTitle" class="text-[15.5px] font-bold m-0">Ссылка: {activeLinkTitle}</h2>
+		<h2 id="linkDlgTitle" class="text-[16px] font-bold m-0">Ссылка: {activeLinkTitle}</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => linkDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 	<div class="p-5 flex flex-col gap-3.5">
@@ -1059,7 +1044,7 @@
 	<div class="px-5 py-3.5 border-b flex items-center justify-between gap-2" style="border-color: var(--border);">
 		<div class="flex items-center gap-2.5 min-w-0">
 			<span class="kl-status-dot" class:up={logState === 'up'} class:err={logState === 'error'}></span>
-			<h2 id="srvLogTitle" class="text-[15.5px] font-bold m-0 truncate">Живой лог: {logTitle}</h2>
+			<h2 id="srvLogTitle" class="text-[16px] font-bold m-0 truncate">Живой лог: {logTitle}</h2>
 			{#if logPid}
 				<span class="kl-badge mono">pid {logPid}</span>
 			{/if}
@@ -1069,7 +1054,7 @@
 	<div class="p-0">
 		<pre
 			bind:this={logPreEl}
-			class="mono text-[12.5px] leading-relaxed p-4 overflow-auto max-h-[380px] m-0 whitespace-pre-wrap break-all"
+			class="mono text-[13px] leading-relaxed p-4 overflow-auto max-h-[380px] m-0 whitespace-pre-wrap break-all"
 			style="background: var(--bg-code); color: var(--text-muted);"
 		>{logLines.length ? logLines.join('\n') : 'Лог пока пуст — запустите сервер, чтобы увидеть вывод процесса в реальном времени.'}</pre>
 	</div>

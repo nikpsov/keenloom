@@ -199,10 +199,10 @@
 						<span class="kl-brand-model">{routerModelLabel}</span>
 					{/if}
 					{#if app.systemInfo?.version}
-						<span class="kl-badge kl-badge-blue mono !py-0 !text-[11px]">{app.systemInfo.version}</span>
+						<span class="kl-badge kl-badge-blue mono !py-0 !text-[12px]">{app.systemInfo.version}</span>
 					{/if}
 					{#if app.settings?.updateBranch && app.settings.updateBranch !== 'main'}
-						<span class="kl-badge kl-badge-indigo mono !py-0 !text-[11px]" title="Активная ветка обновлений">
+						<span class="kl-badge kl-badge-indigo mono !py-0 !text-[12px]" title="Активная ветка обновлений">
 							{app.settings.updateBranch}
 						</span>
 					{/if}
@@ -214,11 +214,11 @@
 					class="kl-badge"
 					class:kl-badge-ok={app.sseConnected}
 					class:kl-badge-warn={!app.sseConnected}
-					title="Живой поток телеметрии через SSE"
+					title="Живое обновление статуса"
 				>
 					<span class="w-1.5 h-1.5 rounded-full bg-current"></span>
-					<span class="hidden sm:inline">{app.sseConnected ? 'SSE онлайн' : 'SSE переподкл.'}</span>
-					<span class="sm:hidden">SSE</span>
+					<span class="hidden sm:inline">{app.sseConnected ? 'Онлайн' : 'Переподключение…'}</span>
+					<span class="sm:hidden">Сеть</span>
 				</span>
 
 				<button
@@ -536,14 +536,14 @@
 	}
 
 	.kl-brand-word {
-		font-size: 16.5px;
+		font-size: var(--fs-h2);
 		font-weight: 800;
 		letter-spacing: 0.14em;
 		color: var(--accent-nav);
 	}
 
 	.kl-brand-model {
-		font-size: 14.5px;
+		font-size: var(--fs-body);
 		font-weight: 300;
 		letter-spacing: 0.06em;
 		color: var(--text-muted);
@@ -585,7 +585,7 @@
 		align-items: center;
 		gap: 8px;
 		padding: 4px 18px 6px;
-		font-size: 11px;
+		font-size: var(--fs-badge);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -608,7 +608,7 @@
 		padding: 9px 18px 9px 38px;
 		color: var(--text-muted);
 		text-decoration: none;
-		font-size: 13.5px;
+		font-size: var(--fs-body);
 		font-weight: 450;
 		white-space: nowrap;
 		transition: background-color 140ms, color 140ms;
@@ -649,7 +649,7 @@
 	}
 
 	.kl-nav-pill {
-		font-size: 11px;
+		font-size: var(--fs-badge);
 		font-weight: 600;
 		padding: 1px 7px;
 		border-radius: 999px;
@@ -665,7 +665,7 @@
 	}
 
 	.kl-nav-soon {
-		font-size: 10px;
+		font-size: var(--fs-badge);
 		font-weight: 600;
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
@@ -690,7 +690,7 @@
 		border: 0;
 		background: transparent;
 		color: var(--accent-nav);
-		font-size: 13.5px;
+		font-size: var(--fs-body);
 		font-weight: 500;
 		text-align: left;
 		cursor: pointer;
