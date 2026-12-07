@@ -57,9 +57,20 @@
 	let userDlg: HTMLDialogElement | undefined;
 	let userSrvId = $state('');
 	let userSrvName = $state('');
+	let userSrvEngine = $state('mrtt');
 	let userName = $state('');
 	let userWorkers = $state(27);
 	let addingUser = $state(false);
+
+	let editUserDlg: HTMLDialogElement | undefined;
+	let editUserSrvId = $state('');
+	let editUserSrvName = $state('');
+	let editUserSrvEngine = $state('mrtt');
+	let editUserId = $state('');
+	let editUserName = $state('');
+	let editUserWorkers = $state(27);
+	let savingUser = $state(false);
+	let rotatingUserId = $state('');
 
 	let linkDlg: HTMLDialogElement | undefined;
 	let activeLinkTitle = $state('');
@@ -318,9 +329,61 @@
 	function openAddUser(srv: InstanceView) {
 		userSrvId = srv.id;
 		userSrvName = srv.name;
+		userSrvEngine = srv.engine;
 		userName = `Клиент #${(srv.users?.length ?? 0) + 1}`;
 		userWorkers = Number(srv.config?.defaultWorkers ?? archDefaultWorkers());
 		userDlg?.showModal();
+	}
+
+	function openEditUser(srv: InstanceView, u: { id: string; name: string; maxWorkers: number }) {
+		editUserSrvId = srv.id;
+		editUserSrvName = srv.name;
+		editUserSrvEngine = srv.engine;
+		editUserId = u.id;
+		editUserName = u.name;
+		editUserWorkers = Number(u.maxWorkers || srv.config?.defaultWorkers || archDefaultWorkers());
+		editUserDlg?.showModal();
+	}
+
+	async function submitEditUser(e: SubmitEvent) {
+		e.preventDefault();
+		savingUser = true;
+		try {
+			await api.updateServerUser(editUserSrvId, editUserId, {
+				name: editUserName.trim() || 'Клиент',
+				maxWorkers: Number(editUserWorkers)
+			});
+			editUserDlg?.close();
+			app.notify(`Пользователь «${editUserName.trim()}» обновлён`);
+			await load();
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Ошибка обновления пользователя');
+		} finally {
+			savingUser = false;
+		}
+	}
+
+	async function rotateUserKey(srv: InstanceView, u: { id: string; name: string }) {
+		if (!confirm(`Перевыпустить ключ для «${u.name}»?\nСтарая ссылка и QR-код перестанут работать.`)) {
+			return;
+		}
+		rotatingUserId = u.id;
+		try {
+			const res = await api.rotateServerUserKey(srv.id, u.id);
+			app.notify(`Ключ для «${u.name}» перевыпущен`);
+			await load();
+			if (res.link) {
+				activeLinkTitle = `${srv.name} · ${u.name} (новый ключ)`;
+				activeLink = res.link;
+				activeLinkQR = res.qrDataUrl ?? '';
+				linkCopied = false;
+				linkDlg?.showModal();
+			}
+		} catch (e) {
+			app.notify(e instanceof APIError ? e.message : 'Ошибка перевыпуска ключа');
+		} finally {
+			rotatingUserId = '';
+		}
 	}
 
 	async function submitAddUser(e: SubmitEvent) {
@@ -531,6 +594,25 @@
 											onclick={() => showUserLink(s, u.id, u.name)}
 										>
 											<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><path d="M14 14h3v3h-3zM19 19h2v2h-2zM14 20h2" /></svg>
+										</button>
+										<button
+											type="button"
+											class="kl-act-btn sm"
+											title="Редактировать пользователя"
+											aria-label="Редактировать {u.name}"
+											onclick={() => openEditUser(s, u)}
+										>
+											<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" /></svg>
+										</button>
+										<button
+											type="button"
+											class="kl-act-btn sm"
+											title="Перевыпустить ключ"
+											aria-label="Перевыпустить ключ {u.name}"
+											disabled={rotatingUserId === u.id}
+											onclick={() => rotateUserKey(s, u)}
+										>
+											<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5" /><path d="m21 2-9.6 9.6" /><path d="m15.5 7.5 3 3L22 7l-3-3" /></svg>
 										</button>
 										<button
 											type="button"
@@ -865,11 +947,62 @@
 					>{n}</button>
 				{/each}
 			</div>
+			<span class="kl-hint">
+				{userSrvEngine === 'mrtt'
+					? 'Для MRTT это жёсткий лимит сервера при выдаче TURN (клиент не сможет превысить).'
+					: 'Для qWDTT это значение по умолчанию, зашиваемое в ссылку подключения.'}
+			</span>
 		</div>
 		<div class="flex justify-end gap-2 pt-2 border-t" style="border-color: var(--border);">
 			<button type="button" class="kl-btn" onclick={() => userDlg?.close()}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={addingUser}>
 				{addingUser ? 'Добавление…' : 'Добавить'}
+			</button>
+		</div>
+	</form>
+</dialog>
+
+<!-- Edit User Modal -->
+<dialog
+	bind:this={editUserDlg}
+	closedby="any"
+	aria-labelledby="editUserTitle"
+	class="kl-dialog"
+	style="width: min(440px, calc(100vw - 24px));"
+	onclick={(e) => { if (e.target === editUserDlg) editUserDlg?.close(); }}
+>
+	<div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
+		<h2 id="editUserTitle" class="text-[15.5px] font-bold m-0">Редактировать пользователя: {editUserSrvName}</h2>
+		<button type="button" class="kl-icon-btn" onclick={() => editUserDlg?.close()} aria-label="Закрыть">✕</button>
+	</div>
+	<form onsubmit={submitEditUser} class="p-5 flex flex-col gap-3.5">
+		<div class="flex flex-col gap-1.5">
+			<label for="euName" class="kl-label">Имя пользователя / устройства</label>
+			<input id="euName" class="kl-input" type="text" bind:value={editUserName} required />
+		</div>
+		<div class="flex flex-col gap-1.5">
+			<label for="euWorkers" class="kl-label">Лимит потоков клиента (кратно 9)</label>
+			<div class="flex gap-1.5 items-center flex-wrap">
+				<input id="euWorkers" class="kl-input mono w-20" type="number" min="9" max="72" step="9" bind:value={editUserWorkers} />
+				{#each WORKER_PRESETS as n}
+					<button
+						type="button"
+						class="kl-btn kl-btn-sm mono"
+						style={editUserWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+						onclick={() => (editUserWorkers = n)}
+					>{n}</button>
+				{/each}
+			</div>
+			<span class="kl-hint">
+				{editUserSrvEngine === 'mrtt'
+					? 'Для MRTT это жёсткий лимит сервера при выдаче TURN (клиент не сможет превысить).'
+					: 'Для qWDTT это значение по умолчанию, зашиваемое в ссылку подключения.'}
+			</span>
+		</div>
+		<div class="flex justify-end gap-2 pt-2 border-t" style="border-color: var(--border);">
+			<button type="button" class="kl-btn" onclick={() => editUserDlg?.close()}>Отмена</button>
+			<button type="submit" class="kl-btn kl-btn-primary" disabled={savingUser}>
+				{savingUser ? 'Сохранение…' : 'Сохранить'}
 			</button>
 		</div>
 	</form>

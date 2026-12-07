@@ -86,6 +86,8 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("POST /api/instances/{id}/restart", instH.Restart)
 	protected.HandleFunc("GET /api/instances/{id}/logs", instH.Logs)
 	protected.HandleFunc("POST /api/instances/{id}/users", instH.AddUser)
+	protected.HandleFunc("PATCH /api/instances/{id}/users/{uid}", instH.UpdateUser)
+	protected.HandleFunc("POST /api/instances/{id}/users/{uid}/rotate-key", instH.RotateUserKey)
 	protected.HandleFunc("DELETE /api/instances/{id}/users/{uid}", instH.DeleteUser)
 	protected.HandleFunc("GET /api/instances/{id}/users/{uid}/link", instH.UserLink)
 	protected.Handle("GET /api/events", sse)

@@ -151,6 +151,48 @@ func (h *InstanceHandlers) AddUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, created)
 }
 
+func (h *InstanceHandlers) UpdateUser(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	uid := r.PathValue("uid")
+	var patch instances.UserPatch
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&patch); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный JSON обновления пользователя", "BAD_REQUEST")
+		return
+	}
+	updated, err := h.mgr.UpdateUser(r.Context(), id, uid, patch)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, instances.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "UPDATE_USER_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (h *InstanceHandlers) RotateUserKey(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	uid := r.PathValue("uid")
+	updated, err := h.mgr.RotateUserKey(r.Context(), id, uid)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, instances.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "ROTATE_KEY_FAILED")
+		return
+	}
+	resp := map[string]any{"user": updated}
+	if link, lerr := h.mgr.UserLink(id, uid); lerr == nil {
+		resp["link"] = link
+		if png, qErr := qrcode.Encode(link, qrcode.Medium, 256); qErr == nil {
+			resp["qrDataUrl"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func (h *InstanceHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	uid := r.PathValue("uid")

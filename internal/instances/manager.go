@@ -298,6 +298,76 @@ func (m *Manager) AddUser(ctx context.Context, id string, user engines.ServerUse
 	return user, nil
 }
 
+type UserPatch struct {
+	Name       *string `json:"name,omitempty"`
+	MaxWorkers *int    `json:"maxWorkers,omitempty"`
+	Enabled    *bool   `json:"enabled,omitempty"`
+}
+
+func (m *Manager) UpdateUser(ctx context.Context, id, uid string, patch UserPatch) (engines.ServerUser, error) {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return engines.ServerUser{}, ErrNotFound
+	}
+	if inst.Role != engines.RoleServer {
+		return engines.ServerUser{}, errors.New("пользователи доступны только для серверов")
+	}
+	idx := -1
+	for i := range inst.Users {
+		if inst.Users[i].ID == uid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return engines.ServerUser{}, errors.New("пользователь не найден")
+	}
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
+		inst.Users[idx].Name = strings.TrimSpace(*patch.Name)
+	}
+	if patch.MaxWorkers != nil && *patch.MaxWorkers > 0 {
+		inst.Users[idx].MaxWorkers = engines.NormalizeWorkers(*patch.MaxWorkers, goRuntime.GOARCH)
+	}
+	if patch.Enabled != nil {
+		inst.Users[idx].Enabled = *patch.Enabled
+	}
+	if _, err := m.store.Save(inst); err != nil {
+		return engines.ServerUser{}, err
+	}
+	if inst.Enabled {
+		_ = m.Start(ctx, inst.ID)
+	}
+	return inst.Users[idx], nil
+}
+
+func (m *Manager) RotateUserKey(ctx context.Context, id, uid string) (engines.ServerUser, error) {
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return engines.ServerUser{}, ErrNotFound
+	}
+	if inst.Role != engines.RoleServer {
+		return engines.ServerUser{}, errors.New("пользователи доступны только для серверов")
+	}
+	idx := -1
+	for i := range inst.Users {
+		if inst.Users[i].ID == uid {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return engines.ServerUser{}, errors.New("пользователь не найден")
+	}
+	inst.Users[idx].Password = NewRandomPassword(12)
+	if _, err := m.store.Save(inst); err != nil {
+		return engines.ServerUser{}, err
+	}
+	if inst.Enabled {
+		_ = m.Start(ctx, inst.ID)
+	}
+	return inst.Users[idx], nil
+}
+
 func (m *Manager) DeleteUser(ctx context.Context, id, uid string) error {
 	inst, ok := m.store.Get(id)
 	if !ok {
@@ -439,7 +509,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 				if cidrErr == nil {
 					_ = m.opkgTun.EnsureUp(ctx, ndms.OpkgTunSpec{
 						Name:        inst.NDMSIface,
-						Description: "KL Host: " + inst.Name,
+						Description: "kl // " + inst.Name,
 						IP:          ip,
 						Mask:        mask,
 						MTU:         1300,
@@ -470,7 +540,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 				}
 				if err := m.opkgTun.EnsureUp(context.Background(), ndms.OpkgTunSpec{
 					Name:        inst.NDMSIface,
-					Description: "KL: " + inst.Name,
+					Description: "kl // " + inst.Name,
 					IP:          ip,
 					Mask:        "255.255.255.255",
 					MTU:         mtu,
@@ -581,6 +651,9 @@ func (m *Manager) Stop(ctx context.Context, id string) {
 		entry.proc.Stop(ctx)
 		if entry.fdServer != nil {
 			entry.fdServer.Close()
+		}
+		if entry.ringLog != nil {
+			entry.ringLog.Close()
 		}
 		if entry.fwRule != nil {
 			m.syncFirewall()

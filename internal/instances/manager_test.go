@@ -70,4 +70,27 @@ func TestInstanceManagerServerUsersAndMRTTLink(t *testing.T) {
 	if !dec.HasServerBinding || dec.NeedsLocalAccount || dec.Host != "home.keenetic.link" {
 		t.Fatalf("unexpected decoded server link: %+v", dec)
 	}
+
+	// Редактирование пользователя (имя и потоки)
+	newName := "Офис"
+	newWorkers := 18
+	updated, err := mgr.UpdateUser(context.Background(), inst.ID, user.ID, UserPatch{
+		Name:       &newName,
+		MaxWorkers: &newWorkers,
+	})
+	if err != nil {
+		t.Fatalf("UpdateUser: %v", err)
+	}
+	if updated.Name != "Офис" || updated.MaxWorkers != 18 || updated.Password != user.Password {
+		t.Fatalf("unexpected updated user: %+v", updated)
+	}
+
+	// Перевыпуск ключа пользователя
+	rotated, err := mgr.RotateUserKey(context.Background(), inst.ID, user.ID)
+	if err != nil {
+		t.Fatalf("RotateUserKey: %v", err)
+	}
+	if rotated.Password == "" || rotated.Password == user.Password {
+		t.Fatalf("expected rotated password to differ from old %q, got %q", user.Password, rotated.Password)
+	}
 }

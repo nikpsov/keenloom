@@ -110,10 +110,18 @@
 							<h2 class="text-[15px] font-bold m-0 uppercase">{c.engine}</h2>
 							<span
 								class="kl-badge"
-								class:kl-badge-warn={c.updateAvailable}
-								class:kl-badge-ok={!c.updateAvailable && c.installed}
+								class:kl-badge-warn={c.updateAvailable || c.requiresKeenloomUpdate}
+								class:kl-badge-ok={!c.updateAvailable && !c.requiresKeenloomUpdate && c.installed}
 							>
-								{c.updateAvailable ? 'Доступно обновление' : c.installed ? 'Актуально' : 'Не установлено'}
+								{#if c.requiresKeenloomUpdate}
+									Требуется Keenloom ≥ {c.minKeenloomVersion}
+								{:else if c.updateAvailable}
+									Доступно обновление
+								{:else if c.installed}
+									Актуально
+								{:else}
+									Не установлено
+								{/if}
 							</span>
 						</div>
 						<span class="mono text-xs" style="color: var(--text-faint);">{c.arch}</span>
@@ -132,6 +140,11 @@
 							<div class="text-[11px] uppercase tracking-wider" style="color: var(--text-faint);">Бинарники</div>
 							<div class="mono mt-0.5" style="color: var(--text-muted);">{c.binaries?.join(', ') || '—'}</div>
 						</div>
+						{#if c.requiresKeenloomUpdate && c.minKeenloomVersion}
+							<div class="col-span-2 px-3 py-2 rounded-md text-[12px]" style="background: var(--warn-soft); color: var(--warn);">
+								Для установки ядра {c.latestVersion} сначала обновите Keenloom до версии <strong>{c.minKeenloomVersion}</strong> или выше в разделе «Настройки».
+							</div>
+						{/if}
 					</div>
 
 					<div class="px-4 py-3 border-t flex items-center justify-between flex-wrap gap-2" style="background: color-mix(in srgb, var(--surface-2) 55%, transparent); border-color: var(--border);">
@@ -140,7 +153,8 @@
 								<button
 									type="button"
 									class="kl-btn kl-btn-sm {!c.installed || c.updateAvailable ? 'kl-btn-primary' : ''}"
-									disabled={busyEngine === c.engine}
+									disabled={busyEngine === c.engine || c.requiresKeenloomUpdate}
+									title={c.requiresKeenloomUpdate ? `Требуется Keenloom ≥ ${c.minKeenloomVersion}` : ''}
 									onclick={() => install(c.engine)}
 								>
 									{#if busyEngine === c.engine}

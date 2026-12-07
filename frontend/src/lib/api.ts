@@ -68,6 +68,8 @@ export interface CoreStatus {
 	version?: string;
 	latestVersion?: string;
 	updateAvailable: boolean;
+	minKeenloomVersion?: string;
+	requiresKeenloomUpdate?: boolean;
 	notes?: string;
 	binaries: string[];
 	sizeBytes?: number;
@@ -315,6 +317,16 @@ export const api = {
 		request<{ lines: string[] | null }>(`/api/instances/${encodeURIComponent(id)}/logs?tail=${tail}`),
 	addServerUser: (id: string, user: { name: string; maxWorkers?: number; accountPin?: string }) =>
 		request<ServerUser>(`/api/instances/${encodeURIComponent(id)}/users`, { method: 'POST', body: JSON.stringify(user) }),
+	updateServerUser: (id: string, uid: string, patch: { name?: string; maxWorkers?: number; enabled?: boolean }) =>
+		request<ServerUser>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}`, {
+			method: 'PATCH',
+			body: JSON.stringify(patch)
+		}),
+	rotateServerUserKey: (id: string, uid: string) =>
+		request<{ user: ServerUser; link?: string; qrDataUrl?: string }>(
+			`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}/rotate-key`,
+			{ method: 'POST' }
+		),
 	deleteServerUser: (id: string, uid: string) =>
 		request<{ success: boolean }>(`/api/instances/${encodeURIComponent(id)}/users/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
 	serverUserLink: (id: string, uid: string) =>

@@ -52,7 +52,7 @@
 		try {
 			const res = await api.testVKTeams();
 			teamsStatus = res.ok
-				? `VK Teams TURN доступен (узлов: ${res.urls?.length ?? 0})`
+				? 'VK Teams доступен'
 				: res.error || 'VK Teams недоступен';
 			app.notify(teamsStatus);
 		} catch (e) {

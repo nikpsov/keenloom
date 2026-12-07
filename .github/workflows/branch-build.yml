@@ -45,7 +45,7 @@ jobs:
           PY
           )"
           VER_SLUG="$(echo "$SLUG" | cut -c1-16 | sed 's/[.-]*$//')"
-          VERSION="0.0.13-${VER_SLUG}.${GITHUB_RUN_NUMBER}"
+          VERSION="0.0.14-${VER_SLUG}.${GITHUB_RUN_NUMBER}"
           TAG="branch-${SLUG}"
           SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
           echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"

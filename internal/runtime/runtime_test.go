@@ -10,6 +10,7 @@ import (
 func TestRingLogTrimAndTail(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "test.log")
 	rl := NewRingLog(p, 1024, nil)
+	defer rl.Close()
 	for i := 0; i < 60; i++ {
 		rl.Append(strings.Repeat("x", 40))
 	}

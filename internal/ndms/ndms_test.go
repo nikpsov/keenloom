@@ -108,7 +108,7 @@ func TestOpkgTunAllocateAndLifecycle(t *testing.T) {
 
 	err = mgr.EnsureUp(context.Background(), OpkgTunSpec{
 		Name:        free,
-		Description: "KL: test",
+		Description: "kl // test",
 		IP:          "10.75.0.2",
 		Mask:        "255.255.255.255",
 		MTU:         1300,
@@ -123,7 +123,7 @@ func TestOpkgTunAllocateAndLifecycle(t *testing.T) {
 	// Переключаем в скрытый режим (private + no ip global)
 	if err := mgr.EnsureUp(context.Background(), OpkgTunSpec{
 		Name:        free,
-		Description: "KL: test",
+		Description: "kl // test",
 		IP:          "10.75.0.2",
 		Mask:        "255.255.255.255",
 		MTU:         1300,

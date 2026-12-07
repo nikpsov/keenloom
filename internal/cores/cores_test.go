@@ -91,3 +91,23 @@ func TestCoresManifestVerifyAndInstall(t *testing.T) {
 		t.Fatalf("unexpected install result: meta=%+v pct=%d", meta, lastPct)
 	}
 }
+
+func TestIsVersionLess(t *testing.T) {
+	cases := []struct {
+		cur, min string
+		want     bool
+	}{
+		{"0.0.11", "0.0.12", true},
+		{"0.0.12", "0.0.12", false},
+		{"0.0.13-dev.4", "0.0.13", false},
+		{"0.0.12-dev.9", "0.0.13", true},
+		{"v0.1.0", "0.0.99", false},
+		{"0.1.0-dev", "0.0.12", false},
+		{"0.0.10", "", false},
+	}
+	for _, tc := range cases {
+		if got := isVersionLess(tc.cur, tc.min); got != tc.want {
+			t.Errorf("isVersionLess(%q, %q) = %v, want %v", tc.cur, tc.min, got, tc.want)
+		}
+	}
+}

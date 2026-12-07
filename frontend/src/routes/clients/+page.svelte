@@ -133,7 +133,7 @@
 			const res = await api.testVKTeams();
 			teamsTestOk = res.ok;
 			teamsTestMsg = res.ok
-				? `VK Teams доступен · получено TURN: ${res.urls?.length ?? 0}`
+				? 'VK Teams доступен'
 				: res.error || 'VK Teams недоступен';
 		} catch (e) {
 			teamsTestOk = false;
@@ -347,6 +347,11 @@
 						></span>
 						<h2 class="text-[15px] font-semibold m-0 truncate">{c.name}</h2>
 						<span class="kl-badge {c.engine === 'qwdtt' ? 'kl-badge-teal' : 'kl-badge-blue'}">{c.engine.toUpperCase()}</span>
+						{#if c.exposeInNdms === false}
+							<span class="kl-badge" title="Интерфейс скрыт из «Приоритетов подключений» Keenetic (только маршрутизация ПО)">Скрыт из NDMS</span>
+						{:else}
+							<span class="kl-badge kl-badge-ok" title="Интерфейс виден в «Приоритетах подключений» Keenetic">Keenetic</span>
+						{/if}
 					</div>
 
 					<div class="flex items-center gap-1.5">

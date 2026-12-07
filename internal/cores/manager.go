@@ -13,11 +13,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/version"
 )
 
 const DefaultCoresDir = "/opt/lib/keenloom/cores"
@@ -32,15 +34,17 @@ type InstalledMeta struct {
 }
 
 type CoreStatus struct {
-	Engine          string   `json:"engine"`
-	Arch            string   `json:"arch"`
-	Installed       bool     `json:"installed"`
-	Version         string   `json:"version,omitempty"`
-	LatestVersion   string   `json:"latestVersion,omitempty"`
-	UpdateAvailable bool     `json:"updateAvailable"`
-	Notes           string   `json:"notes,omitempty"`
-	Binaries        []string `json:"binaries"`
-	SizeBytes       int64    `json:"sizeBytes,omitempty"`
+	Engine                 string   `json:"engine"`
+	Arch                   string   `json:"arch"`
+	Installed              bool     `json:"installed"`
+	Version                string   `json:"version,omitempty"`
+	LatestVersion          string   `json:"latestVersion,omitempty"`
+	UpdateAvailable        bool     `json:"updateAvailable"`
+	MinKeenloomVersion     string   `json:"minKeenloomVersion,omitempty"`
+	RequiresKeenloomUpdate bool     `json:"requiresKeenloomUpdate,omitempty"`
+	Notes                  string   `json:"notes,omitempty"`
+	Binaries               []string `json:"binaries"`
+	SizeBytes              int64    `json:"sizeBytes,omitempty"`
 }
 
 type Manager struct {
@@ -132,7 +136,11 @@ func (m *Manager) ListStatus() []CoreStatus {
 				if art, ok := entry.Artifacts[m.arch]; ok {
 					st.SizeBytes = art.Size
 				}
-				if st.Installed && entry.Version != "" && entry.Version != st.Version {
+				if entry.MinKeenloomVersion != "" {
+					st.MinKeenloomVersion = entry.MinKeenloomVersion
+					st.RequiresKeenloomUpdate = isVersionLess(version.Version, entry.MinKeenloomVersion)
+				}
+				if st.Installed && entry.Version != "" && entry.Version != st.Version && !st.RequiresKeenloomUpdate {
 					st.UpdateAvailable = true
 				}
 			}
@@ -152,6 +160,9 @@ func (m *Manager) InstallFromManifest(ctx context.Context, engine string, onProg
 	entry, ok := manifest.Engines[engine]
 	if !ok {
 		return InstalledMeta{}, fmt.Errorf("движок %q отсутствует в манифесте", engine)
+	}
+	if entry.MinKeenloomVersion != "" && isVersionLess(version.Version, entry.MinKeenloomVersion) {
+		return InstalledMeta{}, fmt.Errorf("для ядра %s %s требуется Keenloom версии не ниже %s (установлена %s) — сначала обновите Keenloom", engine, entry.Version, entry.MinKeenloomVersion, version.Version)
 	}
 	art, ok := entry.Artifacts[m.arch]
 	if !ok || art.URL == "" {
@@ -351,4 +362,39 @@ func isSafeName(s string) bool {
 		}
 	}
 	return true
+}
+
+// isVersionLess возвращает true, если версия current строго меньше minReq (по major.minor.patch).
+func isVersionLess(current, minReq string) bool {
+	c, cok := parseSemverTriplet(current)
+	m, mok := parseSemverTriplet(minReq)
+	if !cok || !mok {
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if c[i] != m[i] {
+			return c[i] < m[i]
+		}
+	}
+	return false
+}
+
+func parseSemverTriplet(v string) ([3]int, bool) {
+	v = strings.TrimSpace(strings.TrimPrefix(v, "v"))
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) == 0 || len(parts) > 3 {
+		return [3]int{}, false
+	}
+	var out [3]int
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return [3]int{}, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
