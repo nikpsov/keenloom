@@ -72,12 +72,16 @@ func (h *AccountHandlers) Import(w http.ResponseWriter, r *http.Request) {
 			Cookies:   strings.TrimSpace(req.Cookies),
 		}
 	case strings.TrimSpace(req.RemixSID) != "":
-		tok, err := h.broker.ExchangeVKRemixSID(r.Context(), req.RemixSID)
+		rawCookie := strings.TrimSpace(req.RemixSID)
+		tok, err := h.broker.ExchangeVKRemixSID(r.Context(), rawCookie)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error(), "VK_EXCHANGE_FAILED")
 			return
 		}
-		sec = accounts.AccountSecret{Transport: "vk", Token: tok}
+		if !strings.Contains(rawCookie, "=") {
+			rawCookie = "remixsid=" + rawCookie
+		}
+		sec = accounts.AccountSecret{Transport: "vk", Token: tok, Cookies: rawCookie}
 	case strings.TrimSpace(req.RawText) != "":
 		raw := strings.TrimSpace(req.RawText)
 		if strings.HasPrefix(raw, "{") {
@@ -94,7 +98,7 @@ func (h *AccountHandlers) Import(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusBadRequest, err.Error(), "VK_EXCHANGE_FAILED")
 					return
 				}
-				sec = accounts.AccountSecret{Transport: "vk", Token: tok}
+				sec = accounts.AccountSecret{Transport: "vk", Token: tok, Cookies: raw}
 			}
 		} else {
 			writeError(w, http.StatusBadRequest, "ожидается JSON MRTT/wdtt-panel, VK токен (vk1...) или remixsid=...", "BAD_FORMAT")
@@ -280,6 +284,7 @@ func (h *AccountHandlers) finishVKQRConfirmed(w http.ResponseWriter, r *http.Req
 	meta, err := h.vault.Save(res.TargetID, label, accounts.AccountSecret{
 		Transport: "vk",
 		Token:     res.Token,
+		Cookies:   res.Cookies,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "ошибка сохранения аккаунта: "+err.Error(), "SAVE_FAILED")

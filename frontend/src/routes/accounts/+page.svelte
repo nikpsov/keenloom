@@ -313,32 +313,32 @@
 <div class="flex flex-col gap-4">
 	<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 		<div class="kl-card p-4 flex flex-col justify-between gap-3">
-			<div class="flex items-start gap-3">
-				<span class="kl-card-icon">
-					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-						<rect x="3" y="3" width="7" height="7" />
-						<rect x="14" y="3" width="7" height="7" />
-						<rect x="3" y="14" width="7" height="7" />
-						<path d="M14 14h3v3h-3zM19 19h2v2h-2zM14 20h2" />
-					</svg>
-				</span>
-				<div>
-					<h2 class="text-[15.5px] font-semibold m-0">Вход в VK по QR-коду</h2>
-					<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">
-						Официальная авторизация без расширений — токен шифруется в локальном хранилище роутера (<span class="mono">AES-256-GCM</span>).
-					</p>
+			<div class="flex items-start justify-between gap-3">
+				<div class="flex items-start gap-3">
+					<span class="kl-card-icon">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+							<rect x="3" y="3" width="7" height="7" />
+							<rect x="14" y="3" width="7" height="7" />
+							<rect x="3" y="14" width="7" height="7" />
+							<path d="M14 14h3v3h-3zM19 19h2v2h-2zM14 20h2" />
+						</svg>
+					</span>
+					<div>
+						<h2 class="text-[16px] font-semibold m-0">Вход в VK по QR-коду</h2>
+						<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">
+							Быстрый вход без расширений — данные хранятся на роутере в зашифрованном виде.
+						</p>
+					</div>
 				</div>
-			</div>
-			<div class="flex items-center justify-between flex-wrap gap-2">
 				<span class="kl-badge kl-badge-ok">Рекомендуется</span>
-				<div class="flex items-center gap-2 flex-wrap">
-					<button type="button" class="kl-btn kl-btn-primary kl-btn-sm" onclick={() => openVKQR()}>
-						Войти в VK по QR
-					</button>
-					<button type="button" class="kl-btn kl-btn-sm" onclick={() => importDlg?.showModal()}>
-						Импорт вручную
-					</button>
-				</div>
+			</div>
+			<div class="flex items-center justify-end flex-wrap gap-2">
+				<button type="button" class="kl-btn kl-btn-primary kl-btn-sm" onclick={() => openVKQR()}>
+					Войти в VK по QR
+				</button>
+				<button type="button" class="kl-btn kl-btn-sm" onclick={() => importDlg?.showModal()}>
+					Импорт вручную
+				</button>
 			</div>
 		</div>
 
@@ -351,17 +351,16 @@
 					</svg>
 				</span>
 				<div>
-					<h2 class="text-[15.5px] font-semibold m-0">VK Teams (без аккаунта VK)</h2>
+					<h2 class="text-[16px] font-semibold m-0">VK Teams (без аккаунта VK)</h2>
 					<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">
-						Клиенты <span class="mono">qWDTT</span> и <span class="mono">MRTT</span> могут получать гостевые TURN-креды через VK Teams без добавления аккаунта.
+						Позволяет туннелям работать через гостевой звонок VK Teams без входа в аккаунт VK.
 					</p>
 					{#if teamsStatus}
 						<p class="text-[13px] m-0 mt-1 font-medium" style="color: var(--accent);">{teamsStatus}</p>
 					{/if}
 				</div>
 			</div>
-			<div class="flex items-center justify-between flex-wrap gap-2">
-				<span class="kl-badge kl-badge-indigo">Zero-Account TURN</span>
+			<div class="flex items-center justify-end flex-wrap gap-2">
 				<button type="button" class="kl-btn kl-btn-sm" disabled={testingTeams} onclick={testTeams}>
 					{testingTeams ? 'Проверка…' : 'Проверить VK Teams'}
 				</button>
@@ -374,18 +373,18 @@
 		style={extVersion ? 'border-color: color-mix(in srgb, var(--ok) 40%, transparent);' : ''}
 	>
 		<div>
-			<div class="font-semibold text-[13.5px]">
+			<div class="font-semibold text-[16px]">
 				{#if extVersion}
 					Расширение keenloom подключено (v{extVersion})
 				{:else}
 					Расширение Chrome / Edge / Яндекс (для MAX и резервного входа в VK)
 				{/if}
 			</div>
-			<div class="text-xs mt-0.5" style="color: var(--text-muted);">
+			<div class="text-[13px] mt-0.5" style="color: var(--text-muted);">
 				{#if extVersion}
 					Вход в 1 клик из живой сессии браузера (поддерживает VK и MAX).
 				{:else}
-					Нужно для входа в MAX или если VK запросит капчу при QR-входе. Загружается через <span class="mono">chrome://extensions</span>.
+					Нужно для входа в MAX или если VK запросит капчу при QR-входе. Устанавливается в браузер (режим разработчика).
 				{/if}
 			</div>
 		</div>
@@ -408,16 +407,16 @@
 	<div class="kl-card overflow-hidden">
 		<div class="px-4 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border);">
 			<div>
-				<h2 class="text-[14.5px] font-semibold m-0">Хранилище аккаунтов (Account Vault)</h2>
-				<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">Используется для Server-Binding на серверах и локального TURN Broker.</p>
+				<h2 class="text-[16px] font-semibold m-0">Сохранённые аккаунты</h2>
+				<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Используются для работы ваших серверов и подключения к чужим.</p>
 			</div>
 			<span class="kl-badge mono">{accounts.length} шт.</span>
 		</div>
 
 		{#if loading}
-			<div class="p-6 text-xs" style="color: var(--text-muted);">Загрузка…</div>
+			<div class="p-6 text-[13px]" style="color: var(--text-muted);">Загрузка…</div>
 		{:else if accounts.length === 0}
-			<div class="p-6 text-xs" style="color: var(--text-muted);">
+			<div class="p-6 text-[13px]" style="color: var(--text-muted);">
 				Аккаунтов пока нет. Нажмите «Войти в VK по QR» сверху, используйте расширение для MAX или ручной импорт.
 			</div>
 		{:else}
@@ -513,7 +512,7 @@
 	onclick={(e) => { if (e.target === qrDlg) closeVKQR(); }}
 >
 	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="qrTitle" class="text-[15px] font-bold m-0">Вход в VK по QR-коду</h2>
+		<h2 id="qrTitle" class="text-[16px] font-bold m-0">Вход в VK по QR-коду</h2>
 		<button type="button" class="kl-icon-btn" onclick={closeVKQR} aria-label="Закрыть">✕</button>
 	</div>
 	<div class="p-4 flex flex-col items-center gap-3 text-center">
@@ -527,8 +526,8 @@
 		{#if qrStatus === 'need_otp'}
 			<form onsubmit={submitVKQROtp} class="w-full flex flex-col gap-3 text-left">
 				<div class="flex flex-col gap-1.5">
-					<label for="qrOtpInput" class="text-[13.5px] font-semibold">Код подтверждения с телефона</label>
-					<p id="qrOtpHint" class="text-[12.5px] m-0" style="color: var(--text-muted);">
+					<label for="qrOtpInput" class="text-[14px] font-semibold">Код подтверждения с телефона</label>
+					<p id="qrOtpHint" class="text-[13px] m-0" style="color: var(--text-muted);">
 						Введите 6-значный код, который отобразился в приложении VK после сканирования QR-кода.
 					</p>
 					<input
@@ -554,7 +553,7 @@
 					/>
 				</div>
 				{#if qrOtpErr}
-					<div class="text-[12.5px] px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
+					<div class="text-[13px] px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
 						{qrOtpErr}
 					</div>
 				{/if}
@@ -577,7 +576,7 @@
 		{/if}
 
 		<div
-			class="text-[12.5px] px-3 py-2 rounded-md w-full"
+			class="text-[13px] px-3 py-2 rounded-md w-full"
 			style="
 				background: {qrStatus === 'confirmed' ? 'var(--ok-soft)' : qrStatus === 'scanned' || qrStatus === 'need_otp' ? 'var(--accent-soft)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err-soft)' : 'var(--surface-2)'};
 				color: {qrStatus === 'confirmed' ? 'var(--ok)' : qrStatus === 'scanned' || qrStatus === 'need_otp' ? 'var(--accent)' : qrStatus === 'error' || qrStatus === 'declined' || qrStatus === 'expired' ? 'var(--err)' : 'var(--text)'};
@@ -620,7 +619,7 @@
 	onclick={(e) => { if (e.target === importDlg) importDlg?.close(); }}
 >
 	<div class="px-4 py-3 border-b flex items-center justify-between" style="border-color: var(--border);">
-		<h2 id="impTitle" class="text-[15px] font-bold m-0">Ручной импорт VK / MAX</h2>
+		<h2 id="impTitle" class="text-[16px] font-bold m-0">Ручной импорт VK / MAX</h2>
 		<button type="button" class="kl-icon-btn" onclick={() => importDlg?.close()} aria-label="Закрыть">✕</button>
 	</div>
 	<form onsubmit={handleManualImport} class="p-4 flex flex-col gap-3">

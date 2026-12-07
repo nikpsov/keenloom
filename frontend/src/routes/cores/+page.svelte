@@ -29,9 +29,9 @@
 		try {
 			cores = await api.refreshCores();
 			void app.refreshCounts();
-			app.notify('Манифест ядер обновлён');
+			app.notify('Список версий обновлён');
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Не удалось загрузить cores-manifest.json');
+			app.notify(e instanceof APIError ? e.message : 'Не удалось проверить обновления ядер');
 		} finally {
 			refreshing = false;
 		}
@@ -89,25 +89,25 @@
 <div class="flex flex-col gap-4">
 	<div class="kl-card p-4 flex items-center justify-between flex-wrap gap-3">
 		<div>
-			<div class="font-semibold text-[14.5px]">Независимое обновление ядер (Hot-Update Cores)</div>
-			<div class="text-xs mt-0.5" style="color: var(--text-muted);">
-				Бинарники хранятся в <span class="mono">/opt/lib/keenloom/cores/</span>, проверяются по <span class="mono">SHA-256</span> и обновляются без переустановки <span class="mono">.ipk</span>.
+			<div class="font-semibold text-[16px]">Ядра туннелей (MRTT и qWDTT)</div>
+			<div class="text-[13px] mt-0.5" style="color: var(--text-muted);">
+				Обновляются отдельно от основного пакета с проверкой целостности (<span class="mono">SHA-256</span>).
 			</div>
 		</div>
 		<button type="button" class="kl-btn kl-btn-primary" disabled={refreshing} onclick={refresh}>
-			{refreshing ? 'Проверка…' : 'Проверить манифест'}
+			{refreshing ? 'Проверка…' : 'Проверить обновления'}
 		</button>
 	</div>
 
 	{#if loading}
-		<div class="kl-card p-6 text-xs" style="color: var(--text-muted);">Загрузка…</div>
+		<div class="kl-card p-6 text-[13px]" style="color: var(--text-muted);">Загрузка…</div>
 	{:else}
 		<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 			{#each cores as c (c.engine)}
 				<article class="kl-card overflow-hidden flex flex-col justify-between">
 					<div class="px-4 py-3 border-b flex items-center justify-between gap-2" style="border-color: var(--border);">
 						<div class="flex items-center gap-2">
-							<h2 class="text-[15px] font-bold m-0 uppercase">{c.engine}</h2>
+							<h2 class="text-[16px] font-bold m-0 uppercase">{c.engine}</h2>
 							<span
 								class="kl-badge"
 								class:kl-badge-warn={c.updateAvailable || c.requiresKeenloomUpdate}
@@ -124,20 +124,20 @@
 								{/if}
 							</span>
 						</div>
-						<span class="mono text-xs" style="color: var(--text-faint);">{c.arch}</span>
+						<span class="mono text-[12px]" style="color: var(--text-faint);">{c.arch}</span>
 					</div>
 
-					<div class="p-4 grid grid-cols-2 gap-3 text-xs">
+					<div class="p-4 grid grid-cols-2 gap-3 text-[13px]">
 						<div>
-							<div class="text-[11px] uppercase tracking-wider" style="color: var(--text-faint);">Установлено</div>
+							<div class="text-[12px] uppercase tracking-wider" style="color: var(--text-faint);">Установлено</div>
 							<div class="mono font-semibold mt-0.5">{c.version || '—'}</div>
 						</div>
 						<div>
-							<div class="text-[11px] uppercase tracking-wider" style="color: var(--text-faint);">В манифесте</div>
+							<div class="text-[12px] uppercase tracking-wider" style="color: var(--text-faint);">Доступна</div>
 							<div class="mono font-semibold mt-0.5">{c.latestVersion || '—'}</div>
 						</div>
 						<div class="col-span-2">
-							<div class="text-[11px] uppercase tracking-wider" style="color: var(--text-faint);">Бинарники</div>
+							<div class="text-[12px] uppercase tracking-wider" style="color: var(--text-faint);">Файлы ядра</div>
 							<div class="mono mt-0.5" style="color: var(--text-muted);">{c.binaries?.join(', ') || '—'}</div>
 						</div>
 						{#if c.requiresKeenloomUpdate && c.minKeenloomVersion}

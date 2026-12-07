@@ -308,7 +308,7 @@
 									</svg>
 								</span>
 								<div>
-									<h2 class="text-[15.5px] font-semibold m-0">Действия</h2>
+									<h2 class="text-[16px] font-semibold m-0">Действия</h2>
 									<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Управление фоновой службой keenloom на роутере.</p>
 								</div>
 							</div>
@@ -316,7 +316,7 @@
 							<div class="flex items-center justify-between gap-4 pt-3.5 border-t" style="border-color: var(--border);">
 								<div>
 									<div class="text-[14px] font-medium">Перезапуск KeenLoom</div>
-									<div class="text-[13px]" style="color: var(--text-muted);">Выполняет <span class="mono">S99keenloom restart</span></div>
+									<div class="text-[13px]" style="color: var(--text-muted);">Перезапускает фоновую службу на роутере</div>
 								</div>
 								<button type="button" class="kl-btn" disabled={restartingSvc} onclick={restartKeenloom}>
 									{restartingSvc ? 'Перезапуск…' : 'Перезапустить'}
@@ -333,20 +333,20 @@
 									</svg>
 								</span>
 								<div>
-									<h2 class="text-[15.5px] font-semibold m-0">Текущая сборка</h2>
+									<h2 class="text-[16px] font-semibold m-0">Текущая сборка</h2>
 									<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
 										Активная версия и ветка обновлений на этом роутере.
 									</p>
 								</div>
 							</div>
 
-							<div class="grid grid-cols-2 gap-3 text-[13.5px] pt-3 border-t" style="border-color: var(--border);">
+							<div class="grid grid-cols-2 gap-3 text-[14px] pt-3 border-t" style="border-color: var(--border);">
 								<div>
-									<div class="text-xs" style="color: var(--text-faint);">Версия</div>
+									<div class="text-[12px]" style="color: var(--text-faint);">Версия</div>
 									<div class="mono font-semibold mt-0.5">{app.systemInfo?.version ?? '—'}</div>
 								</div>
 								<div>
-									<div class="text-xs" style="color: var(--text-faint);">Ветка обновлений</div>
+									<div class="text-[12px]" style="color: var(--text-faint);">Ветка обновлений</div>
 									<div class="mono font-semibold mt-0.5">{savedBranch}</div>
 								</div>
 							</div>
@@ -372,7 +372,7 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[15.5px] font-semibold m-0">Внешний вид</h2>
+								<h2 class="text-[16px] font-semibold m-0">Внешний вид</h2>
 								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Применяется сразу и сохраняется локально в этом браузере.</p>
 							</div>
 						</div>
@@ -394,15 +394,15 @@
 
 						<div class="flex items-center justify-between gap-4 pt-3.5 border-t" style="border-color: var(--border);">
 							<div>
-								<div class="text-[14px] font-medium">Отображать summary</div>
-								<div class="text-[13px]" style="color: var(--text-muted);">Плашка KPI-статистики наверху вкладок клиентов и серверов</div>
+								<div class="text-[14px] font-medium">Показывать сводку</div>
+								<div class="text-[13px]" style="color: var(--text-muted);">Краткая статистика вверху вкладок «Клиенты» и «Серверы»</div>
 							</div>
 							<input
 								type="checkbox"
 								switch
 								checked={ui.showSummary}
 								onchange={(e) => ui.setShowSummary((e.currentTarget as HTMLInputElement).checked)}
-								aria-label="Отображать summary"
+								aria-label="Показывать сводку"
 							/>
 						</div>
 					</div>
@@ -431,7 +431,7 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[15.5px] font-semibold m-0">Обновление KeenLoom (ветка GitHub)</h2>
+								<h2 class="text-[16px] font-semibold m-0">Обновление KeenLoom (ветка GitHub)</h2>
 								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
 									Выберите <span class="mono">main</span> для стабильного релиза или любую ветку (<span class="mono">dev</span>, <span class="mono">feat/...</span>) для тестов.
 								</p>
@@ -474,7 +474,7 @@
 							{#if branchesErr}
 								<span class="kl-hint" style="color: var(--warn);">{branchesErr}</span>
 							{:else if selectedBranchMeta}
-								<div class="flex items-center gap-2 flex-wrap text-[12.5px]">
+								<div class="flex items-center gap-2 flex-wrap text-[13px]">
 									{#if selectedBranchMeta.hasBuild}
 										<span class="kl-badge kl-badge-ok">Сборка готова</span>
 									{:else}
@@ -579,7 +579,7 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[15.5px] font-semibold m-0">Источники обновлений</h2>
+								<h2 class="text-[16px] font-semibold m-0">Источники обновлений</h2>
 								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
 									Репозиторий GitHub для сборок веток, стабильный OPKG-фид и манифест ядер.
 								</p>
@@ -636,8 +636,8 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[15.5px] font-semibold m-0">Веб-интерфейс</h2>
-								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Порт HTTP-сервера панели на роутере (0.0.0.0).</p>
+								<h2 class="text-[16px] font-semibold m-0">Веб-интерфейс</h2>
+								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Порт веб-панели на роутере.</p>
 							</div>
 						</div>
 
@@ -668,9 +668,9 @@
 								</svg>
 							</span>
 							<div>
-								<h2 class="text-[15.5px] font-semibold m-0">Авторизация KeeneticOS</h2>
+								<h2 class="text-[16px] font-semibold m-0">Авторизация KeeneticOS</h2>
 								<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
-									Проксирование через локальный RCI <span class="mono">/auth</span> (x-ndw2 / x-ndw4-interactive).
+									Вход выполняется по логину и паролю администратора роутера Keenetic.
 								</p>
 							</div>
 						</div>
@@ -706,7 +706,7 @@
 				<div class="kl-card overflow-hidden">
 					<div class="px-4 py-3.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
 						<div>
-							<h2 class="text-[15.5px] font-semibold m-0">Диагностика окружения KeeneticOS / Entware</h2>
+							<h2 class="text-[16px] font-semibold m-0">Диагностика окружения KeeneticOS / Entware</h2>
 							<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Параметры роутера, архитектуры и сборки keenloom.</p>
 						</div>
 						<button type="button" class="kl-btn kl-btn-sm" onclick={() => app.refreshSystemInfo()}>Обновить</button>
@@ -731,7 +731,7 @@
 									<td class="mono">{app.systemInfo?.version ?? '—'} · {app.systemInfo?.commit ?? '—'} ({app.systemInfo?.buildDate ?? '—'})</td>
 								</tr>
 								<tr>
-									<td style="color: var(--text-muted);">RCI транспорт</td>
+									<td style="color: var(--text-muted);">Связь с роутером</td>
 									<td>
 										<span class="kl-badge {app.systemInfo?.ndmsReady ? 'kl-badge-ok' : 'kl-badge-warn'}">
 											{app.systemInfo?.ndmsReady ? `${app.systemInfo.router.transportMode.toUpperCase()} · OK` : 'Офлайн'}
@@ -739,7 +739,7 @@
 									</td>
 								</tr>
 								<tr>
-									<td style="color: var(--text-muted);">Хуки Firewall (netfilter.d)</td>
+									<td style="color: var(--text-muted);">Правила межсетевого экрана</td>
 									<td>
 										<span class="kl-badge {app.systemInfo?.hooksInstalled ? 'kl-badge-ok' : 'kl-badge-warn'}">
 											{app.systemInfo?.hooksInstalled ? 'Установлены' : 'Не установлены'}

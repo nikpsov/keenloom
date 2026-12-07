@@ -70,11 +70,47 @@ cd frontend && npm run check
 go run ./cmd/keenloom -data-dir ./.dev-data -run-dir ./.dev-run -listen 127.0.0.1:7780 -dev-no-auth
 ```
 
-## Релизы и отслеживание upstream
+## Релизы, ветки и отслеживание upstream
 
-- **Релиз пакета (`0.0.1` / `v*`):** `.github/workflows/release.yml` собирает 3 `.ipk`, `Packages.gz`, публикует GitHub Release и обновляет `opkg`-фид на GitHub Pages.
-- **Мониторинг upstream и авто-PR:** `.github/workflows/check-upstream.yml` раз в сутки проверяет отслеживаемые пути (`watchPaths`) в `engines-specs/manifest.json`. При изменениях он создаёт или обновляет **единый PR** (`chore/upstream-cores-update`) и запускает пробную кросс-сборку ядер (`dry-run-build-cores`) под все 3 архитектуры Entware **без публикации релиза и без доступа к секрету подписи**. Артефакты `.tar.gz` можно скачать из PR и проверить на роутере до релиза.
-- **Релиз ядер (`cores-*`):** после ревью и мержа PR публикация запускается вручную тегом `cores-YYYYMMDD` (`.github/workflows/cores.yml`). При наличии секрета `CORES_ED25519_PRIVATE_KEY` манифест `cores-manifest.json` подписывается через `go run ./cmd/sign-manifest`.
+### 1. Тестовые сборки веток (не `main`)
+
+При каждом `git push` в любую ветку, кроме `main` и `gh-pages`, автоматически запускается `.github/workflows/branch-build.yml`:
+
+```sh
+git checkout -b dev   # или push в существующую ветку
+git push -u origin dev
+```
+
+- Workflow прогоняет `go vet ./...`, `go test -race ./...`, собирает фронтенд и 3 `.ipk` под `aarch64-3.10`, `mipsel-3.4`, `mips-3.4` с версией вида `0.0.15-<slug>.<run_number>`.
+- Создаётся или обновляется rolling pre-release с тегом `branch-<slug>` (например, `branch-dev`), куда загружаются `.ipk`, `branch-manifest.json` и `install-branch.sh` (устаревшие `.ipk` прошлого прогона удаляются).
+- Переключиться на тестовую ветку на роутере можно в Web UI (**Настройки → Обновления**) либо одной командой по SSH:
+  ```sh
+  wget -qO- https://github.com/<owner>/keenloom/releases/download/branch-dev/install-branch.sh | sh
+  ```
+
+### 2. Релиз пакета keenloom (`main`)
+
+Триггером `.github/workflows/release.yml` служит пуш тега формата `X.Y.Z` или `vX.Y.Z`:
+
+```sh
+git checkout main && git pull
+git tag 0.0.15
+git push origin 0.0.15
+```
+
+Workflow прогоняет тесты, собирает 3 `.ipk`, публикует GitHub Release и обновляет `opkg`-фид (`Packages.gz`) на GitHub Pages.
+
+### 3. Мониторинг upstream и релиз ядер (`cores-*`)
+
+- **Авто-PR от upstream:** `.github/workflows/check-upstream.yml` раз в сутки проверяет отслеживаемые пути (`watchPaths`) в `engines-specs/manifest.json`. При изменениях он создаёт или обновляет **единый PR** (`chore/upstream-cores-update`) и запускает пробную кросс-сборку ядер (`dry-run-build-cores`) под все 3 архитектуры Entware **без публикации релиза и без доступа к секрету подписи**. Артефакты `.tar.gz` можно скачать из PR и проверить на роутере до релиза.
+- **Совместимость (`minKeenloomVersion`):** в `engines-specs/manifest.json` для движка можно указать минимальную версию keenloom. Если поле не задано, `cores.yml` автоматически подставляет в `cores-manifest.json` последний релизный тег пакета — если у пользователя установлен более старый keenloom, UI заблокирует установку ядра и предложит сначала обновить сам пакет.
+- **Публикация ядер:** после ревью и мержа PR в `main` релиз запускается тегом `cores-YYYYMMDD` (`.github/workflows/cores.yml`):
+  ```sh
+  git checkout main && git pull
+  git tag cores-20261207
+  git push origin cores-20261207
+  ```
+  При наличии секрета `CORES_ED25519_PRIVATE_KEY` манифест `cores-manifest.json` подписывается через `go run ./cmd/sign-manifest`.
 - **Генерация ключей Ed25519:**
   ```sh
   go run ./cmd/sign-manifest -keygen

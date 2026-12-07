@@ -37,38 +37,38 @@
 			<div class="font-semibold text-sm" style="color: var(--warn);">
 				Обнаружена KeeneticOS {app.systemInfo.router.release} — требуется KeeneticOS 5.x
 			</div>
-			<div class="text-xs mt-1" style="color: var(--text-muted);">
-				Текущая версия keenloom использует штатные интерфейсы OpkgTun (KeeneticOS 5.x). Поддержка OS 4.x запланирована вместе с sing-box.
+			<div class="text-[13px] mt-1" style="color: var(--text-muted);">
+				Требуется KeeneticOS 5.x для работы встроенных туннелей. Поддержка OS 4.x запланирована вместе с sing-box.
 			</div>
 		</div>
 	{/if}
 
 	<div class="kl-kpi-grid">
 		<div class="kl-kpi-card">
-			<div class="text-[11.5px] font-medium" style="color: var(--text-muted);">Роутер / ОС</div>
+			<div class="text-[12px] font-medium" style="color: var(--text-muted);">Роутер / ОС</div>
 			<div class="text-lg font-bold mt-0.5 truncate">
 				{app.systemInfo?.router?.model || app.systemInfo?.hostname || '—'}
 			</div>
-			<div class="text-[11.5px] mono" style="color: var(--text-faint);">
+			<div class="text-[12px] mono" style="color: var(--text-faint);">
 				{app.systemInfo?.router?.release || `${app.systemInfo?.goOS ?? ''} / ${app.systemInfo?.goArch ?? ''}`}
 			</div>
 		</div>
 
 		<div class="kl-kpi-card">
-			<div class="text-[11.5px] font-medium" style="color: var(--text-muted);">Туннели VK TURN</div>
+			<div class="text-[12px] font-medium" style="color: var(--text-muted);">Туннели VK TURN</div>
 			<div class="text-lg font-bold tabular mt-0.5 flex items-baseline gap-2">
-				<span>{activeCount} <span class="text-xs font-medium" style="color: var(--text-muted);">/ {instances.length}</span></span>
+				<span>{activeCount} <span class="text-[12px] font-medium" style="color: var(--text-muted);">/ {instances.length}</span></span>
 				{#if instances.length > 0 && activeCount === instances.length}
 					<span class="kl-badge kl-badge-ok">все онлайн</span>
 				{/if}
 			</div>
-			<div class="text-[11.5px]" style="color: var(--text-faint);">
-				RCI: {app.systemInfo?.ndmsReady ? app.systemInfo.router.transportMode.toUpperCase() : 'офлайн'} · слотов OpkgTun: {app.systemInfo?.opkgTunMax ?? 0}
+			<div class="text-[12px]" style="color: var(--text-faint);">
+				Связь с роутером: {app.systemInfo?.ndmsReady ? app.systemInfo.router.transportMode.toUpperCase() : 'офлайн'} · слотов: {app.systemInfo?.opkgTunMax ?? 0}
 			</div>
 		</div>
 
 		<div class="kl-kpi-card">
-			<div class="text-[11.5px] font-medium" style="color: var(--text-muted);">Память системы</div>
+			<div class="text-[12px] font-medium" style="color: var(--text-muted);">Память системы</div>
 			<div class="text-lg font-bold mono mt-0.5">
 				{#if app.systemInfo && app.systemInfo.memTotalMB > 0}
 					{app.systemInfo.memTotalMB - app.systemInfo.memFreeMB} / {app.systemInfo.memTotalMB} МБ
@@ -76,17 +76,17 @@
 					{app.systemInfo?.appAllocMB ?? 0} МБ (dev)
 				{/if}
 			</div>
-			<div class="text-[11.5px] mono" style="color: var(--text-faint);">
-				keenloom: {app.systemInfo?.appAllocMB ?? 0} МБ · хуки: {app.systemInfo?.hooksInstalled ? 'OK' : 'нет'}
+			<div class="text-[12px] mono" style="color: var(--text-faint);">
+				keenloom: {app.systemInfo?.appAllocMB ?? 0} МБ · правила сети: {app.systemInfo?.hooksInstalled ? 'OK' : 'нет'}
 			</div>
 		</div>
 
 		<div class="kl-kpi-card">
-			<div class="text-[11.5px] font-medium" style="color: var(--text-muted);">Время работы / Версия</div>
+			<div class="text-[12px] font-medium" style="color: var(--text-muted);">Время работы / Версия</div>
 			<div class="text-lg font-bold mono mt-0.5">
 				{app.systemInfo ? formatUptime(app.systemInfo.uptimeSec) : '—'}
 			</div>
-			<div class="text-[11.5px] mono" style="color: var(--text-faint);">
+			<div class="text-[12px] mono" style="color: var(--text-faint);">
 				v{app.systemInfo?.version ?? '—'} · :{app.systemInfo?.listenPort ?? 7780}
 			</div>
 		</div>
@@ -95,9 +95,9 @@
 	<div class="kl-card overflow-hidden">
 		<div class="px-4 py-3.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
 			<div>
-				<h2 class="text-[14.5px] font-semibold m-0">Активные интерфейсы и туннели</h2>
-				<p class="text-xs m-0 mt-0.5" style="color: var(--text-muted);">
-					Клиентские интерфейсы OpkgTun доступны в «Приоритетах подключений» KeeneticOS.
+				<h2 class="text-[16px] font-semibold m-0">Активные интерфейсы и туннели</h2>
+				<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
+					Клиентские интерфейсы доступны в «Приоритетах подключений» KeeneticOS.
 				</p>
 			</div>
 			<div class="flex items-center gap-2">
@@ -148,8 +148,8 @@
 				</table>
 			</div>
 		{:else}
-			<div class="p-5 text-xs" style="color: var(--text-muted);">
-				Туннелей пока нет. Перейдите в раздел <a href="/clients" style="color: var(--accent);">VK TURN</a>, чтобы подключить клиент или поднять сервер раздачи.
+			<div class="p-5 text-[13px]" style="color: var(--text-muted);">
+				Туннелей пока нет. Перейдите в раздел <a href="/clients" style="color: var(--accent);">VK TURN</a>, чтобы подключить клиент или создать сервер.
 			</div>
 		{/if}
 	</div>
