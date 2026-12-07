@@ -99,6 +99,13 @@ func TestOpkgTunAllocateAndLifecycle(t *testing.T) {
 		t.Fatalf("expected OpkgTun3, got %s", free)
 	}
 
+	if err := mgr.EnsureCreated(context.Background(), free); err != nil {
+		t.Fatalf("EnsureCreated: %v", err)
+	}
+	if _, ok := ifaces["OpkgTun3"]; !ok {
+		t.Fatalf("expected OpkgTun3 created by EnsureCreated")
+	}
+
 	err = mgr.EnsureUp(context.Background(), OpkgTunSpec{
 		Name:        free,
 		Description: "KL: test",
@@ -113,8 +120,18 @@ func TestOpkgTunAllocateAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureUp: %v", err)
 	}
-	if _, ok := ifaces["OpkgTun3"]; !ok {
-		t.Fatalf("expected OpkgTun3 created")
+	// Переключаем в скрытый режим (private + no ip global)
+	if err := mgr.EnsureUp(context.Background(), OpkgTunSpec{
+		Name:        free,
+		Description: "KL: test",
+		IP:          "10.75.0.2",
+		Mask:        "255.255.255.255",
+		MTU:         1300,
+		Public:      false,
+		IPGlobal:    false,
+		PermitAll:   true,
+	}); err != nil {
+		t.Fatalf("EnsureUp hidden: %v", err)
 	}
 
 	if err := mgr.SafeDelete(context.Background(), "OpkgTun3"); err != nil {

@@ -31,14 +31,24 @@ type Instance struct {
 	Engine      string          `json:"engine"`    // "mrtt" | "qwdtt"
 	Enabled     bool            `json:"enabled"`
 	IfaceMode   string          `json:"ifaceMode"` // "rawtun"
-	NDMSIface   string          `json:"ndmsIface,omitempty"`
-	KernelIface string          `json:"kernelIface,omitempty"`
-	Policies    []string        `json:"policies,omitempty"`
-	AuthMode    string          `json:"authMode"` // "server_binding" | "local_account"
-	AccountIDs  []string        `json:"accountIds,omitempty"`
-	Provider    string          `json:"provider,omitempty"` // "vk" | "max"
-	Config      json.RawMessage `json:"config"`
-	Users       []ServerUser    `json:"users,omitempty"`
+	NDMSIface    string          `json:"ndmsIface,omitempty"`
+	KernelIface  string          `json:"kernelIface,omitempty"`
+	ExposeInNDMS *bool           `json:"exposeInNdms,omitempty"`
+	Policies     []string        `json:"policies,omitempty"`
+	AuthMode     string          `json:"authMode"` // "server_binding" | "local_account"
+	AccountIDs   []string        `json:"accountIds,omitempty"`
+	Provider     string          `json:"provider,omitempty"` // "vk" | "max"
+	Config       json.RawMessage `json:"config"`
+	Users        []ServerUser    `json:"users,omitempty"`
+}
+
+// IsExposedInNDMS возвращает true (по умолчанию), если клиентский OpkgTun
+// должен быть виден в «Приоритетах подключений» KeeneticOS (public + ip global).
+func (i Instance) IsExposedInNDMS() bool {
+	if i.ExposeInNDMS == nil {
+		return true
+	}
+	return *i.ExposeInNDMS
 }
 
 type ServerUser struct {

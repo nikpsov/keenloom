@@ -188,12 +188,13 @@ func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.In
 }
 
 type InstancePatch struct {
-	Name       *string         `json:"name,omitempty"`
-	Policies   *[]string       `json:"policies,omitempty"`
-	AccountIDs *[]string       `json:"accountIds,omitempty"`
-	Provider   *string         `json:"provider,omitempty"`
-	AuthMode   *string         `json:"authMode,omitempty"`
-	Config     json.RawMessage `json:"config,omitempty"`
+	Name         *string         `json:"name,omitempty"`
+	ExposeInNDMS *bool           `json:"exposeInNdms,omitempty"`
+	Policies     *[]string       `json:"policies,omitempty"`
+	AccountIDs   *[]string       `json:"accountIds,omitempty"`
+	Provider     *string         `json:"provider,omitempty"`
+	AuthMode     *string         `json:"authMode,omitempty"`
+	Config       json.RawMessage `json:"config,omitempty"`
 }
 
 func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (engines.Instance, error) {
@@ -203,6 +204,9 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 	}
 	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
 		inst.Name = strings.TrimSpace(*patch.Name)
+	}
+	if patch.ExposeInNDMS != nil {
+		inst.ExposeInNDMS = patch.ExposeInNDMS
 	}
 	if patch.Policies != nil {
 		inst.Policies = *patch.Policies
@@ -377,6 +381,15 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	)
 
 	if inst.Role == engines.RoleClient {
+		// Сначала создаём OpkgTunN в NDMS (чтобы ядро создало opkgtunN от имени NDM),
+		// иначе OpenTUN создаст интерфейс первым и NDMS вернёт system failed [0xcffd009f].
+		if inst.NDMSIface != "" && m.opkgTun != nil {
+			if err := m.opkgTun.EnsureCreated(ctx, inst.NDMSIface); err != nil {
+				msg := fmt.Sprintf("[keenloom] OpkgTun EnsureCreated(%s): %v", inst.NDMSIface, err)
+				log.Print(msg)
+				ringLog.Append(msg)
+			}
+		}
 		sockPath := filepath.Join(m.paths.SocketsDir(), "tun-"+inst.ID+".sock")
 		if inst.KernelIface != "" {
 			tunFile, err := netctrl.OpenTUN(inst.KernelIface)
@@ -450,16 +463,21 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	spec.OnLine = func(line string, stdin io.Writer) {
 		_ = adapter.HandleControlLine(context.Background(), &inst, line, stdin, fetchTurn, func(ip, _ string, mtu int) {
 			if inst.NDMSIface != "" && m.opkgTun != nil {
+				expose := inst.IsExposedInNDMS()
+				var policies []string
+				if expose {
+					policies = inst.Policies
+				}
 				if err := m.opkgTun.EnsureUp(context.Background(), ndms.OpkgTunSpec{
 					Name:        inst.NDMSIface,
 					Description: "KL: " + inst.Name,
 					IP:          ip,
 					Mask:        "255.255.255.255",
 					MTU:         mtu,
-					Public:      true,
-					IPGlobal:    true,
+					Public:      expose,
+					IPGlobal:    expose,
 					PermitAll:   true,
-					Policies:    inst.Policies,
+					Policies:    policies,
 				}); err != nil {
 					msg := fmt.Sprintf("[keenloom] OpkgTun EnsureUp(%s): %v", inst.NDMSIface, err)
 					log.Print(msg)

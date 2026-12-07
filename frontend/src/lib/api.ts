@@ -94,6 +94,7 @@ export interface InstanceView {
 	ifaceMode: string;
 	ndmsIface?: string;
 	kernelIface?: string;
+	exposeInNdms?: boolean;
 	policies?: string[];
 	authMode: AuthMode;
 	accountIds?: string[];

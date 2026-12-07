@@ -26,6 +26,7 @@
 	let cliWorkers = $state(27);
 	let cliAuthMode = $state<AuthMode>('vk_teams');
 	let selectedAccId = $state('');
+	let cliExposeInNdms = $state(true);
 	let selectedPolicies = $state<string[]>([]);
 	let creating = $state(false);
 	let testingTeams = $state(false);
@@ -39,6 +40,7 @@
 	let editAuthMode = $state<AuthMode>('server_binding');
 	let editHasSA = $state(false);
 	let editAccId = $state('');
+	let editExposeInNdms = $state(true);
 	let editPolicies = $state<string[]>([]);
 	let savingEdit = $state(false);
 
@@ -116,6 +118,7 @@
 		decodeErr = '';
 		cliName = '';
 		cliWorkers = archDefaultWorkers();
+		cliExposeInNdms = true;
 		selectedPolicies = [];
 		teamsTestMsg = '';
 		teamsTestOk = null;
@@ -193,7 +196,8 @@
 				engine: decoded.engine,
 				enabled: true,
 				ifaceMode: 'rawtun',
-				policies: selectedPolicies,
+				exposeInNdms: cliExposeInNdms,
+				policies: cliExposeInNdms ? selectedPolicies : [],
 				authMode: cliAuthMode,
 				accountIds: cliAuthMode === 'local_account' && selectedAccId ? [selectedAccId] : [],
 				config: cfg
@@ -215,6 +219,7 @@
 		editAuthMode = c.authMode;
 		editHasSA = Boolean(c.config?.sa);
 		editAccId = c.accountIds?.[0] ?? accounts[0]?.id ?? '';
+		editExposeInNdms = c.exposeInNdms !== false;
 		editPolicies = [...(c.policies ?? [])];
 		teamsTestMsg = '';
 		teamsTestOk = null;
@@ -227,7 +232,8 @@
 		try {
 			await api.updateInstance(editId, {
 				name: editName.trim(),
-				policies: editPolicies,
+				exposeInNdms: editExposeInNdms,
+				policies: editExposeInNdms ? editPolicies : [],
 				authMode: editAuthMode,
 				accountIds: editAuthMode === 'local_account' && editAccId ? [editAccId] : [],
 				config: { workers: Number(editWorkers) }
@@ -383,9 +389,15 @@
 						<span class="kl-spec-v mono">{Number(c.config?.workers ?? archDefaultWorkers())}</span>
 					</div>
 					<div class="kl-spec-cell">
-						<span class="kl-spec-k">Политики Keenetic</span>
-						<span class="kl-spec-v" style={!c.policies?.length ? 'color: var(--text-faint); font-weight: 450;' : ''}>
-							{c.policies?.length ? c.policies.join(', ') : 'Не привязаны'}
+						<span class="kl-spec-k">Keenetic / Политики</span>
+						<span class="kl-spec-v" style={c.exposeInNdms === false || !c.policies?.length ? 'color: var(--text-faint); font-weight: 450;' : ''}>
+							{#if c.exposeInNdms === false}
+								Скрыт (маршрутизация ПО)
+							{:else if c.policies?.length}
+								{c.policies.join(', ')}
+							{:else}
+								Виден в Keenetic
+							{/if}
 						</span>
 					</div>
 				</div>
@@ -507,7 +519,21 @@
 				</div>
 			{/if}
 
-			{#if policies.length > 0}
+			<div class="flex flex-col gap-1.5">
+				<label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
+					<span class="flex flex-col gap-0.5">
+						<span class="text-[13.5px] font-medium">Показывать в «Приоритетах подключений» Keenetic</span>
+						<span class="text-[12px]" style="color: var(--text-muted);">
+							{cliExposeInNdms
+								? 'Интерфейс доступен в политиках KeeneticOS (public + ip global).'
+								: 'Интерфейс скрыт из политик Keenetic (private) — для маршрутизации keenloom или стороннего ПО.'}
+						</span>
+					</span>
+					<input type="checkbox" switch bind:checked={cliExposeInNdms} aria-label="Показывать в Keenetic" />
+				</label>
+			</div>
+
+			{#if cliExposeInNdms && policies.length > 0}
 				<div class="flex flex-col gap-1.5">
 					<span class="kl-label">Политики Keenetic</span>
 					<div class="flex flex-wrap gap-2">
@@ -606,7 +632,21 @@
 			</div>
 		{/if}
 
-		{#if policies.length > 0}
+		<div class="flex flex-col gap-1.5">
+			<label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
+				<span class="flex flex-col gap-0.5">
+					<span class="text-[13.5px] font-medium">Показывать в «Приоритетах подключений» Keenetic</span>
+					<span class="text-[12px]" style="color: var(--text-muted);">
+						{editExposeInNdms
+							? 'Интерфейс доступен в политиках KeeneticOS (public + ip global).'
+							: 'Интерфейс скрыт из политик Keenetic (private) — для маршрутизации keenloom или стороннего ПО.'}
+					</span>
+				</span>
+				<input type="checkbox" switch bind:checked={editExposeInNdms} aria-label="Показывать в Keenetic" />
+			</label>
+		</div>
+
+		{#if editExposeInNdms && policies.length > 0}
 			<div class="flex flex-col gap-1.5">
 				<span class="kl-label">Политики Keenetic</span>
 				<div class="flex flex-wrap gap-2">

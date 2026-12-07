@@ -97,22 +97,28 @@ func (m *OpkgTunManager) AllocateFree(ctx context.Context, arch string, extraRes
 	return "", fmt.Errorf("нет свободных слотов OpkgTun (лимит 0..%d)", maxIdx)
 }
 
-// EnsureUp создаёт (если отсутствует) и настраивает OpkgTunN через RCI.
-func (m *OpkgTunManager) EnsureUp(ctx context.Context, spec OpkgTunSpec) error {
+// EnsureCreated гарантирует существование интерфейса OpkgTunN в NDMS
+// (создаёт kernel TUN opkgtunN силами NDMS) до открытия /dev/net/tun процессом.
+func (m *OpkgTunManager) EnsureCreated(ctx context.Context, name string) error {
 	ifaces, err := m.ListInterfaces(ctx)
 	if err != nil {
 		return err
 	}
-	if _, exists := ifaces[spec.Name]; !exists {
-		if err := m.rci.Post(ctx, map[string]any{
-			"interface": map[string]any{spec.Name: map[string]any{}},
-		}, nil); err != nil {
-			return fmt.Errorf("create %s: %w", spec.Name, err)
-		}
-		// Подтверждаем появление записи в /show/interface/.
-		if err := m.waitInterface(ctx, spec.Name); err != nil {
-			return err
-		}
+	if _, exists := ifaces[name]; exists {
+		return nil
+	}
+	if err := m.rci.Post(ctx, map[string]any{
+		"interface": map[string]any{name: map[string]any{}},
+	}, nil); err != nil {
+		return fmt.Errorf("create %s: %w", name, err)
+	}
+	return m.waitInterface(ctx, name)
+}
+
+// EnsureUp создаёт (если отсутствует) и настраивает OpkgTunN через RCI.
+func (m *OpkgTunManager) EnsureUp(ctx context.Context, spec OpkgTunSpec) error {
+	if err := m.EnsureCreated(ctx, spec.Name); err != nil {
+		return err
 	}
 
 	desc := truncateUTF8(spec.Description, 256)
@@ -145,6 +151,10 @@ func (m *OpkgTunManager) EnsureUp(ctx context.Context, spec OpkgTunSpec) error {
 		"interface": map[string]any{spec.Name: ifaceCfg},
 	}, nil); err != nil {
 		return fmt.Errorf("configure %s: %w", spec.Name, err)
+	}
+
+	if !spec.IPGlobal {
+		_ = m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("interface %s no ip global", spec.Name)}, nil)
 	}
 
 	if spec.PermitAll {
