@@ -2,9 +2,13 @@
   "mrtt": {
     "repo": "ttrroyy/MRTT",
     "branch": "stable",
-    "revision": "7d7f50c67268777e51c3a805fb8170def0bf5dcd",
-    "version": "1.6.0-kl1",
-    "binaries": ["mrtt-client", "mrtt-server", "mdtt-client"],
+    "revision": "273ae67196213e745b498b5f492748dcd2cd5b43",
+    "version": "1.8.0-kl1",
+    "binaries": [
+      "mrtt-client",
+      "mrtt-server",
+      "mdtt-client"
+    ],
     "watchPaths": [
       "server/vk_binding.go",
       "server/max_transport.go",
@@ -19,7 +23,10 @@
     "branch": "master",
     "revision": "81179e5476d5a761872479383e82a7404f64beb0",
     "version": "1.5.1-kl1",
-    "binaries": ["qwdtt-client", "qwdtt-server"],
+    "binaries": [
+      "qwdtt-client",
+      "qwdtt-server"
+    ],
     "watchPaths": [
       "server/",
       "go_client/"
@@ -28,7 +35,7 @@
   "extension_ref": {
     "repo": "ttrroyy/wdtt-panel",
     "branch": "main",
-    "revision": "be4081f0196664e5c3d2b539ec02b823025280ab",
+    "revision": "4974bbcb4d72ad2e70ea2423a2a7edd244af9939",
     "watchPaths": [
       "panel/web/extension/",
       "scripts/protocol-sources.json"
