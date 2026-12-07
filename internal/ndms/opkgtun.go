@@ -153,7 +153,13 @@ func (m *OpkgTunManager) EnsureUp(ctx context.Context, spec OpkgTunSpec) error {
 		return fmt.Errorf("configure %s: %w", spec.Name, err)
 	}
 
-	if !spec.IPGlobal {
+	if spec.IPGlobal {
+		// Без `ip route default <OpkgTunN>` NDMS не подставляет интерфейс как default-шлюз в таблицы политик.
+		if err := m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("ip route default %s", spec.Name)}, nil); err != nil {
+			return fmt.Errorf("default route %s: %w", spec.Name, err)
+		}
+	} else {
+		_ = m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("no ip route default %s", spec.Name)}, nil)
 		_ = m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("interface %s no ip global", spec.Name)}, nil)
 	}
 
@@ -216,7 +222,8 @@ func (m *OpkgTunManager) SafeDelete(ctx context.Context, name string) error {
 	_ = m.rci.Post(ctx, map[string]any{
 		"interface": map[string]any{name: map[string]any{"up": false}},
 	}, nil)
-	// 2. Clear ip global & ip nat
+	// 2. Clear default route, ip global & ip nat
+	_ = m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("no ip route default %s", name)}, nil)
 	_ = m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("interface %s no ip global", name)}, nil)
 	_ = m.rci.Post(ctx, map[string]any{
 		"ip": map[string]any{
