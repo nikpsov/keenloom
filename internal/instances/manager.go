@@ -181,14 +181,26 @@ func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.In
 	if inst.NDMSIface != "" && inst.KernelIface == "" {
 		inst.KernelIface = ndms.OpkgTunKernelName(inst.NDMSIface)
 	}
-	_ = adapter
+	// Если запрошен автозапуск, но ядро не установлено — сохраняем выключенным,
+	// чтобы инстанс не оставался в состоянии enabled=true без бинарников.
+	if inst.Enabled && m.cores != nil {
+		for _, bin := range adapter.RequiredBinaries(inst.Role, inst.Config) {
+			if !m.cores.HasBinary(inst.Engine, bin) {
+				inst.Enabled = false
+				break
+			}
+		}
+	}
 
 	saved, err := m.store.Save(inst)
 	if err != nil {
 		return engines.Instance{}, err
 	}
 	if saved.Enabled {
-		_ = m.Start(ctx, saved.ID)
+		if serr := m.Start(ctx, saved.ID); serr != nil {
+			saved.Enabled = false
+			_, _ = m.store.Save(saved)
+		}
 	}
 	return saved, nil
 }
@@ -431,7 +443,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	// Проверяем наличие требуемых бинарников ядра.
 	for _, bin := range adapter.RequiredBinaries(inst.Role, inst.Config) {
 		if !m.cores.HasBinary(inst.Engine, bin) {
-			err := fmt.Errorf("не установлено ядро %s (отсутствует %s) — установите в разделе «Ядра»", inst.Engine, bin)
+			err := fmt.Errorf("не установлено ядро %s (отсутствует %s) — установите в «Настройки → Компоненты»", inst.Engine, bin)
 			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: err.Error()})
 			return err
 		}

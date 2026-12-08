@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -185,9 +186,28 @@ func main() {
 }
 
 func runCleanup(paths config.Paths) {
-	log.Printf("[keenloom] cleanup: revoking RCI token, hooks, and runtime dir")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	log.Printf("[keenloom] cleanup: removing keenloom OpkgTun interfaces, RCI token, hooks, and runtime dir")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+
+	// Удаляем все OpkgTun-интерфейсы, созданные keenloom (описание начинается с "kl // ").
+	rci := ndms.NewClient(ndms.ClientOptions{
+		TokenFile: paths.RCITokenFile(),
+	})
+	opkgMgr := ndms.NewOpkgTunManager(rci, netctrl.IsTUNHeld)
+	if ifaces, err := opkgMgr.ListInterfaces(ctx); err == nil {
+		for name, item := range ifaces {
+			if !strings.HasPrefix(name, "OpkgTun") {
+				continue
+			}
+			desc, _ := item["description"].(string)
+			if strings.HasPrefix(desc, "kl // ") {
+				log.Printf("[keenloom] cleanup: deleting %s (%s)", name, desc)
+				_ = opkgMgr.SafeDelete(ctx, name)
+			}
+		}
+	}
+
 	_ = ndms.RevokeRCIToken(ctx, paths.RCITokenFile())
 	ndms.RemoveHooks()
 	_ = os.Remove(netctrl.DefaultNetfilterHook)

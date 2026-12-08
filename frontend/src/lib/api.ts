@@ -294,8 +294,11 @@ export const api = {
 		}),
 	listComponents: () => request<ComponentInfo[]>('/api/components'),
 	refreshComponents: () => request<ComponentInfo[]>('/api/components/refresh', { method: 'POST' }),
-	installComponent: (id: string) =>
-		request<ComponentInfo>(`/api/components/${encodeURIComponent(id)}/install`, { method: 'POST' }),
+	installComponent: (id: string, artifacts?: string[]) =>
+		request<ComponentInfo>(`/api/components/${encodeURIComponent(id)}/install`, {
+			method: 'POST',
+			body: JSON.stringify(artifacts ? { artifacts } : {})
+		}),
 	uninstallComponent: (id: string, purgeData = false) =>
 		request<ComponentInfo>(`/api/components/${encodeURIComponent(id)}/uninstall`, {
 			method: 'POST',
@@ -305,6 +308,16 @@ export const api = {
 		request<ComponentInfo>(`/api/components/${encodeURIComponent(id)}/enable`, { method: 'POST' }),
 	disableComponent: (id: string) =>
 		request<ComponentInfo>(`/api/components/${encodeURIComponent(id)}/disable`, { method: 'POST' }),
+	installComponentArtifact: (id: string, engine: string) =>
+		request<unknown>(
+			`/api/components/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(engine)}/install`,
+			{ method: 'POST' }
+		),
+	deleteComponentArtifact: (id: string, engine: string) =>
+		request<{ success: boolean }>(
+			`/api/components/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(engine)}`,
+			{ method: 'DELETE' }
+		),
 	listAccounts: () => request<AccountMeta[]>('/api/modules/vk-turn/accounts'),
 	importAccount: (payload: {
 		id?: string;

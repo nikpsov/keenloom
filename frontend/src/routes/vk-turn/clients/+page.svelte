@@ -15,6 +15,13 @@
 		return app.getComponent('vk-turn')?.summary?.counts?.defaultWorkers ?? 27;
 	}
 
+	function isCoreInstalled(engine: string): boolean {
+		const cores = app.getComponent('vk-turn')?.cores;
+		if (!cores || cores.length === 0) return true;
+		const found = cores.find((c) => c.engine === engine);
+		return found ? found.installed : true;
+	}
+
 	// 2-Step Add Client Wizard
 	let addDlg: HTMLDialogElement | undefined;
 	let addStep = $state<1 | 2>(1);
@@ -74,7 +81,7 @@
 			if (!selectedAccId && accounts.length > 0) selectedAccId = accounts[0].id;
 			void app.refreshCounts();
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Ошибка загрузки клиентов');
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки клиентов');
 		} finally {
 			loading = false;
 		}
@@ -189,12 +196,13 @@
 		if (!decoded) return;
 		creating = true;
 		try {
+			const coreReady = isCoreInstalled(decoded.engine);
 			const cfg = { ...decoded.suggestedClientConf, workers: Number(cliWorkers) };
 			await api.createInstance({
 				name: cliName.trim() || decoded.name || 'client',
 				role: 'client',
 				engine: decoded.engine,
-				enabled: true,
+				enabled: coreReady,
 				ifaceMode: 'rawtun',
 				exposeInNdms: cliExposeInNdms,
 				policies: cliExposeInNdms ? selectedPolicies : [],
@@ -203,10 +211,17 @@
 				config: cfg
 			});
 			addDlg?.close();
-			app.notify('Клиент создан');
+			if (coreReady) {
+				app.notifySuccess('Клиент создан');
+			} else {
+				app.notify(
+					`Клиент создан (отключён — установите ядро ${decoded.engine.toUpperCase()} в «Настройки → Компоненты»)`,
+					'warn'
+				);
+			}
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка создания клиента');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка создания клиента');
 		} finally {
 			creating = false;
 		}
@@ -239,10 +254,10 @@
 				config: { workers: Number(editWorkers) }
 			});
 			editDlg?.close();
-			app.notify('Настройки клиента обновлены');
+			app.notifySuccess('Настройки клиента обновлены');
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка сохранения клиента');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка сохранения клиента');
 		} finally {
 			savingEdit = false;
 		}
@@ -254,7 +269,8 @@
 			else await api.startInstance(c.id);
 			await load();
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Ошибка переключения');
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка переключения');
+			await load();
 		}
 	}
 
@@ -290,7 +306,7 @@
 			app.notify('Клиент удалён');
 			await load();
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Ошибка удаления');
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка удаления');
 		}
 	}
 </script>
@@ -317,6 +333,7 @@
 		</div>
 	{:else}
 		{#each clients as c (c.id)}
+			{@const coreReady = isCoreInstalled(c.engine)}
 			<article class="kl-card overflow-hidden">
 				<div class="px-3.5 py-2.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
 					<div class="flex items-center gap-2.5 min-w-0">
@@ -340,7 +357,7 @@
 						<button type="button" class="kl-act-btn" title="Живые логи" aria-label="Логи {c.name}" onclick={() => openLogs(c)}>
 							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>
 						</button>
-						<button type="button" class="kl-act-btn" title="Перезапустить" aria-label="Перезапустить {c.name}" onclick={() => api.restartInstance(c.id).then(load)}>
+						<button type="button" class="kl-act-btn" title={coreReady ? 'Перезапустить' : `Установите ядро ${c.engine.toUpperCase()}`} aria-label="Перезапустить {c.name}" disabled={!coreReady} onclick={() => api.restartInstance(c.id).then(load).catch((e) => { app.notifyError(e instanceof APIError ? e.message : 'Ошибка перезапуска'); void load(); })}>
 							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
 						</button>
 						<button type="button" class="kl-act-btn" title="Изменить" aria-label="Изменить {c.name}" onclick={() => openEdit(c)}>
@@ -350,9 +367,24 @@
 							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
 						</button>
 						<span class="kl-act-divider" aria-hidden="true"></span>
-						<input type="checkbox" switch checked={c.enabled} onchange={() => toggleEnabled(c)} aria-label="Переключить {c.name}" />
+						<input
+							type="checkbox"
+							switch
+							checked={c.enabled}
+							disabled={!coreReady && !c.enabled}
+							title={!coreReady && !c.enabled ? `Ядро ${c.engine.toUpperCase()} не установлено — установите в «Настройки → Компоненты»` : `Переключить ${c.name}`}
+							onchange={() => toggleEnabled(c)}
+							aria-label="Переключить {c.name}"
+						/>
 					</div>
 				</div>
+
+				{#if !isCoreInstalled(c.engine)}
+					<div class="px-3.5 py-2 border-b text-[13px] flex items-center justify-between gap-2 flex-wrap" style="background: var(--warn-soft); color: var(--warn); border-color: var(--border);">
+						<span>Ядро <strong class="uppercase">{c.engine}</strong> не установлено — включение недоступно.</span>
+						<a href="/settings?tab=components" class="underline font-semibold" style="color: var(--warn);">Установить в Компонентах →</a>
+					</div>
+				{/if}
 
 				<div class="kl-specs-bar">
 					<div class="kl-spec-cell">

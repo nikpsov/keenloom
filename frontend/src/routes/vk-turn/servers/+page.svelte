@@ -10,6 +10,13 @@
 		return app.getComponent('vk-turn')?.summary?.counts?.defaultWorkers ?? 27;
 	}
 
+	function isCoreInstalled(engine: string): boolean {
+		const cores = app.getComponent('vk-turn')?.cores;
+		if (!cores || cores.length === 0) return true;
+		const found = cores.find((c) => c.engine === engine);
+		return found ? found.installed : true;
+	}
+
 	let servers = $state<InstanceView[]>([]);
 	let accounts = $state<AccountMeta[]>([]);
 	let loading = $state(true);
@@ -107,7 +114,7 @@
 			}
 			void app.refreshCounts();
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Ошибка загрузки серверов');
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки серверов');
 		} finally {
 			loading = false;
 		}
@@ -211,7 +218,7 @@
 			}
 		} catch (e) {
 			if (!silentIfEmpty) {
-				app.notify(e instanceof APIError ? e.message : 'Ошибка определения внешнего IP');
+				app.notifyError(e instanceof APIError ? e.message : 'Ошибка определения внешнего IP');
 			}
 		} finally {
 			detectingHost = false;
@@ -263,10 +270,10 @@
 				}
 			});
 			addDlg?.close();
-			app.notify('Сервер создан');
+			app.notifySuccess('Сервер создан');
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка создания сервера');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка создания сервера');
 		} finally {
 			creating = false;
 		}
@@ -306,10 +313,10 @@
 				}
 			});
 			editDlg?.close();
-			app.notify('Настройки сервера обновлены');
+			app.notifySuccess('Настройки сервера обновлены');
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка сохранения сервера');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка сохранения сервера');
 		} finally {
 			savingEdit = false;
 		}
@@ -321,7 +328,7 @@
 			else await api.startInstance(s.id);
 			await load();
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Ошибка управления сервером');
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка управления сервером');
 			await load();
 		}
 	}
@@ -357,7 +364,7 @@
 			app.notify(`Пользователь «${editUserName.trim()}» обновлён`);
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка обновления пользователя');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка обновления пользователя');
 		} finally {
 			savingUser = false;
 		}
@@ -380,7 +387,7 @@
 				linkDlg?.showModal();
 			}
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Ошибка перевыпуска ключа');
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка перевыпуска ключа');
 		} finally {
 			rotatingUserId = '';
 		}
@@ -398,7 +405,7 @@
 			app.notify(`Пользователь «${userName.trim()}» добавлен`);
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка добавления пользователя');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка добавления пользователя');
 		} finally {
 			addingUser = false;
 		}
@@ -468,6 +475,7 @@
 	{:else}
 		{#each servers as s (s.id)}
 			{@const dtlsPort = Number(s.config?.udpPort ?? (s.engine === 'qwdtt' ? 56100 : 56000))}
+			{@const coreReady = isCoreInstalled(s.engine)}
 			<article class="kl-card overflow-hidden">
 				<!-- Compact Unified Header (status dot + name + 1 engine badge; icon actions + switch) -->
 				<div class="px-3.5 py-2.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
@@ -487,7 +495,7 @@
 						<button type="button" class="kl-act-btn" title="Живые логи" aria-label="Логи {s.name}" onclick={() => openLogs(s)}>
 							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>
 						</button>
-						<button type="button" class="kl-act-btn" title="Перезапустить" aria-label="Перезапустить {s.name}" onclick={() => api.restartInstance(s.id).then(load)}>
+						<button type="button" class="kl-act-btn" title={coreReady ? 'Перезапустить' : `Установите ядро ${s.engine.toUpperCase()}`} aria-label="Перезапустить {s.name}" disabled={!coreReady} onclick={() => api.restartInstance(s.id).then(load).catch((e) => { app.notifyError(e instanceof APIError ? e.message : 'Ошибка перезапуска'); void load(); })}>
 							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
 						</button>
 						<button type="button" class="kl-act-btn" title="Изменить" aria-label="Изменить {s.name}" onclick={() => openEdit(s)}>
@@ -497,9 +505,24 @@
 							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
 						</button>
 						<span class="kl-act-divider" aria-hidden="true"></span>
-						<input type="checkbox" switch checked={s.enabled} onchange={() => toggleStartStop(s)} aria-label="Переключить {s.name}" />
+						<input
+							type="checkbox"
+							switch
+							checked={s.enabled}
+							disabled={!coreReady && !s.enabled}
+							title={!coreReady && !s.enabled ? `Ядро ${s.engine.toUpperCase()} не установлено — установите в «Настройки → Компоненты»` : `Переключить ${s.name}`}
+							onchange={() => toggleStartStop(s)}
+							aria-label="Переключить {s.name}"
+						/>
 					</div>
 				</div>
+
+				{#if !isCoreInstalled(s.engine)}
+					<div class="px-3.5 py-2 border-b text-[13px] flex items-center justify-between gap-2 flex-wrap" style="background: var(--warn-soft); color: var(--warn); border-color: var(--border);">
+						<span>Ядро <strong class="uppercase">{s.engine}</strong> не установлено — запуск сервера недоступен.</span>
+						<a href="/settings?tab=components" class="underline font-semibold" style="color: var(--warn);">Установить в Компонентах →</a>
+					</div>
+				{/if}
 
 				{#if s.engine === 'mrtt' && (!s.accountIds || s.accountIds.length === 0)}
 					<div class="px-3.5 py-2 border-b text-[13px]" style="background: var(--warn-soft); color: var(--warn); border-color: var(--border);">

@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nikpsov/keenloom/internal/cores"
 )
 
 var (
@@ -176,6 +179,11 @@ func (m *Manager) GetView(id string) (ComponentView, bool) {
 
 // Install устанавливает и активирует компонент (без перезапуска keenloom).
 func (m *Manager) Install(ctx context.Context, id string) (ComponentView, error) {
+	return m.InstallWithArtifacts(ctx, id, nil)
+}
+
+// InstallWithArtifacts устанавливает компонент и (опционально) выбранные ядра/артефакты за один шаг.
+func (m *Manager) InstallWithArtifacts(ctx context.Context, id string, artifacts []string) (ComponentView, error) {
 	m.mu.RLock()
 	mm, ok := m.mods[id]
 	m.mu.RUnlock()
@@ -188,6 +196,24 @@ func (m *Manager) Install(ctx context.Context, id string) (ComponentView, error)
 		depRec := m.store.Get(depID)
 		if !depRec.Installed || !depRec.Enabled {
 			return ComponentView{}, fmt.Errorf("для установки «%s» требуется активный компонент %q", desc.Name, depID)
+		}
+	}
+
+	if len(artifacts) > 0 && m.pctx.Cores != nil {
+		if err := m.ensureManifestLoaded(ctx); err != nil {
+			return ComponentView{}, err
+		}
+		for _, eng := range artifacts {
+			if !hasArtifact(desc, eng) {
+				return ComponentView{}, fmt.Errorf("артефакт %q не относится к компоненту %q", eng, id)
+			}
+			if _, err := m.pctx.Cores.InstallFromManifest(ctx, eng, func(pct int) {
+				if m.pctx.PublishEvent != nil {
+					m.pctx.PublishEvent("core.progress", map[string]any{"componentId": id, "engine": eng, "percent": pct})
+				}
+			}); err != nil {
+				return ComponentView{}, fmt.Errorf("установка ядра %s: %w", eng, err)
+			}
 		}
 	}
 
@@ -208,6 +234,95 @@ func (m *Manager) Install(ctx context.Context, id string) (ComponentView, error)
 	m.emitChanged()
 	view, _ := m.GetView(id)
 	return view, nil
+}
+
+// InstallArtifact скачивает и устанавливает (или обновляет) конкретное ядро компонента.
+func (m *Manager) InstallArtifact(ctx context.Context, compID, engine string) (cores.InstalledMeta, error) {
+	desc, err := m.validateArtifactOwner(compID, engine)
+	if err != nil {
+		return cores.InstalledMeta{}, err
+	}
+	if m.pctx.Cores == nil {
+		return cores.InstalledMeta{}, errors.New("менеджер ядер не инициализирован")
+	}
+	if err := m.ensureManifestLoaded(ctx); err != nil {
+		return cores.InstalledMeta{}, err
+	}
+	meta, err := m.pctx.Cores.InstallFromManifest(ctx, engine, func(pct int) {
+		if m.pctx.PublishEvent != nil {
+			m.pctx.PublishEvent("core.progress", map[string]any{"componentId": desc.ID, "engine": engine, "percent": pct})
+		}
+	})
+	if err != nil {
+		return cores.InstalledMeta{}, err
+	}
+	m.emitChanged()
+	return meta, nil
+}
+
+// UploadArtifact устанавливает ядро компонента из вручную загруженного .tar.gz архива.
+func (m *Manager) UploadArtifact(_ context.Context, compID, engine string, r io.Reader) (cores.InstalledMeta, error) {
+	if _, err := m.validateArtifactOwner(compID, engine); err != nil {
+		return cores.InstalledMeta{}, err
+	}
+	if m.pctx.Cores == nil {
+		return cores.InstalledMeta{}, errors.New("менеджер ядер не инициализирован")
+	}
+	meta, err := m.pctx.Cores.InstallFromTarGz(engine, "manual-upload", "", "", r)
+	if err != nil {
+		return cores.InstalledMeta{}, err
+	}
+	m.emitChanged()
+	return meta, nil
+}
+
+// DeleteArtifact удаляет бинарники конкретного ядра компонента.
+func (m *Manager) DeleteArtifact(_ context.Context, compID, engine string) error {
+	if _, err := m.validateArtifactOwner(compID, engine); err != nil {
+		return err
+	}
+	if m.pctx.Cores == nil {
+		return errors.New("менеджер ядер не инициализирован")
+	}
+	if err := m.pctx.Cores.Delete(engine); err != nil {
+		return err
+	}
+	m.emitChanged()
+	return nil
+}
+
+func (m *Manager) validateArtifactOwner(compID, engine string) (Descriptor, error) {
+	m.mu.RLock()
+	mm, ok := m.mods[compID]
+	m.mu.RUnlock()
+	if !ok {
+		return Descriptor{}, ErrNotFound
+	}
+	desc := mm.mod.Descriptor()
+	if !hasArtifact(desc, engine) {
+		return Descriptor{}, fmt.Errorf("ядро %q не принадлежит компоненту %q", engine, compID)
+	}
+	return desc, nil
+}
+
+func (m *Manager) ensureManifestLoaded(ctx context.Context) error {
+	if m.pctx.Cores == nil || m.pctx.Cores.HasManifest() {
+		return nil
+	}
+	if m.pctx.Settings == nil {
+		return errors.New("настройки манифеста ядер недоступны")
+	}
+	_, err := m.pctx.Cores.RefreshManifest(ctx, m.pctx.Settings.Get().CoresManifestURL)
+	return err
+}
+
+func hasArtifact(desc Descriptor, engine string) bool {
+	for _, a := range desc.ArtifactIDs {
+		if a == engine {
+			return true
+		}
+	}
+	return false
 }
 
 // SetEnabled включает или временно отключает установленный компонент.

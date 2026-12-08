@@ -7,9 +7,18 @@ import {
 	type SystemInfo
 } from './api';
 
+export type ToastKind = 'info' | 'success' | 'error' | 'warn';
+
 export interface ToastItem {
 	id: number;
 	text: string;
+	kind: ToastKind;
+}
+
+function capitalizeFirst(raw: string): string {
+	const s = raw.trim();
+	if (!s) return s;
+	return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 export interface NavGroup {
@@ -33,6 +42,7 @@ function createAppStore() {
 	let componentsLoaded = $state(false);
 	let sseConnected = $state(false);
 	let toasts = $state<ToastItem[]>([]);
+	let coreProgress = $state<Record<string, number>>({});
 
 	let es: EventSource | null = null;
 	let toastSeq = 0;
@@ -61,12 +71,26 @@ function createAppStore() {
 		return Boolean(c && c.installed && c.enabled);
 	}
 
-	function notify(text: string) {
+	function dismissToast(id: number) {
+		toasts = toasts.filter((t) => t.id !== id);
+	}
+
+	function notify(text: string, kind: ToastKind = 'info') {
 		const id = ++toastSeq;
-		toasts = [...toasts, { id, text }];
+		const formatted = capitalizeFirst(text);
+		toasts = [...toasts, { id, text: formatted, kind }];
+		const ttl = kind === 'error' ? 5200 : 3600;
 		setTimeout(() => {
 			toasts = toasts.filter((t) => t.id !== id);
-		}, 3200);
+		}, ttl);
+	}
+
+	function notifyError(text: string) {
+		notify(text, 'error');
+	}
+
+	function notifySuccess(text: string) {
+		notify(text, 'success');
 	}
 
 	function disconnectSSE() {
@@ -108,6 +132,22 @@ function createAppStore() {
 		src.addEventListener('exit.state', () => {
 			void refreshSystemInfo();
 			void refreshComponents();
+		});
+		src.addEventListener('core.progress', (e) => {
+			try {
+				const data = JSON.parse((e as MessageEvent).data) as { engine?: string; percent?: number };
+				if (data.engine && typeof data.percent === 'number') {
+					if (data.percent >= 100) {
+						const next = { ...coreProgress };
+						delete next[data.engine];
+						coreProgress = next;
+					} else {
+						coreProgress = { ...coreProgress, [data.engine]: data.percent };
+					}
+				}
+			} catch {
+				// ignore
+			}
 		});
 		src.onerror = () => {
 			sseConnected = false;
@@ -214,6 +254,9 @@ function createAppStore() {
 		get toasts() {
 			return toasts;
 		},
+		get coreProgress() {
+			return coreProgress;
+		},
 		getComponent,
 		isComponentActive,
 		bootstrap,
@@ -223,6 +266,9 @@ function createAppStore() {
 		refreshComponents,
 		refreshCounts: refreshComponents,
 		notify,
+		notifyError,
+		notifySuccess,
+		dismissToast,
 		disconnectSSE
 	};
 }

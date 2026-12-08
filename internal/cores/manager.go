@@ -96,6 +96,12 @@ func (m *Manager) RegisterKnown(engines ...string) {
 
 func (m *Manager) Arch() string { return m.arch }
 
+func (m *Manager) HasManifest() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.manifest != nil
+}
+
 func (m *Manager) BinaryPath(engine, binName string) string {
 	return filepath.Join(m.baseDir, engine, binName)
 }

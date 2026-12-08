@@ -98,13 +98,13 @@ func (h *instanceHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 
 func (h *instanceHandlers) Start(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if inst, ok := h.mgr.Store().Get(id); ok {
-		inst.Enabled = true
-		_, _ = h.mgr.Store().Save(inst)
-	}
 	if err := h.mgr.Start(r.Context(), id); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "START_FAILED")
 		return
+	}
+	if inst, ok := h.mgr.Store().Get(id); ok {
+		inst.Enabled = true
+		_, _ = h.mgr.Store().Save(inst)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }

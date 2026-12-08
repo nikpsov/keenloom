@@ -11,12 +11,7 @@
 	const tabs = $derived([
 		{ href: '/vk-turn/clients', label: 'Клиенты', count: counts?.clients ?? null },
 		{ href: '/vk-turn/servers', label: 'Серверы', count: counts?.servers ?? null },
-		{ href: '/vk-turn/accounts', label: 'Аккаунты', count: counts?.accounts ?? null },
-		{
-			href: '/vk-turn/cores',
-			label: 'Ядра',
-			count: counts?.coreUpdates && counts.coreUpdates > 0 ? `${counts.coreUpdates} обн.` : null
-		}
+		{ href: '/vk-turn/accounts', label: 'Аккаунты', count: counts?.accounts ?? null }
 	]);
 </script>
 
@@ -27,7 +22,7 @@
 			<span class="kl-badge kl-badge-blue">MRTT + qWDTT</span>
 		</div>
 		<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">
-			Управление TURN-туннелями через VK Calls, VK Teams и MAX: клиенты, серверы раздачи, аккаунты и независимые ядра.
+			Управление TURN-туннелями через VK Calls, VK Teams и MAX: клиенты, серверы раздачи и аккаунты. Ядра управляются в «Настройки → Компоненты».
 		</p>
 	</div>
 

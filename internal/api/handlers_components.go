@@ -43,7 +43,13 @@ func (h *ComponentHandlers) Install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	view, err := h.mgr.Install(r.Context(), id)
+	var req struct {
+		Artifacts []string `json:"artifacts"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+	}
+	view, err := h.mgr.InstallWithArtifacts(r.Context(), id, req.Artifacts)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, components.ErrNotFound) {
@@ -53,6 +59,73 @@ func (h *ComponentHandlers) Install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (h *ComponentHandlers) InstallArtifact(w http.ResponseWriter, r *http.Request) {
+	if h.mgr == nil {
+		writeError(w, http.StatusServiceUnavailable, "менеджер компонентов не инициализирован", "UNAVAILABLE")
+		return
+	}
+	id := r.PathValue("id")
+	engine := r.PathValue("engine")
+	meta, err := h.mgr.InstallArtifact(r.Context(), id, engine)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, components.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "ARTIFACT_INSTALL_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (h *ComponentHandlers) UploadArtifact(w http.ResponseWriter, r *http.Request) {
+	if h.mgr == nil {
+		writeError(w, http.StatusServiceUnavailable, "менеджер компонентов не инициализирован", "UNAVAILABLE")
+		return
+	}
+	id := r.PathValue("id")
+	engine := r.PathValue("engine")
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "ожидается multipart файл .tar.gz", "BAD_UPLOAD")
+		return
+	}
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "поле file обязательно", "BAD_UPLOAD")
+		return
+	}
+	defer f.Close()
+
+	meta, err := h.mgr.UploadArtifact(r.Context(), id, engine, f)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, components.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "ARTIFACT_UPLOAD_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (h *ComponentHandlers) DeleteArtifact(w http.ResponseWriter, r *http.Request) {
+	if h.mgr == nil {
+		writeError(w, http.StatusServiceUnavailable, "менеджер компонентов не инициализирован", "UNAVAILABLE")
+		return
+	}
+	id := r.PathValue("id")
+	engine := r.PathValue("engine")
+	if err := h.mgr.DeleteArtifact(r.Context(), id, engine); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, components.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "ARTIFACT_DELETE_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
 func (h *ComponentHandlers) Uninstall(w http.ResponseWriter, r *http.Request) {

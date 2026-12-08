@@ -392,13 +392,44 @@
 		</main>
 	</div>
 
-	<div class="fixed right-5 bottom-5 z-50 flex flex-col gap-2 pointer-events-none" aria-live="polite">
+	<div class="fixed right-5 bottom-5 z-50 flex flex-col gap-2.5 pointer-events-none max-w-[calc(100vw-2.5rem)]" aria-live="polite">
 		{#each app.toasts as t (t.id)}
+			{@const isErr = t.kind === 'error'}
+			{@const isOk = t.kind === 'success'}
+			{@const isWarn = t.kind === 'warn'}
 			<div
-				class="pointer-events-auto px-3.5 py-2.5 rounded-md text-[13px] font-medium"
-				style="background: var(--surface-2); color: var(--text); border: 1px solid var(--accent-border); border-left: 3px solid var(--accent); box-shadow: var(--shadow-md);"
+				class="pointer-events-auto flex items-start gap-3 px-4 py-3.5 rounded-lg text-[14px] font-medium leading-snug min-w-[280px] max-w-[440px]"
+				style="background: {isErr ? 'color-mix(in srgb, var(--err) 14%, var(--surface-2))' : isOk ? 'color-mix(in srgb, var(--ok) 12%, var(--surface-2))' : isWarn ? 'color-mix(in srgb, var(--warn) 12%, var(--surface-2))' : 'var(--surface-2)'}; color: var(--text); border: 1px solid {isErr ? 'color-mix(in srgb, var(--err) 45%, transparent)' : isOk ? 'color-mix(in srgb, var(--ok) 45%, transparent)' : isWarn ? 'color-mix(in srgb, var(--warn) 45%, transparent)' : 'var(--accent-border)'}; border-left: 4px solid {isErr ? 'var(--err)' : isOk ? 'var(--ok)' : isWarn ? 'var(--warn)' : 'var(--accent)'}; box-shadow: var(--shadow-md);"
 			>
-				{t.text}
+				<span class="mt-0.5 flex-none" style="color: {isErr ? 'var(--err)' : isOk ? 'var(--ok)' : isWarn ? 'var(--warn)' : 'var(--accent)'};">
+					{#if isErr}
+						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<circle cx="12" cy="12" r="10" />
+							<line x1="12" y1="8" x2="12" y2="12" />
+							<line x1="12" y1="16" x2="12.01" y2="16" />
+						</svg>
+					{:else if isOk}
+						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+							<polyline points="22 4 12 14.01 9 11.01" />
+						</svg>
+					{:else}
+						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<circle cx="12" cy="12" r="10" />
+							<line x1="12" y1="16" x2="12" y2="12" />
+							<line x1="12" y1="8" x2="12.01" y2="8" />
+						</svg>
+					{/if}
+				</span>
+				<span class="flex-1 break-words">{t.text}</span>
+				<button
+					type="button"
+					class="ml-1 opacity-60 hover:opacity-100 cursor-pointer border-0 bg-transparent p-0 text-inherit leading-none text-[16px]"
+					aria-label="Закрыть уведомление"
+					onclick={() => app.dismissToast(t.id)}
+				>
+					×
+				</button>
 			</div>
 		{/each}
 	</div>

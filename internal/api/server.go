@@ -58,6 +58,9 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("POST /api/components/{id}/uninstall", compH.Uninstall)
 	protected.HandleFunc("POST /api/components/{id}/enable", compH.Enable)
 	protected.HandleFunc("POST /api/components/{id}/disable", compH.Disable)
+	protected.HandleFunc("POST /api/components/{id}/artifacts/{engine}/install", compH.InstallArtifact)
+	protected.HandleFunc("POST /api/components/{id}/artifacts/{engine}/upload", compH.UploadArtifact)
+	protected.HandleFunc("DELETE /api/components/{id}/artifacts/{engine}", compH.DeleteArtifact)
 	protected.Handle("GET /api/events", sse)
 
 	if cfg.Components != nil {

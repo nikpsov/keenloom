@@ -20,7 +20,11 @@
 	let tabButtons = $state<(HTMLButtonElement | null)[]>([]);
 
 	let busyCompId = $state<string | null>(null);
+	let busyArtifactKey = $state<string | null>(null);
 	let refreshingComps = $state(false);
+	let autoRefreshedManifest = $state(false);
+	let installWizardId = $state<string | null>(null);
+	let selectedArtifacts = $state<Record<string, boolean>>({});
 	let confirmUninstallId = $state<string | null>(null);
 	let uninstallPurgeData = $state(false);
 
@@ -82,6 +86,9 @@
 		if (id === 'updates' && branches.length === 0 && !loadingBranches) {
 			void loadBranches();
 		}
+		if (id === 'components') {
+			void ensureComponentsManifest();
+		}
 	}
 
 	function onTabKeydown(e: KeyboardEvent, idx: number) {
@@ -132,8 +139,30 @@
 		}
 		selectedBranch = app.settings?.updateBranch || 'main';
 		void loadBranches();
-		void app.refreshComponents();
+		void app.refreshComponents().then(() => {
+			if (activeTab === 'components') {
+				void ensureComponentsManifest();
+			}
+		});
 	});
+
+	async function ensureComponentsManifest() {
+		if (autoRefreshedManifest || refreshingComps) return;
+		const hasLatest = app.components.some((c) => c.cores?.some((k) => Boolean(k.latestVersion)));
+		if (hasLatest) {
+			autoRefreshedManifest = true;
+			return;
+		}
+		autoRefreshedManifest = true;
+		refreshingComps = true;
+		try {
+			app.components = await api.refreshComponents();
+		} catch {
+			// silent background check on first open
+		} finally {
+			refreshingComps = false;
+		}
+	}
 
 	function categoryLabel(cat: string): string {
 		switch (cat) {
@@ -150,24 +179,96 @@
 		refreshingComps = true;
 		try {
 			app.components = await api.refreshComponents();
-			app.notify('Каталог компонентов и манифест ядер обновлён');
+			app.notifySuccess('Список версий ядер обновлён');
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Не удалось обновить каталог компонентов');
+			app.notifyError(err instanceof APIError ? err.message : 'Не удалось проверить обновления ядер');
 		} finally {
 			refreshingComps = false;
 		}
 	}
 
-	async function installComp(comp: ComponentInfo) {
+	function openInstallWizard(comp: ComponentInfo) {
+		if (!comp.cores || comp.cores.length === 0) {
+			void installComp(comp, []);
+			return;
+		}
+		const sel: Record<string, boolean> = {};
+		for (const core of comp.cores) {
+			sel[core.engine] = true;
+		}
+		selectedArtifacts = sel;
+		installWizardId = comp.id;
+		void ensureComponentsManifest();
+	}
+
+	async function installComp(comp: ComponentInfo, artifacts?: string[]) {
 		busyCompId = comp.id;
 		try {
-			await api.installComponent(comp.id);
+			await api.installComponent(comp.id, artifacts);
 			await app.refreshComponents();
-			app.notify(`Компонент «${comp.name}» установлен`);
+			installWizardId = null;
+			app.notifySuccess(`Компонент «${comp.name}» установлен`);
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка установки компонента');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка установки компонента');
 		} finally {
 			busyCompId = null;
+		}
+	}
+
+	async function installArtifact(comp: ComponentInfo, engine: string) {
+		const key = `${comp.id}:${engine}`;
+		busyArtifactKey = key;
+		try {
+			await api.installComponentArtifact(comp.id, engine);
+			await app.refreshComponents();
+			app.notifySuccess(`Ядро ${engine.toUpperCase()} установлено`);
+		} catch (err) {
+			app.notifyError(err instanceof APIError ? err.message : `Ошибка установки ядра ${engine}`);
+		} finally {
+			busyArtifactKey = null;
+		}
+	}
+
+	async function uploadArtifact(comp: ComponentInfo, engine: string, e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		const key = `${comp.id}:${engine}`;
+		busyArtifactKey = key;
+		try {
+			const fd = new FormData();
+			fd.append('file', file);
+			const res = await fetch(
+				`/api/components/${encodeURIComponent(comp.id)}/artifacts/${encodeURIComponent(engine)}/upload`,
+				{
+					method: 'POST',
+					credentials: 'same-origin',
+					body: fd
+				}
+			);
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+			await app.refreshComponents();
+			app.notifySuccess(`Архив ядра ${engine.toUpperCase()} загружен и распакован`);
+		} catch (err) {
+			app.notifyError(err instanceof Error ? err.message : 'Ошибка загрузки архива ядра');
+		} finally {
+			busyArtifactKey = null;
+			input.value = '';
+		}
+	}
+
+	async function deleteArtifact(comp: ComponentInfo, engine: string) {
+		const key = `${comp.id}:${engine}`;
+		busyArtifactKey = key;
+		try {
+			await api.deleteComponentArtifact(comp.id, engine);
+			await app.refreshComponents();
+			app.notify(`Ядро ${engine.toUpperCase()} удалено`);
+		} catch (err) {
+			app.notifyError(err instanceof APIError ? err.message : `Ошибка удаления ядра ${engine}`);
+		} finally {
+			busyArtifactKey = null;
 		}
 	}
 
@@ -179,11 +280,11 @@
 				app.notify(`Компонент «${comp.name}» отключён`);
 			} else {
 				await api.enableComponent(comp.id);
-				app.notify(`Компонент «${comp.name}» включён`);
+				app.notifySuccess(`Компонент «${comp.name}» включён`);
 			}
 			await app.refreshComponents();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка переключения компонента');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка переключения компонента');
 		} finally {
 			busyCompId = null;
 		}
@@ -198,7 +299,7 @@
 			uninstallPurgeData = false;
 			app.notify(`Компонент «${comp.name}» удалён`);
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка удаления компонента');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка удаления компонента');
 		} finally {
 			busyCompId = null;
 		}
@@ -241,7 +342,7 @@
 		} catch (err) {
 			updInfo = null;
 			updErr = err instanceof APIError ? err.message : 'Ошибка проверки обновлений';
-			app.notify(updErr);
+			app.notifyError(updErr);
 		} finally {
 			checkingUpd = false;
 		}
@@ -304,7 +405,7 @@
 			updStage = '';
 			applyingUpd = false;
 			updErr = err instanceof APIError ? err.message : 'Ошибка обновления';
-			app.notify(updErr);
+			app.notifyError(updErr);
 		}
 	}
 
@@ -316,7 +417,7 @@
 			setTimeout(() => location.reload(), 3500);
 		} catch (err) {
 			restartingSvc = false;
-			app.notify(err instanceof APIError ? err.message : 'Не удалось перезапустить службу');
+			app.notifyError(err instanceof APIError ? err.message : 'Не удалось перезапустить службу');
 		}
 	}
 
@@ -508,15 +609,21 @@
 						<div>
 							<div class="font-semibold text-[16px]">Компоненты KeenLoom</div>
 							<div class="text-[13px] mt-0.5" style="color: var(--text-muted);">
-								Устанавливайте только нужные инструменты. Неустановленные компоненты скрыты из меню и не расходуют ресурсы роутера.
+								Устанавливайте только нужные инструменты и их ядра. Неустановленные компоненты скрыты из меню и не расходуют ресурсы роутера.
 							</div>
 						</div>
-						<button type="button" class="kl-btn kl-btn-sm" disabled={refreshingComps} onclick={refreshComponentsCatalog}>
-							{refreshingComps ? 'Проверка…' : 'Проверить манифест ядер'}
+						<button
+							type="button"
+							class="kl-btn kl-btn-sm"
+							title="Загружает актуальные версии ядер с GitHub"
+							disabled={refreshingComps}
+							onclick={refreshComponentsCatalog}
+						>
+							{refreshingComps ? 'Проверка…' : 'Проверить обновления'}
 						</button>
 					</div>
 
-					<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+					<div class="grid grid-cols-1 gap-4">
 						{#each app.components as comp (comp.id)}
 							{@const busy = busyCompId === comp.id}
 							<article class="kl-card overflow-hidden flex flex-col justify-between">
@@ -528,6 +635,9 @@
 												<span class="kl-badge kl-badge-blue">{comp.badge}</span>
 											{/if}
 											<span class="kl-badge">{categoryLabel(comp.category)}</span>
+											{#if comp.requiresOsMajor}
+												<span class="kl-badge mono">KeeneticOS {comp.requiresOsMajor}.x+</span>
+											{/if}
 										</div>
 										<span
 											class="kl-badge"
@@ -549,26 +659,154 @@
 
 									<p class="text-[13px] m-0" style="color: var(--text-muted);">{comp.description}</p>
 
-									<div class="flex items-center gap-2 flex-wrap text-[12px]" style="color: var(--text-faint);">
-										{#if comp.requiresOsMajor}
-											<span class="mono">KeeneticOS {comp.requiresOsMajor}.x+</span>
-										{/if}
-										{#if comp.cores && comp.cores.length > 0}
-											<span>·</span>
-											<span>
-												Ядра:
-												{#each comp.cores as core, idx (core.engine)}
-													<span class="mono" style="color: {core.installed ? 'var(--text)' : 'var(--text-faint)'};">
-														{core.engine}{core.installed ? ` (${core.version || 'ok'})` : ''}{idx < comp.cores.length - 1 ? ', ' : ''}
-													</span>
-												{/each}
-											</span>
-										{/if}
-									</div>
-
 									{#if comp.lastError}
 										<div class="text-[12px] px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
 											{comp.lastError}
+										</div>
+									{/if}
+
+									{#if !comp.installed && installWizardId === comp.id && comp.cores && comp.cores.length > 0}
+										<div class="p-3.5 rounded-md border flex flex-col gap-2.5" style="background: var(--surface-2); border-color: var(--border);">
+											<div class="text-[13px] font-semibold">Выберите ядра для установки вместе с «{comp.name}»</div>
+											<div class="text-[12px]" style="color: var(--text-muted);">
+												Можно установить только нужное ядро сейчас, а остальные добавить позже.
+											</div>
+											<div class="flex flex-col gap-2 mt-0.5">
+												{#each comp.cores as core (core.engine)}
+													<label class="flex items-center justify-between gap-3 p-2 rounded border text-[13px] cursor-pointer" style="border-color: var(--border); background: var(--surface-1);">
+														<span class="flex items-center gap-2">
+															<input
+																type="checkbox"
+																checked={Boolean(selectedArtifacts[core.engine])}
+																disabled={busy || core.requiresKeenloomUpdate}
+																onchange={(e) => {
+																	selectedArtifacts = {
+																		...selectedArtifacts,
+																		[core.engine]: (e.currentTarget as HTMLInputElement).checked
+																	};
+																}}
+															/>
+															<strong class="uppercase">{core.engine}</strong>
+															{#if core.latestVersion}
+																<span class="mono text-[12px]" style="color: var(--text-muted);">{core.latestVersion}</span>
+															{/if}
+														</span>
+														<span class="mono text-[12px]" style="color: var(--text-faint);">
+															{core.sizeBytes ? formatSize(core.sizeBytes) : core.arch}
+														</span>
+													</label>
+													{#if app.coreProgress[core.engine] !== undefined}
+														<div class="w-full h-1.5 rounded-full overflow-hidden" style="background: var(--bg-input);">
+															<div class="h-full transition-all duration-200" style="width: {app.coreProgress[core.engine]}%; background: var(--accent);"></div>
+														</div>
+													{/if}
+												{/each}
+											</div>
+											<div class="flex items-center gap-2 mt-1 flex-wrap">
+												<button
+													type="button"
+													class="kl-btn kl-btn-sm kl-btn-primary"
+													disabled={busy}
+													onclick={() => {
+														const chosen = Object.entries(selectedArtifacts)
+															.filter(([, checked]) => checked)
+															.map(([eng]) => eng);
+														void installComp(comp, chosen);
+													}}
+												>
+													{busy ? 'Установка…' : 'Установить'}
+												</button>
+												<button
+													type="button"
+													class="kl-btn kl-btn-sm"
+													disabled={busy}
+													onclick={() => (installWizardId = null)}
+												>
+													Отмена
+												</button>
+											</div>
+										</div>
+									{/if}
+
+									{#if comp.installed && comp.cores && comp.cores.length > 0}
+										<div class="pt-3 border-t flex flex-col gap-2" style="border-color: var(--border);">
+											<div class="text-[12px] font-semibold uppercase tracking-wider" style="color: var(--text-faint);">
+												Ядра компонента
+											</div>
+											<div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+												{#each comp.cores as core (core.engine)}
+													{@const artKey = `${comp.id}:${core.engine}`}
+													{@const artBusy = busyArtifactKey === artKey}
+													{@const pct = app.coreProgress[core.engine]}
+													<div class="p-3 rounded-md border flex flex-col gap-2" style="background: var(--surface-2); border-color: var(--border);">
+														<div class="flex items-center justify-between gap-2 flex-wrap">
+															<div class="flex items-center gap-2">
+																<strong class="uppercase text-[14px]">{core.engine}</strong>
+																<span
+																	class="kl-badge"
+																	class:kl-badge-warn={core.updateAvailable || core.requiresKeenloomUpdate}
+																	class:kl-badge-ok={!core.updateAvailable && !core.requiresKeenloomUpdate && core.installed}
+																>
+																	{#if core.requiresKeenloomUpdate}
+																		Нужен Keenloom ≥ {core.minKeenloomVersion}
+																	{:else if core.updateAvailable}
+																		Обновление {core.latestVersion}
+																	{:else if core.installed}
+																		{core.version || 'Установлено'}
+																	{:else}
+																		Не установлено
+																	{/if}
+																</span>
+															</div>
+															<span class="mono text-[11px]" style="color: var(--text-faint);">
+																{core.sizeBytes ? formatSize(core.sizeBytes) : core.arch}
+															</span>
+														</div>
+
+														{#if pct !== undefined}
+															<div class="flex flex-col gap-1">
+																<div class="w-full h-1.5 rounded-full overflow-hidden" style="background: var(--bg-input);">
+																	<div class="h-full transition-all duration-200" style="width: {pct}%; background: var(--accent);"></div>
+																</div>
+																<div class="text-[11px] mono" style="color: var(--text-muted);">Загрузка: {pct}%</div>
+															</div>
+														{/if}
+
+														<div class="flex items-center gap-1.5 flex-wrap mt-0.5">
+															<button
+																type="button"
+																class="kl-btn kl-btn-sm {!core.installed || core.updateAvailable ? 'kl-btn-primary' : ''}"
+																disabled={artBusy || core.requiresKeenloomUpdate}
+																onclick={() => installArtifact(comp, core.engine)}
+															>
+																{#if artBusy}
+																	Установка…
+																{:else if !core.installed}
+																	Установить
+																{:else if core.updateAvailable}
+																	Обновить
+																{:else}
+																	Переустановить
+																{/if}
+															</button>
+															<label class="kl-btn kl-btn-sm">
+																.tar.gz
+																<input type="file" accept=".tar.gz,.tgz" class="hidden" disabled={artBusy} onchange={(e) => uploadArtifact(comp, core.engine, e)} />
+															</label>
+															{#if core.installed}
+																<button
+																	type="button"
+																	class="kl-btn kl-btn-sm kl-btn-danger"
+																	disabled={artBusy}
+																	onclick={() => deleteArtifact(comp, core.engine)}
+																>
+																	Удалить
+																</button>
+															{/if}
+														</div>
+													</div>
+												{/each}
+											</div>
 										</div>
 									{/if}
 
@@ -609,14 +847,16 @@
 
 								<div class="px-4 py-3 border-t flex items-center justify-between flex-wrap gap-2" style="background: color-mix(in srgb, var(--surface-2) 55%, transparent); border-color: var(--border);">
 									{#if !comp.installed}
-										<button
-											type="button"
-											class="kl-btn kl-btn-sm kl-btn-primary"
-											disabled={busy}
-											onclick={() => installComp(comp)}
-										>
-											{busy ? 'Установка…' : 'Установить'}
-										</button>
+										{#if installWizardId !== comp.id}
+											<button
+												type="button"
+												class="kl-btn kl-btn-sm kl-btn-primary"
+												disabled={busy}
+												onclick={() => openInstallWizard(comp)}
+											>
+												{busy ? 'Установка…' : 'Установить'}
+											</button>
+										{/if}
 									{:else}
 										<div class="flex items-center gap-2 flex-wrap">
 											{#if comp.enabled && comp.nav}

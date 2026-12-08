@@ -40,7 +40,7 @@
 			accounts = await api.listAccounts();
 			void app.refreshCounts();
 		} catch (e) {
-			app.notify(e instanceof APIError ? e.message : 'Ошибка загрузки аккаунтов');
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки аккаунтов');
 		} finally {
 			loading = false;
 		}
@@ -232,7 +232,7 @@
 				const pending = loginPending;
 				loginPending = null;
 				if (msg.error) {
-					if (msg.error !== 'cancelled') app.notify(String(msg.error));
+					if (msg.error !== 'cancelled') app.notifyError(String(msg.error));
 					return;
 				}
 				try {
@@ -243,7 +243,7 @@
 					app.notify(`Аккаунт ${saved.id} сохранён (${saved.status === 'ok' ? 'TURN OK' : saved.lastError || saved.status})`);
 					await load();
 				} catch (err) {
-					app.notify(err instanceof APIError ? err.message : 'Ошибка импорта аккаунта');
+					app.notifyError(err instanceof APIError ? err.message : 'Ошибка импорта аккаунта');
 				}
 			}
 		};
@@ -285,10 +285,10 @@
 		checkingId = id;
 		try {
 			const res = await api.checkAccount(id);
-			app.notify(res.ok ? `${id}: TURN получен` : `${id}: ${res.error}`);
+			app.notify(res.ok ? `${id}: TURN получен` : `${id}: ${res.error}`, res.ok ? 'success' : 'error');
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка проверки');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка проверки');
 		} finally {
 			checkingId = null;
 		}
@@ -300,7 +300,7 @@
 			app.notify(`Аккаунт ${id} удалён`);
 			await load();
 		} catch (err) {
-			app.notify(err instanceof APIError ? err.message : 'Ошибка удаления');
+			app.notifyError(err instanceof APIError ? err.message : 'Ошибка удаления');
 		}
 	}
 
