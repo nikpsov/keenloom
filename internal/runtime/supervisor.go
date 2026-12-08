@@ -123,20 +123,6 @@ func (p *ManagedProcess) wait(cmd *exec.Cmd) {
 	}
 }
 
-func (p *ManagedProcess) WriteStdin(line string) error {
-	p.mu.Lock()
-	stdin := p.stdin
-	p.mu.Unlock()
-	if stdin == nil {
-		return io.ErrClosedPipe
-	}
-	if !strings.HasSuffix(line, "\n") {
-		line += "\n"
-	}
-	_, err := io.WriteString(stdin, line)
-	return err
-}
-
 func (p *ManagedProcess) SignalTerminate() error {
 	p.mu.Lock()
 	cmd := p.cmd

@@ -79,7 +79,7 @@
 			accounts = accs;
 			policies = pols.policies;
 			if (!selectedAccId && accounts.length > 0) selectedAccId = accounts[0].id;
-			void app.refreshCounts();
+			void app.refreshComponents();
 		} catch (e) {
 			app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки клиентов');
 		} finally {

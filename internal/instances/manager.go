@@ -431,6 +431,10 @@ func (m *Manager) UserLink(id, uid string) (string, error) {
 }
 
 func (m *Manager) Start(ctx context.Context, id string) error {
+	return m.startWithBackoff(ctx, id, nil)
+}
+
+func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBackoff *runtime.Backoff) error {
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return ErrNotFound
@@ -609,18 +613,66 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 				}
 			}
 		}
-		cur.status = engines.RuntimeStatus{
-			ID:        id,
-			State:     "error",
-			PID:       0,
-			LastError: errMsg,
+
+		stored, exists := m.store.Get(id)
+		willRestart := exists && stored.Enabled
+		var (
+			delay  time.Duration
+			stopCh chan struct{}
+			bo     *runtime.Backoff
+		)
+		if willRestart {
+			bo = cur.backoff
+			delay = bo.Next()
+			stopCh = cur.stopCh
+			cur.status = engines.RuntimeStatus{
+				ID:        id,
+				State:     "degraded",
+				PID:       0,
+				LastError: fmt.Sprintf("%s (перезапуск через %s)", errMsg, delay),
+			}
+		} else {
+			cur.status = engines.RuntimeStatus{
+				ID:        id,
+				State:     "error",
+				PID:       0,
+				LastError: errMsg,
+			}
 		}
 		stCopy := cur.status
 		m.mu.Unlock()
+
 		if m.exits != nil {
 			m.exits.Remove(id)
 		}
 		m.emitState(stCopy)
+
+		if willRestart {
+			msg := fmt.Sprintf("[watchdog] %s: %s — перезапуск через %s", id, errMsg, delay)
+			log.Print(msg)
+			ringLog.Append(msg)
+			go func() {
+				timer := time.NewTimer(delay)
+				defer timer.Stop()
+				select {
+				case <-stopCh:
+					return
+				case <-timer.C:
+				}
+				m.mu.Lock()
+				stillCurrent := m.running[id] == cur
+				m.mu.Unlock()
+				if !stillCurrent {
+					return
+				}
+				if s, ok := m.store.Get(id); !ok || !s.Enabled {
+					return
+				}
+				if rerr := m.startWithBackoff(context.Background(), id, bo); rerr != nil {
+					log.Printf("[watchdog] restart %s failed: %v", id, rerr)
+				}
+			}()
+		}
 	}
 
 	proc = runtime.NewManagedProcess(*spec, ringLog)
@@ -632,6 +684,12 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		return err
 	}
 
+	bo := existingBackoff
+	if bo == nil {
+		bo = runtime.NewBackoff()
+	}
+	bo.MarkStarted()
+
 	initState := "connecting"
 	if inst.Role == engines.RoleServer {
 		initState = "up"
@@ -640,7 +698,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		proc:      proc,
 		fdServer:  fdSrv,
 		ringLog:   ringLog,
-		backoff:   runtime.NewBackoff(),
+		backoff:   bo,
 		startedAt: time.Now(),
 		status:    engines.RuntimeStatus{ID: id, State: initState, PID: proc.PID()},
 		fwRule:    fwRule,
@@ -662,6 +720,7 @@ func (m *Manager) Stop(ctx context.Context, id string) {
 	entry, ok := m.running[id]
 	if ok {
 		delete(m.running, id)
+		close(entry.stopCh)
 	}
 	m.mu.Unlock()
 

@@ -264,7 +264,6 @@ function createAppStore() {
 		logout,
 		refreshSystemInfo,
 		refreshComponents,
-		refreshCounts: refreshComponents,
 		notify,
 		notifyError,
 		notifySuccess,

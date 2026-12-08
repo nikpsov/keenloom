@@ -89,11 +89,6 @@ type AccountWithSecret struct {
 	Secret accounts.AccountSecret
 }
 
-type ServerNetInfo struct {
-	ExternalHost string
-	StateDir     string
-}
-
 type BinaryLookup func(engine, binName string) string
 
 type TurnFetcher func(ctx context.Context, accountID string, bypassCache bool) (u, p string, urls []string, err error)

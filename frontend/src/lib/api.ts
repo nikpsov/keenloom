@@ -210,7 +210,6 @@ export interface Settings {
 	listenPort: number;
 	feedUrl: string;
 	coresManifestUrl: string;
-	updateViaExit: string;
 	updateBranch?: string;
 	githubRepo?: string;
 }

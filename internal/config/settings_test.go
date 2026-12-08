@@ -25,12 +25,11 @@ func TestSettingsStoreLifecycle(t *testing.T) {
 	updated, err := st.Update(func(s *Settings) {
 		s.ListenPort = 2299
 		s.FeedURL = "http://mirror.local/keenloom/"
-		s.UpdateViaExit = "mrtt-c1"
 	})
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if updated.ListenPort != 2299 || updated.FeedURL != "http://mirror.local/keenloom" || updated.UpdateViaExit != "mrtt-c1" {
+	if updated.ListenPort != 2299 || updated.FeedURL != "http://mirror.local/keenloom" {
 		t.Fatalf("unexpected updated settings: %+v", updated)
 	}
 

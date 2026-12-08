@@ -3,6 +3,7 @@ package ndms
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,16 +95,26 @@ func TestOpkgTunAllocateAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllocateFree: %v", err)
 	}
-	// OpkgTun0,1 в NDMS; opkgtun2 занят процессом -> должен выдать OpkgTun3!
-	if free != "OpkgTun3" {
-		t.Fatalf("expected OpkgTun3, got %s", free)
+	// Приоритет отдаётся диапазону 5..maxIdx, чтобы не пересекаться со сторонними скриптами на OpkgTun0..4.
+	if free != "OpkgTun5" {
+		t.Fatalf("expected OpkgTun5, got %s", free)
 	}
 
 	if err := mgr.EnsureCreated(context.Background(), free); err != nil {
 		t.Fatalf("EnsureCreated: %v", err)
 	}
-	if _, ok := ifaces["OpkgTun3"]; !ok {
-		t.Fatalf("expected OpkgTun3 created by EnsureCreated")
+	if _, ok := ifaces["OpkgTun5"]; !ok {
+		t.Fatalf("expected OpkgTun5 created by EnsureCreated")
+	}
+
+	// Если 5..16 заняты, должен сработать fallback на первый свободный в 0..4 (OpkgTun3, т.к. 0,1 в NDMS и 2 held).
+	reserved := map[string]bool{}
+	for i := 5; i <= 16; i++ {
+		reserved[fmt.Sprintf("OpkgTun%d", i)] = true
+	}
+	fallback, err := mgr.AllocateFree(context.Background(), "mipsel-3.4", reserved)
+	if err != nil || fallback != "OpkgTun3" {
+		t.Fatalf("expected fallback OpkgTun3, got %q (err=%v)", fallback, err)
 	}
 
 	err = mgr.EnsureUp(context.Background(), OpkgTunSpec{
@@ -134,11 +145,11 @@ func TestOpkgTunAllocateAndLifecycle(t *testing.T) {
 		t.Fatalf("EnsureUp hidden: %v", err)
 	}
 
-	if err := mgr.SafeDelete(context.Background(), "OpkgTun3"); err != nil {
+	if err := mgr.SafeDelete(context.Background(), "OpkgTun5"); err != nil {
 		t.Fatalf("SafeDelete: %v", err)
 	}
-	if _, ok := ifaces["OpkgTun3"]; ok {
-		t.Fatalf("expected OpkgTun3 deleted")
+	if _, ok := ifaces["OpkgTun5"]; ok {
+		t.Fatalf("expected OpkgTun5 deleted")
 	}
 }
 

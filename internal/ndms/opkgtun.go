@@ -74,24 +74,42 @@ func (m *OpkgTunManager) ListInterfaces(ctx context.Context) (map[string]map[str
 	return res, nil
 }
 
+// PreferredOpkgTunStart — начальный индекс для выделения OpkgTun,
+// чтобы оставить 0..4 сторонним скриптам с жёстко зашитыми именами (например awg-manager).
+const PreferredOpkgTunStart = 5
+
 // AllocateFree выбирает первый свободный OpkgTunN, не занятый ни в NDMS, ни другим процессом.
+// Сначала ищет в диапазоне 5..maxIdx, при исчерпании — откатывается к 0..4.
 func (m *OpkgTunManager) AllocateFree(ctx context.Context, arch string, extraReserved map[string]bool) (string, error) {
 	ifaces, err := m.ListInterfaces(ctx)
 	if err != nil {
 		return "", err
 	}
 	maxIdx := MaxOpkgTunIndex(arch)
-	for i := 0; i <= maxIdx; i++ {
-		name := fmt.Sprintf("OpkgTun%d", i)
-		if _, exists := ifaces[name]; exists {
-			continue
+	tryRange := func(from, to int) (string, bool) {
+		for i := from; i <= to; i++ {
+			name := fmt.Sprintf("OpkgTun%d", i)
+			if _, exists := ifaces[name]; exists {
+				continue
+			}
+			if extraReserved[name] {
+				continue
+			}
+			if m.isHeldFunc != nil && m.isHeldFunc(OpkgTunKernelName(name)) {
+				continue
+			}
+			return name, true
 		}
-		if extraReserved[name] {
-			continue
+		return "", false
+	}
+	if start := PreferredOpkgTunStart; start <= maxIdx {
+		if name, ok := tryRange(start, maxIdx); ok {
+			return name, nil
 		}
-		if m.isHeldFunc != nil && m.isHeldFunc(OpkgTunKernelName(name)) {
-			continue
+		if name, ok := tryRange(0, start-1); ok {
+			return name, nil
 		}
+	} else if name, ok := tryRange(0, maxIdx); ok {
 		return name, nil
 	}
 	return "", fmt.Errorf("нет свободных слотов OpkgTun (лимит 0..%d)", maxIdx)

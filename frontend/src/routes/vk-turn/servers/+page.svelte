@@ -112,7 +112,7 @@
 					logState = cur.runtime.state;
 				}
 			}
-			void app.refreshCounts();
+			void app.refreshComponents();
 		} catch (e) {
 			app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки серверов');
 		} finally {

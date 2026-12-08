@@ -38,7 +38,7 @@
 		loading = true;
 		try {
 			accounts = await api.listAccounts();
-			void app.refreshCounts();
+			void app.refreshComponents();
 		} catch (e) {
 			app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки аккаунтов');
 		} finally {

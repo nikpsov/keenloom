@@ -272,7 +272,6 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		ListenPort       *int    `json:"listenPort"`
 		FeedURL          *string `json:"feedUrl"`
 		CoresManifestURL *string `json:"coresManifestUrl"`
-		UpdateViaExit    *string `json:"updateViaExit"`
 		UpdateBranch     *string `json:"updateBranch"`
 		GitHubRepo       *string `json:"githubRepo"`
 	}
@@ -291,9 +290,6 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.CoresManifestURL != nil {
 			s.CoresManifestURL = *patch.CoresManifestURL
-		}
-		if patch.UpdateViaExit != nil {
-			s.UpdateViaExit = *patch.UpdateViaExit
 		}
 		if patch.UpdateBranch != nil {
 			s.UpdateBranch = *patch.UpdateBranch

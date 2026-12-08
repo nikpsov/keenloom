@@ -22,7 +22,6 @@ type Settings struct {
 	ListenPort       int    `json:"listenPort"`
 	FeedURL          string `json:"feedUrl"`
 	CoresManifestURL string `json:"coresManifestUrl"`
-	UpdateViaExit    string `json:"updateViaExit"`          // "" = прямой WAN, иначе ID клиента
 	UpdateBranch     string `json:"updateBranch,omitempty"` // "" или "main" = стабильный feed, иначе ветка GitHub
 	GitHubRepo       string `json:"githubRepo,omitempty"`   // "owner/repo" для списка веток и сборок
 }
@@ -32,7 +31,6 @@ func DefaultSettings() Settings {
 		ListenPort:       DefaultListenPort,
 		FeedURL:          DefaultFeedURL,
 		CoresManifestURL: DefaultCoresManifestURL,
-		UpdateViaExit:    "",
 		UpdateBranch:     "",
 		GitHubRepo:       DefaultGitHubRepo,
 	}
@@ -127,7 +125,6 @@ func (s *SettingsStore) Update(fn func(*Settings)) (Settings, error) {
 	fn(&next)
 	next.FeedURL = strings.TrimRight(strings.TrimSpace(next.FeedURL), "/")
 	next.CoresManifestURL = strings.TrimSpace(next.CoresManifestURL)
-	next.UpdateViaExit = strings.TrimSpace(next.UpdateViaExit)
 	next.UpdateBranch = strings.TrimSpace(next.UpdateBranch)
 	next.GitHubRepo = strings.TrimSpace(next.GitHubRepo)
 	if next.GitHubRepo == "" {

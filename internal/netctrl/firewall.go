@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	DefaultNetfilterHook = "/opt/etc/ndm/netfilter.d/65-keenloom.sh"
+	DefaultNetfilterHook = "/opt/etc/ndm/netfilter.d/85-keenloom.sh"
+	legacyNetfilterHook  = "/opt/etc/ndm/netfilter.d/65-keenloom.sh"
 	DefaultNetfilterLock = "/var/run/keenloom/netfilter.lock"
 )
 
@@ -176,10 +177,13 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 	return b.String()
 }
 
-// ApplyNetfilterHook записывает 65-keenloom.sh и запускает его с 3 ретраями на xtables lock.
+// ApplyNetfilterHook записывает 85-keenloom.sh и запускает его с 3 ретраями на xtables lock.
 func ApplyNetfilterHook(hookPath, lockFile string, rules []ServerFirewallRule) error {
 	if hookPath == "" {
 		hookPath = DefaultNetfilterHook
+	}
+	if hookPath == DefaultNetfilterHook {
+		_ = os.Remove(legacyNetfilterHook)
 	}
 	script := RenderNetfilterHook(rules, lockFile)
 	if err := config.WriteFileAtomic(hookPath, []byte(script), 0o755); err != nil {
