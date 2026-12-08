@@ -72,7 +72,25 @@ func NewManager(baseDir, arch, pubKeyB64 string, httpClient *http.Client) *Manag
 		arch:       arch,
 		pubKeyB64:  pubKeyB64,
 		httpClient: httpClient,
-		known:      []string{"mrtt", "qwdtt"},
+		known:      []string{},
+	}
+}
+
+// RegisterKnown добавляет имена движков (артефактов), которыми управляют зарегистрированные модули.
+func (m *Manager) RegisterKnown(engines ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := make(map[string]bool, len(m.known))
+	for _, k := range m.known {
+		seen[k] = true
+	}
+	for _, eng := range engines {
+		eng = strings.TrimSpace(eng)
+		if eng == "" || seen[eng] {
+			continue
+		}
+		seen[eng] = true
+		m.known = append(m.known, eng)
 	}
 }
 
@@ -115,11 +133,18 @@ func (m *Manager) RefreshManifest(ctx context.Context, manifestURL string) (Mani
 
 func (m *Manager) ListStatus() []CoreStatus {
 	m.mu.RLock()
+	known := append([]string(nil), m.known...)
+	m.mu.RUnlock()
+	return m.ListStatusFor(known)
+}
+
+func (m *Manager) ListStatusFor(engines []string) []CoreStatus {
+	m.mu.RLock()
 	manifest := m.manifest
 	m.mu.RUnlock()
 
-	out := make([]CoreStatus, 0, len(m.known))
-	for _, eng := range m.known {
+	out := make([]CoreStatus, 0, len(engines))
+	for _, eng := range engines {
 		st := CoreStatus{Engine: eng, Arch: m.arch}
 		if meta, err := m.readInstalledMeta(eng); err == nil {
 			st.Installed = true

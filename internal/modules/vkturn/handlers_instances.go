@@ -1,4 +1,4 @@
-package api
+package vkturn
 
 import (
 	"encoding/base64"
@@ -13,15 +13,15 @@ import (
 	"github.com/nikpsov/keenloom/internal/instances"
 )
 
-type InstanceHandlers struct {
+type instanceHandlers struct {
 	mgr *instances.Manager
 }
 
-func NewInstanceHandlers(mgr *instances.Manager) *InstanceHandlers {
-	return &InstanceHandlers{mgr: mgr}
+func newInstanceHandlers(mgr *instances.Manager) *instanceHandlers {
+	return &instanceHandlers{mgr: mgr}
 }
 
-func (h *InstanceHandlers) DecodeLink(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) DecodeLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Link string `json:"link"`
 	}
@@ -37,7 +37,7 @@ func (h *InstanceHandlers) DecodeLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dec)
 }
 
-func (h *InstanceHandlers) List(w http.ResponseWriter, _ *http.Request) {
+func (h *instanceHandlers) List(w http.ResponseWriter, _ *http.Request) {
 	if h.mgr == nil {
 		writeJSON(w, http.StatusOK, []instances.InstanceView{})
 		return
@@ -45,12 +45,12 @@ func (h *InstanceHandlers) List(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, h.mgr.ListViews())
 }
 
-func (h *InstanceHandlers) Suggest(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Suggest(w http.ResponseWriter, r *http.Request) {
 	engine := r.URL.Query().Get("engine")
 	writeJSON(w, http.StatusOK, h.mgr.Suggest(r.Context(), engine))
 }
 
-func (h *InstanceHandlers) Create(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Create(w http.ResponseWriter, r *http.Request) {
 	var inst engines.Instance
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&inst); err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный JSON инстанса", "BAD_REQUEST")
@@ -64,7 +64,7 @@ func (h *InstanceHandlers) Create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, created)
 }
 
-func (h *InstanceHandlers) Update(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Update(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var patch instances.InstancePatch
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&patch); err != nil {
@@ -83,7 +83,7 @@ func (h *InstanceHandlers) Update(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
-func (h *InstanceHandlers) Delete(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.mgr.Delete(r.Context(), id); err != nil {
 		status := http.StatusInternalServerError
@@ -96,7 +96,7 @@ func (h *InstanceHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-func (h *InstanceHandlers) Start(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Start(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if inst, ok := h.mgr.Store().Get(id); ok {
 		inst.Enabled = true
@@ -109,7 +109,7 @@ func (h *InstanceHandlers) Start(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-func (h *InstanceHandlers) Stop(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Stop(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if inst, ok := h.mgr.Store().Get(id); ok {
 		inst.Enabled = false
@@ -119,7 +119,7 @@ func (h *InstanceHandlers) Stop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-func (h *InstanceHandlers) Restart(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Restart(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.mgr.Start(r.Context(), id); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "RESTART_FAILED")
@@ -128,7 +128,7 @@ func (h *InstanceHandlers) Restart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-func (h *InstanceHandlers) Logs(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) Logs(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -136,7 +136,7 @@ func (h *InstanceHandlers) Logs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *InstanceHandlers) AddUser(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) AddUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var user engines.ServerUser
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&user); err != nil {
@@ -151,7 +151,7 @@ func (h *InstanceHandlers) AddUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, created)
 }
 
-func (h *InstanceHandlers) UpdateUser(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	uid := r.PathValue("uid")
 	var patch instances.UserPatch
@@ -171,7 +171,7 @@ func (h *InstanceHandlers) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
-func (h *InstanceHandlers) RotateUserKey(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) RotateUserKey(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	uid := r.PathValue("uid")
 	updated, err := h.mgr.RotateUserKey(r.Context(), id, uid)
@@ -193,7 +193,7 @@ func (h *InstanceHandlers) RotateUserKey(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *InstanceHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	uid := r.PathValue("uid")
 	if err := h.mgr.DeleteUser(r.Context(), id, uid); err != nil {
@@ -203,7 +203,7 @@ func (h *InstanceHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-func (h *InstanceHandlers) UserLink(w http.ResponseWriter, r *http.Request) {
+func (h *instanceHandlers) UserLink(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	uid := r.PathValue("uid")
 	link, err := h.mgr.UserLink(id, uid)

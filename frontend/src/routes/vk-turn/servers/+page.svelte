@@ -7,7 +7,7 @@
 	const WORKER_PRESETS = [9, 18, 27, 36];
 
 	function archDefaultWorkers(): number {
-		return app.systemInfo?.defaultWorkers ?? 27;
+		return app.getComponent('vk-turn')?.summary?.counts?.defaultWorkers ?? 27;
 	}
 
 	let servers = $state<InstanceView[]>([]);

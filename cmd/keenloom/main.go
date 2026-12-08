@@ -14,19 +14,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nikpsov/keenloom/internal/accounts"
 	"github.com/nikpsov/keenloom/internal/api"
 	"github.com/nikpsov/keenloom/internal/auth"
+	"github.com/nikpsov/keenloom/internal/components"
 	"github.com/nikpsov/keenloom/internal/config"
 	"github.com/nikpsov/keenloom/internal/cores"
-	"github.com/nikpsov/keenloom/internal/engines"
-	"github.com/nikpsov/keenloom/internal/engines/mrtt"
-	"github.com/nikpsov/keenloom/internal/engines/qwdtt"
 	"github.com/nikpsov/keenloom/internal/exitreg"
-	"github.com/nikpsov/keenloom/internal/instances"
+	"github.com/nikpsov/keenloom/internal/modules/vkturn"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/netctrl"
-	"github.com/nikpsov/keenloom/internal/turnbroker"
 	"github.com/nikpsov/keenloom/internal/updater"
 	"github.com/nikpsov/keenloom/internal/version"
 )
@@ -78,7 +74,7 @@ func main() {
 		log.Printf("[keenloom] router=%s (%s) os=%s transport=%s opkgtun=%v",
 			routerInfo.Model, routerInfo.NormalizedModel, routerInfo.Release, routerInfo.TransportMode, routerInfo.SupportsOpkgTun)
 		if !routerInfo.SupportsOpkgTun {
-			log.Printf("[keenloom] WARNING: обнаружена KeeneticOS %s; текущая версия поддерживает KeeneticOS 5.x", routerInfo.Release)
+			log.Printf("[keenloom] WARNING: обнаружена KeeneticOS %s; для OpkgTun-модулей требуется KeeneticOS 5.x", routerInfo.Release)
 		}
 	}
 
@@ -98,12 +94,6 @@ func main() {
 		}
 	}
 
-	vault, err := accounts.NewVault(paths.AccountsDir(), paths.VaultKeyFile())
-	if err != nil {
-		log.Fatalf("[keenloom] init account vault: %v", err)
-	}
-	broker := turnbroker.NewBroker(vault, nil, nil)
-
 	sseHub := api.NewSSEHub()
 	exits := exitreg.NewRegistry(func(desc exitreg.ExitDescriptor, removed bool) {
 		sseHub.Publish("exit.state", map[string]any{"exit": desc, "removed": removed})
@@ -114,22 +104,25 @@ func main() {
 		coreDir = filepath.Join(paths.DataDir, "cores")
 	}
 	coreMgr := cores.NewManager(coreDir, "", "", nil)
-	engineReg := engines.NewRegistry(mrtt.NewAdapter(), qwdtt.NewAdapter())
 	ipkUpdater := updater.NewUpdater(coreMgr.Arch(), nil)
-	instStore, err := instances.NewStore(paths.InstancesFile())
-	if err != nil {
-		log.Fatalf("[keenloom] init instances store: %v", err)
-	}
-	instMgr := instances.NewManager(paths, instStore, engineReg, coreMgr, opkgMgr, vault, broker, exits, sseHub.Publish)
+	fwMgr := netctrl.NewFirewallManager(netctrl.DefaultNetfilterHook, filepath.Join(paths.RunDir, "netfilter.lock"))
 
-	// Автозапуск включённых инстансов при старте демона.
-	for _, it := range instStore.List() {
-		if it.Enabled {
-			if serr := instMgr.Start(rootCtx, it.ID); serr != nil {
-				log.Printf("[keenloom] autostart %s: %v", it.ID, serr)
-			}
-		}
+	compStore, err := components.NewStore(paths.ComponentsFile())
+	if err != nil {
+		log.Fatalf("[keenloom] init components store: %v", err)
 	}
+	compMgr := components.NewManager(compStore, components.PlatformContext{
+		Paths:        paths,
+		Settings:     settings,
+		NDMS:         rci,
+		OpkgTun:      opkgMgr,
+		Exits:        exits,
+		Firewall:     fwMgr,
+		Cores:        coreMgr,
+		PublishEvent: sseHub.Publish,
+	})
+	compMgr.Register(vkturn.NewModule())
+	compMgr.Bootstrap(rootCtx)
 
 	listenAddr := *listenOverride
 	if listenAddr == "" {
@@ -146,10 +139,7 @@ func main() {
 		OpkgTun:           opkgMgr,
 		Exits:             exits,
 		HooksInstalled:    hooksInstalled,
-		Vault:             vault,
-		Broker:            broker,
-		Cores:             coreMgr,
-		Instances:         instMgr,
+		Components:        compMgr,
 		Updater:           ipkUpdater,
 		SSE:               sseHub,
 	})
@@ -186,7 +176,7 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	instMgr.Shutdown(ctx)
+	compMgr.Shutdown(ctx)
 	apiSrv.Close()
 	if err := httpSrv.Shutdown(ctx); err != nil {
 		log.Printf("[keenloom] shutdown warning: %v", err)

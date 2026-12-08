@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, APIError, type BranchInfo, type UpdateInfo } from '$lib/api';
+	import { page } from '$app/state';
+	import { api, APIError, type BranchInfo, type ComponentInfo, type UpdateInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { theme, type ThemeMode } from '$lib/theme.svelte';
 	import { ui } from '$lib/ui.svelte';
 
-	type SettingsTab = 'general' | 'updates' | 'access' | 'system';
+	type SettingsTab = 'general' | 'components' | 'updates' | 'access' | 'system';
 
 	const tabs: { id: SettingsTab; label: string }[] = [
 		{ id: 'general', label: 'Общие' },
+		{ id: 'components', label: 'Компоненты' },
 		{ id: 'updates', label: 'Обновления' },
 		{ id: 'access', label: 'Доступ' },
 		{ id: 'system', label: 'Система' }
@@ -16,6 +18,11 @@
 
 	let activeTab = $state<SettingsTab>('general');
 	let tabButtons = $state<(HTMLButtonElement | null)[]>([]);
+
+	let busyCompId = $state<string | null>(null);
+	let refreshingComps = $state(false);
+	let confirmUninstallId = $state<string | null>(null);
+	let uninstallPurgeData = $state(false);
 
 	let listenPort = $state(app.settings?.listenPort ?? 7780);
 	let feedUrl = $state(app.settings?.feedUrl ?? '');
@@ -119,9 +126,83 @@
 	}
 
 	onMount(() => {
+		const urlTab = page.url.searchParams.get('tab') as SettingsTab | null;
+		if (urlTab && tabs.some((t) => t.id === urlTab)) {
+			activeTab = urlTab;
+		}
 		selectedBranch = app.settings?.updateBranch || 'main';
 		void loadBranches();
+		void app.refreshComponents();
 	});
+
+	function categoryLabel(cat: string): string {
+		switch (cat) {
+			case 'tunnels':
+				return 'Туннели';
+			case 'routing':
+				return 'Маршрутизация';
+			default:
+				return 'Инструменты';
+		}
+	}
+
+	async function refreshComponentsCatalog() {
+		refreshingComps = true;
+		try {
+			app.components = await api.refreshComponents();
+			app.notify('Каталог компонентов и манифест ядер обновлён');
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Не удалось обновить каталог компонентов');
+		} finally {
+			refreshingComps = false;
+		}
+	}
+
+	async function installComp(comp: ComponentInfo) {
+		busyCompId = comp.id;
+		try {
+			await api.installComponent(comp.id);
+			await app.refreshComponents();
+			app.notify(`Компонент «${comp.name}» установлен`);
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Ошибка установки компонента');
+		} finally {
+			busyCompId = null;
+		}
+	}
+
+	async function toggleComp(comp: ComponentInfo) {
+		busyCompId = comp.id;
+		try {
+			if (comp.enabled) {
+				await api.disableComponent(comp.id);
+				app.notify(`Компонент «${comp.name}» отключён`);
+			} else {
+				await api.enableComponent(comp.id);
+				app.notify(`Компонент «${comp.name}» включён`);
+			}
+			await app.refreshComponents();
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Ошибка переключения компонента');
+		} finally {
+			busyCompId = null;
+		}
+	}
+
+	async function confirmUninstall(comp: ComponentInfo) {
+		busyCompId = comp.id;
+		try {
+			await api.uninstallComponent(comp.id, uninstallPurgeData);
+			await app.refreshComponents();
+			confirmUninstallId = null;
+			uninstallPurgeData = false;
+			app.notify(`Компонент «${comp.name}» удалён`);
+		} catch (err) {
+			app.notify(err instanceof APIError ? err.message : 'Ошибка удаления компонента');
+		} finally {
+			busyCompId = null;
+		}
+	}
 
 	async function saveSettings(e: SubmitEvent) {
 		e.preventDefault();
@@ -279,6 +360,9 @@
 				onkeydown={(e) => onTabKeydown(e, i)}
 			>
 				<span>{t.label}</span>
+				{#if t.id === 'components' && app.activeComponents.length > 0}
+					<span class="kl-tab-count tabular">{app.activeComponents.length}</span>
+				{/if}
 				{#if t.id === 'updates' && updInfo?.updateAvailable}
 					<span class="kl-tab-count">1</span>
 				{/if}
@@ -410,7 +494,166 @@
 			</div>
 		</div>
 
-		<!-- TAB 2: ОБНОВЛЕНИЯ -->
+		<!-- TAB 2: КОМПОНЕНТЫ -->
+		<div
+			role="tabpanel"
+			id="set-panel-components"
+			aria-labelledby="set-tab-components"
+			hidden={activeTab === 'components' ? undefined : ('until-found' as unknown as boolean)}
+			use:syncBeforeMatch={'components'}
+		>
+			<div class="kl-tabpanel-body">
+				<div class="flex flex-col gap-4">
+					<div class="kl-card p-4 flex items-center justify-between flex-wrap gap-3">
+						<div>
+							<div class="font-semibold text-[16px]">Компоненты KeenLoom</div>
+							<div class="text-[13px] mt-0.5" style="color: var(--text-muted);">
+								Устанавливайте только нужные инструменты. Неустановленные компоненты скрыты из меню и не расходуют ресурсы роутера.
+							</div>
+						</div>
+						<button type="button" class="kl-btn kl-btn-sm" disabled={refreshingComps} onclick={refreshComponentsCatalog}>
+							{refreshingComps ? 'Проверка…' : 'Проверить манифест ядер'}
+						</button>
+					</div>
+
+					<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+						{#each app.components as comp (comp.id)}
+							{@const busy = busyCompId === comp.id}
+							<article class="kl-card overflow-hidden flex flex-col justify-between">
+								<div class="p-4 flex flex-col gap-3">
+									<div class="flex items-start justify-between gap-2 flex-wrap">
+										<div class="flex items-center gap-2 flex-wrap">
+											<h3 class="text-[16px] font-semibold m-0">{comp.name}</h3>
+											{#if comp.badge}
+												<span class="kl-badge kl-badge-blue">{comp.badge}</span>
+											{/if}
+											<span class="kl-badge">{categoryLabel(comp.category)}</span>
+										</div>
+										<span
+											class="kl-badge"
+											class:kl-badge-ok={comp.state === 'active'}
+											class:kl-badge-warn={comp.state === 'disabled'}
+											class:kl-badge-err={comp.state === 'error'}
+										>
+											{#if comp.state === 'active'}
+												Установлен
+											{:else if comp.state === 'disabled'}
+												Отключён
+											{:else if comp.state === 'error'}
+												Ошибка
+											{:else}
+												Не установлен
+											{/if}
+										</span>
+									</div>
+
+									<p class="text-[13px] m-0" style="color: var(--text-muted);">{comp.description}</p>
+
+									<div class="flex items-center gap-2 flex-wrap text-[12px]" style="color: var(--text-faint);">
+										{#if comp.requiresOsMajor}
+											<span class="mono">KeeneticOS {comp.requiresOsMajor}.x+</span>
+										{/if}
+										{#if comp.cores && comp.cores.length > 0}
+											<span>·</span>
+											<span>
+												Ядра:
+												{#each comp.cores as core, idx (core.engine)}
+													<span class="mono" style="color: {core.installed ? 'var(--text)' : 'var(--text-faint)'};">
+														{core.engine}{core.installed ? ` (${core.version || 'ok'})` : ''}{idx < comp.cores.length - 1 ? ', ' : ''}
+													</span>
+												{/each}
+											</span>
+										{/if}
+									</div>
+
+									{#if comp.lastError}
+										<div class="text-[12px] px-3 py-2 rounded-md" style="background: var(--err-soft); color: var(--err);">
+											{comp.lastError}
+										</div>
+									{/if}
+
+									{#if confirmUninstallId === comp.id}
+										<div class="p-3 rounded-md border flex flex-col gap-2.5" style="background: var(--surface-2); border-color: var(--border);">
+											<div class="text-[13px] font-medium">Удалить компонент «{comp.name}»?</div>
+											<div class="text-[12px]" style="color: var(--text-muted);">
+												Процессы компонента будут остановлены, скачанные бинарники ядер удалены, а раздел скрыт из меню.
+											</div>
+											<label class="flex items-center gap-2 text-[12px] cursor-pointer">
+												<input type="checkbox" bind:checked={uninstallPurgeData} />
+												<span>Также удалить все настройки и данные компонента</span>
+											</label>
+											<div class="flex items-center gap-2">
+												<button
+													type="button"
+													class="kl-btn kl-btn-sm kl-btn-danger"
+													disabled={busy}
+													onclick={() => confirmUninstall(comp)}
+												>
+													{busy ? 'Удаление…' : 'Подтвердить удаление'}
+												</button>
+												<button
+													type="button"
+													class="kl-btn kl-btn-sm"
+													disabled={busy}
+													onclick={() => {
+														confirmUninstallId = null;
+														uninstallPurgeData = false;
+													}}
+												>
+													Отмена
+												</button>
+											</div>
+										</div>
+									{/if}
+								</div>
+
+								<div class="px-4 py-3 border-t flex items-center justify-between flex-wrap gap-2" style="background: color-mix(in srgb, var(--surface-2) 55%, transparent); border-color: var(--border);">
+									{#if !comp.installed}
+										<button
+											type="button"
+											class="kl-btn kl-btn-sm kl-btn-primary"
+											disabled={busy}
+											onclick={() => installComp(comp)}
+										>
+											{busy ? 'Установка…' : 'Установить'}
+										</button>
+									{:else}
+										<div class="flex items-center gap-2 flex-wrap">
+											{#if comp.enabled && comp.nav}
+												<a href={comp.nav.href} class="kl-btn kl-btn-sm kl-btn-primary no-underline">Открыть</a>
+											{/if}
+											<button
+												type="button"
+												class="kl-btn kl-btn-sm"
+												disabled={busy}
+												onclick={() => toggleComp(comp)}
+											>
+												{busy ? '…' : comp.enabled ? 'Отключить' : 'Включить'}
+											</button>
+											{#if confirmUninstallId !== comp.id}
+												<button
+													type="button"
+													class="kl-btn kl-btn-sm kl-btn-danger"
+													disabled={busy}
+													onclick={() => {
+														confirmUninstallId = comp.id;
+														uninstallPurgeData = false;
+													}}
+												>
+													Удалить
+												</button>
+											{/if}
+										</div>
+									{/if}
+								</div>
+							</article>
+						{/each}
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<!-- TAB 3: ОБНОВЛЕНИЯ -->
 		<div
 			role="tabpanel"
 			id="set-panel-updates"

@@ -12,7 +12,7 @@
 	let loading = $state(true);
 
 	function archDefaultWorkers(): number {
-		return app.systemInfo?.defaultWorkers ?? 27;
+		return app.getComponent('vk-turn')?.summary?.counts?.defaultWorkers ?? 27;
 	}
 
 	// 2-Step Add Client Wizard

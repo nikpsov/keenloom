@@ -1,4 +1,4 @@
-package api
+package vkturn
 
 import (
 	"encoding/json"
@@ -13,23 +13,29 @@ import (
 	"github.com/nikpsov/keenloom/internal/turnbroker"
 )
 
-type AccountHandlers struct {
-	vault  *accounts.Vault
-	broker *turnbroker.Broker
-	vkQR   *turnbroker.VKQRManager
-	sse    *SSEHub
+type accountHandlers struct {
+	vault   *accounts.Vault
+	broker  *turnbroker.Broker
+	vkQR    *turnbroker.VKQRManager
+	publish func(event string, payload any)
 }
 
-func NewAccountHandlers(vault *accounts.Vault, broker *turnbroker.Broker, sse *SSEHub) *AccountHandlers {
-	return &AccountHandlers{
-		vault:  vault,
-		broker: broker,
-		vkQR:   turnbroker.NewVKQRManager(nil),
-		sse:    sse,
+func newAccountHandlers(vault *accounts.Vault, broker *turnbroker.Broker, publish func(string, any)) *accountHandlers {
+	return &accountHandlers{
+		vault:   vault,
+		broker:  broker,
+		vkQR:    turnbroker.NewVKQRManager(nil),
+		publish: publish,
 	}
 }
 
-func (h *AccountHandlers) List(w http.ResponseWriter, _ *http.Request) {
+func (h *accountHandlers) emit(event string, payload any) {
+	if h.publish != nil {
+		h.publish(event, payload)
+	}
+}
+
+func (h *accountHandlers) List(w http.ResponseWriter, _ *http.Request) {
 	if h.vault == nil {
 		writeJSON(w, http.StatusOK, []accounts.AccountMeta{})
 		return
@@ -37,11 +43,7 @@ func (h *AccountHandlers) List(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, h.vault.List())
 }
 
-// Import принимает:
-// 1) VK access_token (`{id, label, token}`) от расширения,
-// 2) MAX/MRTT record (`{id, label, record: {...}}`) от расширения или ручной вставки JSON,
-// 3) VK cookie (`{id, label, remixsid}`) — обменивается на web_token через login.vk.ru.
-func (h *AccountHandlers) Import(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) Import(w http.ResponseWriter, r *http.Request) {
 	if h.vault == nil || h.broker == nil {
 		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
 		return
@@ -123,18 +125,18 @@ func (h *AccountHandlers) Import(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.sse.Publish("account.state", meta)
+	h.emit("account.state", meta)
 	writeJSON(w, http.StatusOK, meta)
 }
 
-func (h *AccountHandlers) Check(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) Check(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	meta, lease, err := h.broker.CheckAccount(r.Context(), id)
 	if errors.Is(err, accounts.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "аккаунт не найден", "NOT_FOUND")
 		return
 	}
-	h.sse.Publish("account.state", meta)
+	h.emit("account.state", meta)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"account": meta,
@@ -150,7 +152,7 @@ func (h *AccountHandlers) Check(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *AccountHandlers) TestVKTeams(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) TestVKTeams(w http.ResponseWriter, r *http.Request) {
 	lease, err := h.broker.AcquireVKTeams(r.Context(), true)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -166,7 +168,7 @@ func (h *AccountHandlers) TestVKTeams(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *AccountHandlers) Patch(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) Patch(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
 		Label string `json:"label"`
@@ -184,11 +186,11 @@ func (h *AccountHandlers) Patch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error(), "RENAME_FAILED")
 		return
 	}
-	h.sse.Publish("account.state", meta)
+	h.emit("account.state", meta)
 	writeJSON(w, http.StatusOK, meta)
 }
 
-func (h *AccountHandlers) Delete(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.vault.Delete(id); err != nil {
 		if errors.Is(err, accounts.ErrNotFound) {
@@ -198,11 +200,11 @@ func (h *AccountHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), "DELETE_FAILED")
 		return
 	}
-	h.sse.Publish("account.deleted", map[string]string{"id": id})
+	h.emit("account.deleted", map[string]string{"id": id})
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-func (h *AccountHandlers) VKQRStart(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) VKQRStart(w http.ResponseWriter, r *http.Request) {
 	if h.vault == nil || h.vkQR == nil {
 		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
 		return
@@ -226,7 +228,7 @@ func (h *AccountHandlers) VKQRStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (h *AccountHandlers) VKQRPoll(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) VKQRPoll(w http.ResponseWriter, r *http.Request) {
 	if h.vault == nil || h.broker == nil || h.vkQR == nil {
 		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
 		return
@@ -244,7 +246,7 @@ func (h *AccountHandlers) VKQRPoll(w http.ResponseWriter, r *http.Request) {
 	h.finishVKQRConfirmed(w, r, res)
 }
 
-func (h *AccountHandlers) VKQRValidate(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) VKQRValidate(w http.ResponseWriter, r *http.Request) {
 	if h.vault == nil || h.broker == nil || h.vkQR == nil {
 		writeError(w, http.StatusServiceUnavailable, "хранилище аккаунтов не инициализировано", "UNAVAILABLE")
 		return
@@ -272,7 +274,7 @@ func (h *AccountHandlers) VKQRValidate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (h *AccountHandlers) finishVKQRConfirmed(w http.ResponseWriter, r *http.Request, res turnbroker.VKQRPollResult) {
+func (h *accountHandlers) finishVKQRConfirmed(w http.ResponseWriter, r *http.Request, res turnbroker.VKQRPollResult) {
 	label := res.Label
 	if label == "" {
 		if res.UserID > 0 {
@@ -295,7 +297,7 @@ func (h *AccountHandlers) finishVKQRConfirmed(w http.ResponseWriter, r *http.Req
 	} else {
 		meta, _ = h.vault.GetMeta(meta.ID)
 	}
-	h.sse.Publish("account.state", meta)
+	h.emit("account.state", meta)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "confirmed",
 		"message": "Аккаунт VK добавлен",
@@ -303,7 +305,7 @@ func (h *AccountHandlers) finishVKQRConfirmed(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func (h *AccountHandlers) DownloadExtension(w http.ResponseWriter, r *http.Request) {
+func (h *accountHandlers) DownloadExtension(w http.ResponseWriter, r *http.Request) {
 	origin := strings.TrimSpace(r.URL.Query().Get("origin"))
 	if origin == "" {
 		scheme := "http"

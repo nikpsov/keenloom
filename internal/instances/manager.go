@@ -37,14 +37,16 @@ type runningEntry struct {
 }
 
 type Manager struct {
-	paths    config.Paths
-	store    *Store
-	registry *engines.Registry
-	cores    *cores.Manager
-	opkgTun  *ndms.OpkgTunManager
-	vault    *accounts.Vault
-	broker   *turnbroker.Broker
+	paths         config.Paths
+	stateDir      string
+	store         *Store
+	registry      *engines.Registry
+	cores         *cores.Manager
+	opkgTun       *ndms.OpkgTunManager
+	vault         *accounts.Vault
+	broker        *turnbroker.Broker
 	exits         *exitreg.Registry
+	firewall      *netctrl.FirewallManager
 	onEvent       func(event string, payload any)
 	scanPortsFn   func() netctrl.UsedPorts
 	listSubnetsFn func(context.Context) ([]ndms.IfaceSubnet, error)
@@ -67,6 +69,7 @@ func NewManager(
 ) *Manager {
 	return &Manager{
 		paths:    paths,
+		stateDir: filepath.Join(paths.ModuleDir("vk-turn"), "state"),
 		store:    store,
 		registry: registry,
 		cores:    coreMgr,
@@ -79,6 +82,9 @@ func NewManager(
 		logs:     make(map[string]*runtime.RingLog),
 	}
 }
+
+func (m *Manager) SetStateDir(dir string)                   { m.stateDir = dir }
+func (m *Manager) SetFirewall(fw *netctrl.FirewallManager)  { m.firewall = fw }
 
 func (m *Manager) Store() *Store                  { return m.store }
 func (m *Manager) Registry() *engines.Registry    { return m.registry }
@@ -256,7 +262,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	if inst.NDMSIface != "" && m.opkgTun != nil {
 		_ = m.opkgTun.SafeDelete(ctx, inst.NDMSIface)
 	}
-	_ = os.RemoveAll(filepath.Join(m.paths.StateDir(), id))
+	_ = os.RemoveAll(filepath.Join(m.stateDir, id))
 	if err := m.store.Delete(id); err != nil {
 		return err
 	}
@@ -408,7 +414,7 @@ func (m *Manager) UserLink(id, uid string) (string, error) {
 	if target == nil {
 		return "", errors.New("пользователь не найден")
 	}
-	stateDir := filepath.Join(m.paths.StateDir(), inst.ID)
+	stateDir := filepath.Join(m.stateDir, inst.ID)
 	return adapter.EncodeUserLink(&inst, target, stateDir)
 }
 
@@ -478,7 +484,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 		spec, buildErr = adapter.BuildClientSpec(ctx, &inst, sockPath, m.paths.RunDir, m.cores.BinaryPath, fetchTurn)
 	} else {
-		stateDir := filepath.Join(m.paths.StateDir(), inst.ID)
+		stateDir := filepath.Join(m.stateDir, inst.ID)
 		var accs []engines.AccountWithSecret
 		for _, aid := range inst.AccountIDs {
 			meta, ok := m.vault.GetMeta(aid)
@@ -677,6 +683,16 @@ func (m *Manager) Shutdown(ctx context.Context) {
 	}
 }
 
+// PurgeAll останавливает все инстансы и освобождает их OpkgTun-интерфейсы при удалении компонента с данными.
+func (m *Manager) PurgeAll(ctx context.Context) {
+	m.Shutdown(ctx)
+	for _, inst := range m.store.List() {
+		if inst.NDMSIface != "" && m.opkgTun != nil {
+			_ = m.opkgTun.SafeDelete(ctx, inst.NDMSIface)
+		}
+	}
+}
+
 func (m *Manager) setStatus(id string, st engines.RuntimeStatus) {
 	m.mu.Lock()
 	if r, ok := m.running[id]; ok {
@@ -702,6 +718,12 @@ func (m *Manager) syncFirewall() {
 		}
 	}
 	m.mu.Unlock()
+	if m.firewall != nil {
+		if err := m.firewall.SetRules("vk-turn", rules); err != nil {
+			log.Printf("[keenloom] syncFirewall: %v", err)
+		}
+		return
+	}
 	if err := netctrl.ApplyNetfilterHook(netctrl.DefaultNetfilterHook, filepath.Join(m.paths.RunDir, "netfilter.lock"), rules); err != nil {
 		log.Printf("[keenloom] syncFirewall: %v", err)
 	}

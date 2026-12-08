@@ -21,11 +21,12 @@ func TestInstanceManagerServerUsersAndMRTTLink(t *testing.T) {
 	paths := config.Paths{DataDir: filepath.Join(dir, "etc"), RunDir: filepath.Join(dir, "run")}
 	_ = paths.EnsureDirs()
 
-	st, err := NewStore(paths.InstancesFile())
+	modDir := paths.ModuleDir("vk-turn")
+	st, err := NewStore(filepath.Join(modDir, "instances.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault, _ := accounts.NewVault(paths.AccountsDir(), paths.VaultKeyFile())
+	vault, _ := accounts.NewVault(filepath.Join(modDir, "accounts"), filepath.Join(modDir, "vault.key"))
 	broker := turnbroker.NewBroker(vault, nil, nil)
 	reg := engines.NewRegistry(mrtt.NewAdapter())
 	coreMgr := cores.NewManager(filepath.Join(dir, "cores"), "aarch64-3.10", "", nil)

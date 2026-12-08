@@ -1,9 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type InstanceView } from '$lib/api';
 	import { app } from '$lib/app.svelte';
-
-	let instances = $state<InstanceView[]>([]);
 
 	function formatUptime(sec: number): string {
 		if (sec < 60) return `${sec}с`;
@@ -16,29 +13,25 @@
 	}
 
 	async function loadOverview() {
-		await app.refreshSystemInfo();
-		try {
-			instances = await api.listInstances();
-		} catch {
-			// ignore
-		}
+		await Promise.all([app.refreshSystemInfo(), app.refreshComponents()]);
 	}
 
 	onMount(() => {
 		void loadOverview();
 	});
 
-	const activeCount = $derived(instances.filter((i) => i.runtime?.state === 'up').length);
+	const exits = $derived(app.systemInfo?.exits ?? []);
+	const activeExits = $derived(exits.filter((e) => e.state === 'up').length);
 </script>
 
 <div class="flex flex-col gap-4">
 	{#if app.systemInfo && !app.systemInfo.osSupported}
 		<div class="kl-card p-4 border" style="background: var(--warn-soft); border-color: var(--warn);">
 			<div class="font-semibold text-sm" style="color: var(--warn);">
-				Обнаружена KeeneticOS {app.systemInfo.router.release} — требуется KeeneticOS 5.x
+				Обнаружена KeeneticOS {app.systemInfo.router.release} — для OpkgTun требуется KeeneticOS 5.x
 			</div>
 			<div class="text-[13px] mt-1" style="color: var(--text-muted);">
-				Требуется KeeneticOS 5.x для работы встроенных туннелей. Поддержка OS 4.x запланирована вместе с sing-box.
+				Модули, использующие OpkgTun, требуют KeeneticOS 5.x.
 			</div>
 		</div>
 	{/if}
@@ -55,11 +48,11 @@
 		</div>
 
 		<div class="kl-kpi-card">
-			<div class="text-[12px] font-medium" style="color: var(--text-muted);">Туннели VK TURN</div>
+			<div class="text-[12px] font-medium" style="color: var(--text-muted);">Компоненты / Выходы</div>
 			<div class="text-lg font-bold tabular mt-0.5 flex items-baseline gap-2">
-				<span>{activeCount} <span class="text-[12px] font-medium" style="color: var(--text-muted);">/ {instances.length}</span></span>
-				{#if instances.length > 0 && activeCount === instances.length}
-					<span class="kl-badge kl-badge-ok">все онлайн</span>
+				<span>{app.activeComponents.length} <span class="text-[12px] font-medium" style="color: var(--text-muted);">комп.</span></span>
+				{#if activeExits > 0}
+					<span class="kl-badge kl-badge-ok">{activeExits} онлайн</span>
 				{/if}
 			</div>
 			<div class="text-[12px]" style="color: var(--text-faint);">
@@ -92,65 +85,99 @@
 		</div>
 	</div>
 
-	<div class="kl-card overflow-hidden">
-		<div class="px-4 py-3.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
-			<div>
-				<h2 class="text-[16px] font-semibold m-0">Активные интерфейсы и туннели</h2>
-				<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
-					Клиентские интерфейсы доступны в «Приоритетах подключений» KeeneticOS.
-				</p>
-			</div>
-			<div class="flex items-center gap-2">
-				<button type="button" class="kl-btn kl-btn-sm" onclick={loadOverview}>Обновить</button>
-				<a href="/clients" class="kl-btn kl-btn-primary kl-btn-sm no-underline">Открыть VK TURN</a>
-			</div>
+	{#if app.componentsLoaded && app.activeComponents.length === 0}
+		<div class="kl-card p-6 flex flex-col items-start gap-3">
+			<span class="kl-badge kl-badge-blue">Конструктор KeenLoom</span>
+			<h2 class="text-[17px] font-semibold m-0">Компоненты ещё не установлены</h2>
+			<p class="text-[13px] m-0 max-w-[64ch]" style="color: var(--text-muted);">
+				KeenLoom работает по модульному принципу: устанавливайте только те инструменты, которые вам нужны. Неустановленные компоненты не отображаются в меню и не занимают ресурсы роутера.
+			</p>
+			<a href="/settings?tab=components" class="kl-btn kl-btn-primary no-underline mt-1">
+				Открыть каталог компонентов
+			</a>
 		</div>
-
-		{#if instances.length > 0}
-			<div class="kl-table-wrap">
-				<table class="kl-table">
-					<thead>
-						<tr>
-							<th>Имя</th>
-							<th>Роль / Движок</th>
-							<th>Интерфейс</th>
-							<th>Статус</th>
-							<th>PID / Адрес</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each instances as inst (inst.id)}
-							<tr>
-								<td><strong>{inst.name}</strong></td>
-								<td>
-									<span class="kl-badge {inst.engine === 'qwdtt' ? 'kl-badge-teal' : 'kl-badge-blue'}">
-										{inst.engine.toUpperCase()}
-									</span>
-									<span class="kl-badge ml-1">{inst.role === 'server' ? 'Сервер' : 'Клиент'}</span>
-								</td>
-								<td class="mono">{inst.ndmsIface || inst.kernelIface || '—'}</td>
-								<td>
-									<span
-										class="kl-badge"
-										class:kl-badge-ok={inst.runtime?.state === 'up'}
-										class:kl-badge-err={inst.runtime?.state === 'error'}
-									>
-										<span class="w-1.5 h-1.5 rounded-full bg-current"></span>
-										{inst.runtime?.state || 'stopped'}
-									</span>
-								</td>
-								<td class="mono text-xs" style="color: var(--text-muted);">
-									{inst.runtime?.pid ? `pid ${inst.runtime.pid}` : '—'}{inst.runtime?.ip ? ` · ${inst.runtime.ip}` : ''}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		{:else}
-			<div class="p-5 text-[13px]" style="color: var(--text-muted);">
-				Туннелей пока нет. Перейдите в раздел <a href="/clients" style="color: var(--accent);">VK TURN</a>, чтобы подключить клиент или создать сервер.
+	{:else}
+		{#if app.activeComponents.length > 0}
+			<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+				{#each app.activeComponents as comp (comp.id)}
+					<div class="kl-card p-4 flex flex-col justify-between gap-3">
+						<div class="flex items-start justify-between gap-2">
+							<div>
+								<div class="flex items-center gap-2 flex-wrap">
+									<h2 class="text-[15px] font-semibold m-0">{comp.name}</h2>
+									{#if comp.badge}
+										<span class="kl-badge kl-badge-blue">{comp.badge}</span>
+									{/if}
+								</div>
+								<p class="text-[12px] m-0 mt-1" style="color: var(--text-muted);">{comp.description}</p>
+							</div>
+						</div>
+						<div class="flex items-center justify-between gap-2 pt-2.5 border-t" style="border-color: var(--border);">
+							<div class="text-[12px]" style="color: var(--text-muted);">
+								Активно: <strong style="color: var(--text);">{comp.summary?.activeCount ?? 0}</strong> / {comp.summary?.totalCount ?? 0}
+							</div>
+							{#if comp.nav}
+								<a href={comp.nav.href} class="kl-btn kl-btn-sm no-underline">Открыть →</a>
+							{/if}
+						</div>
+					</div>
+				{/each}
 			</div>
 		{/if}
-	</div>
+
+		<div class="kl-card overflow-hidden">
+			<div class="px-4 py-3.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
+				<div>
+					<h2 class="text-[16px] font-semibold m-0">Активные сетевые выходы</h2>
+					<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">
+						Общий реестр активных клиентских интерфейсов, доступных в политиках KeeneticOS и другим модулям.
+					</p>
+				</div>
+				<div class="flex items-center gap-2">
+					<button type="button" class="kl-btn kl-btn-sm" onclick={loadOverview}>Обновить</button>
+					<a href="/settings?tab=components" class="kl-btn kl-btn-sm no-underline">Компоненты</a>
+				</div>
+			</div>
+
+			{#if exits.length > 0}
+				<div class="kl-table-wrap">
+					<table class="kl-table">
+						<thead>
+							<tr>
+								<th>Имя</th>
+								<th>Движок</th>
+								<th>Интерфейс</th>
+								<th>Статус</th>
+								<th>Адрес / MTU</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each exits as ex (ex.instanceId)}
+								<tr>
+									<td><strong>{ex.name}</strong></td>
+									<td>
+										<span class="kl-badge kl-badge-blue uppercase">{ex.engine}</span>
+									</td>
+									<td class="mono">{ex.ndmsIface || ex.kernelIface || '—'}</td>
+									<td>
+										<span class="kl-badge" class:kl-badge-ok={ex.state === 'up'} class:kl-badge-warn={ex.state !== 'up'}>
+											<span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+											{ex.state}
+										</span>
+									</td>
+									<td class="mono text-xs" style="color: var(--text-muted);">
+										{ex.localAddr || '—'}{ex.mtu ? ` · MTU ${ex.mtu}` : ''}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{:else}
+				<div class="p-5 text-[13px]" style="color: var(--text-muted);">
+					Активных клиентских выходов пока нет. Запустите туннель в одном из установленных компонентов.
+				</div>
+			{/if}
+		</div>
+	{/if}
 </div>

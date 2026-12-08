@@ -2,7 +2,7 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { APIError } from '$lib/api';
+	import { APIError, type ComponentInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { theme } from '$lib/theme.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -16,74 +16,37 @@
 	let loginErr = $state('');
 	let retryCountdown = $state(0);
 
-	const vkTurnRoutes = ['/clients', '/servers', '/accounts', '/cores'];
-	const isVkTurn = $derived(vkTurnRoutes.includes(page.url.pathname));
-
-	const vkTabs = $derived([
-		{ href: '/clients', label: 'Клиенты', count: app.counts.clients },
-		{ href: '/servers', label: 'Серверы', count: app.counts.servers },
-		{ href: '/accounts', label: 'Аккаунты', count: app.counts.accounts },
-		{
-			href: '/cores',
-			label: 'Ядра',
-			count: app.counts.coreUpdates && app.counts.coreUpdates > 0 ? `${app.counts.coreUpdates} обн.` : null
-		}
-	]);
-
-	const vkTotalTunnels = $derived(
-		app.counts.clients !== null || app.counts.servers !== null
-			? (app.counts.clients ?? 0) + (app.counts.servers ?? 0)
-			: null
-	);
-
 	const pageMeta = $derived.by(() => {
 		const path = page.url.pathname;
-		if (vkTurnRoutes.includes(path)) {
-			return {
-				title: 'VK TURN',
-				sub: 'Управление TURN-туннелями через VK Calls, VK Teams и MAX: клиенты, серверы раздачи, аккаунты и независимые ядра.',
-				badge: 'MRTT + qWDTT'
-			};
-		}
 		switch (path) {
 			case '/':
 				return {
 					title: 'Обзор системы',
-					sub: 'Состояние роутера, активные интерфейсы OpkgTun и интеграция с KeeneticOS.',
+					sub: 'Состояние роутера, активные выходы и подключённые компоненты KeenLoom.',
 					badge: ''
 				};
 			case '/settings':
 				return {
 					title: 'Настройки',
-					sub: 'Параметры интерфейса, ветки обновлений GitHub, доступ и системная диагностика.',
+					sub: 'Управление компонентами, обновления GitHub, доступ и системная диагностика.',
 					badge: ''
 				};
-			case '/singbox':
-				return {
-					title: 'sing-box',
-					sub: 'Будущий модуль VLESS / Reality / Hysteria2 и подписок в единой экосистеме KeenLoom.',
-					badge: 'Скоро'
-				};
-			case '/wireguard':
-				return {
-					title: 'WireGuard / AmneziaWG',
-					sub: 'Прямые WG/AWG интерфейсы и связка с серверами раздачи qWDTT.',
-					badge: 'Скоро'
-				};
-			case '/routing':
-				return {
-					title: 'Политики и списки маршрутизации',
-					sub: 'Распределение доменов, подсетей и устройств между интерфейсами OpkgTun и политиками KeeneticOS.',
-					badge: 'Скоро'
-				};
 			default:
-				return { title: 'KEENLOOM', sub: '', badge: '' };
+				return null;
 		}
 	});
 
 	const routerModelLabel = $derived(
 		app.systemInfo?.router?.model || app.systemInfo?.hostname || ''
 	);
+
+	function isNavActive(comp: ComponentInfo, pathname: string): boolean {
+		const prefixes = comp.nav?.matchPrefixes ?? [];
+		if (prefixes.length > 0) {
+			return prefixes.some((p) => pathname === p || pathname.startsWith(p + '/'));
+		}
+		return pathname === comp.nav?.href;
+	}
 
 	onMount(() => {
 		const stopTheme = theme.init();
@@ -193,7 +156,7 @@
 					</svg>
 				</button>
 
-				<a href="/clients" class="kl-brand">
+				<a href="/" class="kl-brand">
 					<span class="kl-brand-word">KEENLOOM</span>
 					{#if routerModelLabel}
 						<span class="kl-brand-model">{routerModelLabel}</span>
@@ -280,7 +243,7 @@
 			></button>
 		{/if}
 
-		<!-- Collapsible Grouped Left Sidebar -->
+		<!-- Collapsible Grouped Left Sidebar (Server-Driven) -->
 		<aside class="kl-sidebar" aria-label="Основная навигация">
 			<nav class="kl-sidebar-nav">
 				<div class="kl-nav-group">
@@ -307,83 +270,66 @@
 					</a>
 				</div>
 
-				<div class="kl-nav-group">
-					<div class="kl-nav-group-label">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<circle cx="12" cy="12" r="9" />
-							<path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
-						</svg>
-						<span>Туннели</span>
-					</div>
-					<a
-						href="/clients"
-						class="kl-nav-item"
-						aria-current={isVkTurn ? 'page' : undefined}
-						title="VK TURN"
-						onclick={() => (mobileOpen = false)}
-					>
-						<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M12 2L2 7l10 5 10-5-10-5z" />
-							<path d="M2 17l10 5 10-5" />
-							<path d="M2 12l10 5 10-5" />
-						</svg>
-						<span class="kl-nav-label">VK TURN</span>
-						{#if vkTotalTunnels !== null}
-							<span class="kl-nav-pill tabular">{vkTotalTunnels}</span>
-						{/if}
-					</a>
-					<a
-						href="/singbox"
-						class="kl-nav-item"
-						aria-current={page.url.pathname === '/singbox' ? 'page' : undefined}
-						title="sing-box"
-						onclick={() => (mobileOpen = false)}
-					>
-						<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-						</svg>
-						<span class="kl-nav-label">sing-box</span>
-						<span class="kl-nav-soon">скоро</span>
-					</a>
-					<a
-						href="/wireguard"
-						class="kl-nav-item"
-						aria-current={page.url.pathname === '/wireguard' ? 'page' : undefined}
-						title="WireGuard / AWG"
-						onclick={() => (mobileOpen = false)}
-					>
-						<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-						</svg>
-						<span class="kl-nav-label">WireGuard / AWG</span>
-						<span class="kl-nav-soon">скоро</span>
-					</a>
-				</div>
+				{#each app.navGroups as group (group.id)}
+					<div class="kl-nav-group">
+						<div class="kl-nav-group-label">
+							{#if group.id === 'tunnels'}
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+									<circle cx="12" cy="12" r="9" />
+									<path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+								</svg>
+							{:else if group.id === 'routing'}
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+									<path d="M6 3v12" />
+									<circle cx="18" cy="6" r="3" />
+									<circle cx="6" cy="18" r="3" />
+									<path d="M18 9a9 9 0 0 1-9 9" />
+								</svg>
+							{:else}
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+									<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+								</svg>
+							{/if}
+							<span>{group.label}</span>
+						</div>
 
-				<div class="kl-nav-group">
-					<div class="kl-nav-group-label">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M6 3v12" />
-							<circle cx="18" cy="6" r="3" />
-							<circle cx="6" cy="18" r="3" />
-							<path d="M18 9a9 9 0 0 1-9 9" />
-						</svg>
-						<span>Маршрутизация</span>
+						{#each group.items as comp (comp.id)}
+							{#if comp.nav}
+								<a
+									href={comp.nav.href}
+									class="kl-nav-item"
+									aria-current={isNavActive(comp, page.url.pathname) ? 'page' : undefined}
+									title={comp.nav.label}
+									onclick={() => (mobileOpen = false)}
+								>
+									{#if comp.nav.icon === 'layers'}
+										<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+											<path d="M12 2L2 7l10 5 10-5-10-5z" />
+											<path d="M2 17l10 5 10-5" />
+											<path d="M2 12l10 5 10-5" />
+										</svg>
+									{:else if comp.nav.icon === 'box'}
+										<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+											<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+										</svg>
+									{:else if comp.nav.icon === 'shield'}
+										<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+											<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+										</svg>
+									{:else}
+										<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+											<circle cx="12" cy="12" r="9" />
+										</svg>
+									{/if}
+									<span class="kl-nav-label">{comp.nav.label}</span>
+									{#if comp.summary?.badgeText}
+										<span class="kl-nav-pill tabular">{comp.summary.badgeText}</span>
+									{/if}
+								</a>
+							{/if}
+						{/each}
 					</div>
-					<a
-						href="/routing"
-						class="kl-nav-item"
-						aria-current={page.url.pathname === '/routing' ? 'page' : undefined}
-						title="Политики и списки"
-						onclick={() => (mobileOpen = false)}
-					>
-						<svg class="kl-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
-						</svg>
-						<span class="kl-nav-label">Политики и списки</span>
-						<span class="kl-nav-soon">скоро</span>
-					</a>
-				</div>
+				{/each}
 
 				<div class="kl-nav-group">
 					<div class="kl-nav-group-label">
@@ -427,30 +373,18 @@
 		<!-- Main Content Canvas -->
 		<main class="kl-main">
 			<div class="kl-container">
-				<div class="mb-4">
-					<div class="flex items-center gap-2.5 flex-wrap">
-						<h1 class="text-[22px] font-bold tracking-tight m-0 leading-tight">{pageMeta.title}</h1>
-						{#if pageMeta.badge}
-							<span class="kl-badge kl-badge-blue">{pageMeta.badge}</span>
+				{#if pageMeta}
+					<div class="mb-4">
+						<div class="flex items-center gap-2.5 flex-wrap">
+							<h1 class="text-[22px] font-bold tracking-tight m-0 leading-tight">{pageMeta.title}</h1>
+							{#if pageMeta.badge}
+								<span class="kl-badge kl-badge-blue">{pageMeta.badge}</span>
+							{/if}
+						</div>
+						{#if pageMeta.sub}
+							<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">{pageMeta.sub}</p>
 						{/if}
 					</div>
-					{#if pageMeta.sub}
-						<p class="text-[13px] m-0 mt-1" style="color: var(--text-muted);">{pageMeta.sub}</p>
-					{/if}
-				</div>
-
-				{#if isVkTurn}
-					<nav class="kl-tablist kl-tablist-vk" aria-label="Разделы VK TURN">
-						{#each vkTabs as tab}
-							{@const active = page.url.pathname === tab.href}
-							<a href={tab.href} class="kl-tab" aria-current={active ? 'page' : undefined}>
-								<span>{tab.label}</span>
-								{#if tab.count !== null && tab.count !== undefined}
-									<span class="kl-tab-count tabular">{tab.count}</span>
-								{/if}
-							</a>
-						{/each}
-					</nav>
 				{/if}
 
 				{@render children()}
@@ -664,17 +598,6 @@
 		border-color: var(--accent-border);
 	}
 
-	.kl-nav-soon {
-		font-size: var(--fs-badge);
-		font-weight: 600;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		padding: 1px 6px;
-		border-radius: 4px;
-		color: var(--text-faint);
-		background: color-mix(in srgb, var(--text-faint) 12%, transparent);
-	}
-
 	.kl-sidebar-footer {
 		border-top: 1px solid var(--border);
 		padding: 10px 12px;
@@ -709,7 +632,6 @@
 	.kl-shell.is-collapsed .kl-nav-group-label span,
 	.kl-shell.is-collapsed .kl-nav-label,
 	.kl-shell.is-collapsed .kl-nav-pill,
-	.kl-shell.is-collapsed .kl-nav-soon,
 	.kl-shell.is-collapsed .kl-collapse-btn span {
 		display: none;
 	}

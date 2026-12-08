@@ -305,8 +305,8 @@
 	}
 
 	function extDownloadHref(): string {
-		if (typeof location === 'undefined') return '/api/extension/download';
-		return `/api/extension/download?origin=${encodeURIComponent(location.origin)}`;
+		if (typeof location === 'undefined') return '/api/modules/vk-turn/extension/download';
+		return `/api/modules/vk-turn/extension/download?origin=${encodeURIComponent(location.origin)}`;
 	}
 </script>
 

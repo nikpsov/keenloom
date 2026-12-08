@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/config"
-	"github.com/nikpsov/keenloom/internal/engines"
 	"github.com/nikpsov/keenloom/internal/exitreg"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/netctrl"
@@ -101,7 +100,6 @@ func (h *SystemHandlers) Info(w http.ResponseWriter, r *http.Request) {
 		"osSupported":    !ndmsReady || routerInfo.SupportsOpkgTun,
 		"router":         routerInfo,
 		"opkgTunMax":     ndms.MaxOpkgTunIndex(arch) + 1,
-		"defaultWorkers": engines.DefaultWorkers(arch),
 		"hooksInstalled": h.hooksInstalled,
 		"exits":          exits,
 		"listenPort":     h.settings.Get().ListenPort,

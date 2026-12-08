@@ -58,7 +58,7 @@
 		try {
 			const fd = new FormData();
 			fd.append('file', file);
-			const res = await fetch(`/api/cores/${encodeURIComponent(eng)}/upload`, {
+			const res = await fetch(`/api/modules/vk-turn/cores/${encodeURIComponent(eng)}/upload`, {
 				method: 'POST',
 				credentials: 'same-origin',
 				body: fd
