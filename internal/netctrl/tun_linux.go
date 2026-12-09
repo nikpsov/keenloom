@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	tunSetIFF = 0x400454ca
-	iffTun    = 0x0001
-	iffNoPI   = 0x1000
+	iffTun  = 0x0001
+	iffNoPI = 0x1000
 )
 
 type ifReq struct {
@@ -36,7 +35,7 @@ func OpenTUN(ifaceName string) (*os.File, error) {
 	copy(req.Name[:], ifaceName)
 	req.Flags = iffTun | iffNoPI
 
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(tunSetIFF), uintptr(unsafe.Pointer(&req)))
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TUNSETIFF), uintptr(unsafe.Pointer(&req)))
 	if errno != 0 {
 		_ = f.Close()
 		return nil, fmt.Errorf("ioctl TUNSETIFF %s: %w", ifaceName, errno)
