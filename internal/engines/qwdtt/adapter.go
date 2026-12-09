@@ -19,13 +19,17 @@ import (
 )
 
 type ClientConfig struct {
-	Host     string   `json:"host"`
-	PeerPort int      `json:"peerPort"`
-	Password string   `json:"password"`
-	VKHashes []string `json:"vkHashes"`
-	Workers  int      `json:"workers"`
-	Obfs     string   `json:"obfs,omitempty"`
-	DeviceID string   `json:"deviceId,omitempty"`
+	Host          string   `json:"host"`
+	PeerPort      int      `json:"peerPort"`
+	DTLSPort      int      `json:"dtlsPort,omitempty"`
+	DirectPort    int      `json:"directPort,omitempty"`
+	Password      string   `json:"password"`
+	VKHashes      []string `json:"vkHashes"`
+	Workers       int      `json:"workers"`
+	TurnTransport string   `json:"turnTransport,omitempty"` // "udp" | "tcp"
+	Obfs          string   `json:"obfs,omitempty"`          // "audio" | "video"
+	GoDNS         string   `json:"goDns,omitempty"`         // "yandex" | "cloudflare" | "google" | "doh-yandex" | "operator"
+	DeviceID      string   `json:"deviceId,omitempty"`
 }
 
 type ServerConfig struct {
@@ -65,12 +69,16 @@ func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
 	}
 	workers := engines.NormalizeWorkers(p.Workers, goRuntime.GOARCH)
 	cfgBytes, _ := json.Marshal(ClientConfig{
-		Host:     p.Host,
-		PeerPort: peerPort,
-		Password: p.Password,
-		VKHashes: p.VKHashes,
-		Workers:  workers,
-		Obfs:     "audio",
+		Host:          p.Host,
+		PeerPort:      peerPort,
+		DTLSPort:      p.DTLSPort,
+		DirectPort:    p.DirectPort,
+		Password:      p.Password,
+		VKHashes:      p.VKHashes,
+		Workers:       workers,
+		TurnTransport: "udp",
+		Obfs:          "audio",
+		GoDNS:         "yandex",
 	})
 	return &engines.DecodedLink{
 		Engine:              "qwdtt",
@@ -184,8 +192,14 @@ func (a *Adapter) BuildClientSpec(
 		}
 		args = append(args, "-vk-auth", "account", "-vk", hashKey, "-vk-creds-file", credsPath)
 	}
-	if cfg.Obfs == "video" || cfg.Obfs == "unified" {
+	if cfg.TurnTransport == "tcp" {
+		args = append(args, "-turn-transport", "tcp")
+	}
+	if cfg.Obfs == "video" {
 		args = append(args, "-obfs", cfg.Obfs)
+	}
+	if d := strings.TrimSpace(cfg.GoDNS); d != "" && d != "yandex" {
+		args = append(args, "-go-dns", d)
 	}
 
 	return &runtime.ProcessSpec{

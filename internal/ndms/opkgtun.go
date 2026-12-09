@@ -219,6 +219,31 @@ func (m *OpkgTunManager) EnsureUp(ctx context.Context, spec OpkgTunSpec) error {
 	return nil
 }
 
+// RemoveFromPolicies удаляет интерфейс из указанных политик KeeneticOS (при снятии галочки в UI).
+func (m *OpkgTunManager) RemoveFromPolicies(ctx context.Context, ifaceName string, policies []string) {
+	if ifaceName == "" || len(policies) == 0 {
+		return
+	}
+	for _, pol := range policies {
+		pol = strings.TrimSpace(pol)
+		if pol == "" || strings.EqualFold(pol, "default") {
+			continue
+		}
+		_ = m.rci.Post(ctx, map[string]any{
+			"ip": map[string]any{
+				"policy": map[string]any{
+					pol: map[string]any{
+						"permit": map[string]any{
+							"no":        true,
+							"interface": ifaceName,
+						},
+					},
+				},
+			},
+		}, nil)
+	}
+}
+
 func (m *OpkgTunManager) ensurePermitAllACL(ctx context.Context, ifaceName string) error {
 	aclName := "_WEBADMIN_" + ifaceName
 	cmds := []string{

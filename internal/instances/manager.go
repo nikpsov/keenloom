@@ -220,6 +220,9 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 	if !ok {
 		return engines.Instance{}, ErrNotFound
 	}
+	prevPolicies := append([]string(nil), inst.Policies...)
+	prevExpose := inst.IsExposedInNDMS()
+
 	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
 		inst.Name = strings.TrimSpace(*patch.Name)
 	}
@@ -239,10 +242,21 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 		inst.AuthMode = strings.TrimSpace(*patch.AuthMode)
 	}
 	if len(patch.Config) > 0 && string(patch.Config) != "null" {
-		// Объединяем поля JSON-конфига, чтобы не затирать неизменённые поля (например SA/password).
+		// Объединяем поля JSON-конфига (включая вложенный объект sa), чтобы не затирать неизменённые поля (pin/dns).
 		var curMap, patchMap map[string]any
 		if json.Unmarshal(inst.Config, &curMap) == nil && json.Unmarshal(patch.Config, &patchMap) == nil && curMap != nil && patchMap != nil {
 			for k, v := range patchMap {
+				if k == "sa" {
+					if curSA, ok1 := curMap["sa"].(map[string]any); ok1 {
+						if patchSA, ok2 := v.(map[string]any); ok2 {
+							for sk, sv := range patchSA {
+								curSA[sk] = sv
+							}
+							curMap["sa"] = curSA
+							continue
+						}
+					}
+				}
 				curMap[k] = v
 			}
 			if merged, err := json.Marshal(curMap); err == nil {
@@ -259,6 +273,26 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 	if err != nil {
 		return engines.Instance{}, err
 	}
+
+	// Снимаем интерфейс из политик Keenetic, которые были убраны при редактировании.
+	if saved.NDMSIface != "" && m.opkgTun != nil && len(prevPolicies) > 0 {
+		newSet := map[string]bool{}
+		if saved.IsExposedInNDMS() {
+			for _, p := range saved.Policies {
+				newSet[p] = true
+			}
+		}
+		var removed []string
+		for _, p := range prevPolicies {
+			if !newSet[p] || (prevExpose && !saved.IsExposedInNDMS()) {
+				removed = append(removed, p)
+			}
+		}
+		if len(removed) > 0 {
+			m.opkgTun.RemoveFromPolicies(ctx, saved.NDMSIface, removed)
+		}
+	}
+
 	if saved.Enabled {
 		_ = m.Start(ctx, saved.ID)
 	}
