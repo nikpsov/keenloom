@@ -36,6 +36,7 @@ type ClientConfig struct {
 type ServerConfig struct {
 	ExternalHost   string `json:"externalHost"`
 	UDPPort        int    `json:"udpPort"`
+	RawPort        int    `json:"rawPort,omitempty"`
 	Subnet         string `json:"subnet"`      // "10.77.66.1/24"
 	DNS            string `json:"dns"`         // "8.8.8.8"
 	NATOutIface    string `json:"natOutIface"` // "" = auto
@@ -114,12 +115,16 @@ func (a *Adapter) EncodeUserLink(inst *engines.Instance, user *engines.ServerUse
 	if dtlsPort <= 0 {
 		dtlsPort = 56100
 	}
+	rawPort := cfg.RawPort
+	if rawPort <= 0 {
+		rawPort = dtlsPort + 1
+	}
 	return EncodeLink(LinkPayload{
 		Scheme:     "qwdtt",
 		Name:       user.Name,
 		Host:       cfg.ExternalHost,
 		DTLSPort:   dtlsPort,
-		RawPort:    dtlsPort + 1,
+		RawPort:    rawPort,
 		ClientPort: 9000,
 		Workers:    workers,
 		Mode:       "raw",
@@ -241,7 +246,10 @@ func (a *Adapter) BuildServerSpec(
 		return nil, engines.ServerFirewallPorts{}, err
 	}
 
-	rawPort := cfg.UDPPort + 1
+	rawPort := cfg.RawPort
+	if rawPort <= 0 {
+		rawPort = cfg.UDPPort + 1
+	}
 	bin := bins("qwdtt", "qwdtt-server")
 	args := []string{
 		"-no-nat",

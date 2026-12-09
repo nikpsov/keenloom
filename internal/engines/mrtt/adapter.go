@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -295,8 +296,11 @@ func (a *Adapter) BuildServerSpec(
 		return nil, engines.ServerFirewallPorts{}, err
 	}
 
-	// Записываем passwords.json в родном формате mrtt-server (initDB), сохраняя существующие devices.
+	// Записываем passwords.json и worker-limits.json в родном формате mrtt-server.
 	if err := syncMRTTPasswordsDB(passwordsPath, inst.Users); err != nil {
+		return nil, engines.ServerFirewallPorts{}, err
+	}
+	if err := syncMRTTWorkerLimits(filepath.Join(stateDir, "worker-limits.json"), inst.Users); err != nil {
 		return nil, engines.ServerFirewallPorts{}, err
 	}
 
@@ -404,6 +408,42 @@ func syncMRTTPasswordsDB(passwordsPath string, users []engines.ServerUser) error
 		return err
 	}
 	return config.WriteFileAtomic(passwordsPath, append(raw, '\n'), 0o600)
+}
+
+func wrapKeyID(password string) string {
+	sum := sha256.Sum256([]byte("WDTT-WRAP-ID-v1\x00" + password))
+	return hex.EncodeToString(sum[:8])
+}
+
+func syncMRTTWorkerLimits(limitsPath string, users []engines.ServerUser) error {
+	payload := struct {
+		Accounts map[string]int            `json:"accounts"`
+		Configs  map[string]map[string]int `json:"configs"`
+		Defaults map[string]string         `json:"defaults"`
+	}{
+		Accounts: map[string]int{},
+		Configs:  map[string]map[string]int{},
+		Defaults: map[string]string{},
+	}
+	for _, u := range users {
+		if u.Password == "" || u.MaxWorkers <= 0 {
+			continue
+		}
+		w := u.MaxWorkers
+		if w > 100 {
+			w = 100
+		}
+		id := wrapKeyID(u.Password)
+		payload.Configs[id] = map[string]int{
+			"vk":  w,
+			"max": w,
+		}
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(limitsPath, append(raw, '\n'), 0o600)
 }
 
 func syncMRTTProviderAccounts(

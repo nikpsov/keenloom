@@ -28,6 +28,7 @@ type ServerSuggestion struct {
 type parsedServerNetCfg struct {
 	ExternalHost string `json:"externalHost"`
 	UDPPort      int    `json:"udpPort"`
+	RawPort      int    `json:"rawPort"`
 	BindPort     int    `json:"bindPort"`
 	Subnet       string `json:"subnet"`
 }
@@ -53,9 +54,14 @@ func serverPorts(inst engines.Instance) (udpPorts []int, tcpPorts []int) {
 	cfg := parseServerNetCfg(inst)
 	if cfg.UDPPort > 0 {
 		udpPorts = append(udpPorts, cfg.UDPPort)
-		if inst.Engine == "qwdtt" && cfg.UDPPort < 65535 {
-			// qWDTT слушает DTLS на udpPort (для пинга/будущего WG) и RAW на udpPort+1.
-			udpPorts = append(udpPorts, cfg.UDPPort+1)
+		if inst.Engine == "qwdtt" {
+			rawPort := cfg.RawPort
+			if rawPort <= 0 && cfg.UDPPort < 65535 {
+				rawPort = cfg.UDPPort + 1
+			}
+			if rawPort > 0 && rawPort != cfg.UDPPort {
+				udpPorts = append(udpPorts, rawPort)
+			}
 		}
 	}
 	if inst.Engine == "mrtt" && cfg.BindPort > 0 {
@@ -278,8 +284,16 @@ func (m *Manager) validateInstance(ctx context.Context, inst engines.Instance, e
 	if cfg.UDPPort < 1 || cfg.UDPPort > 65535 {
 		return fmt.Errorf("UDP порт должен быть в диапазоне 1..65535 (указано %d)", cfg.UDPPort)
 	}
-	if inst.Engine == "qwdtt" && cfg.UDPPort >= 65535 {
-		return errors.New("для qWDTT основной UDP порт должен быть не выше 65534 (порт +1 используется для RAW)")
+	if inst.Engine == "qwdtt" {
+		if cfg.RawPort == 0 && cfg.UDPPort >= 65535 {
+			return errors.New("для qWDTT основной UDP порт должен быть не выше 65534 (порт +1 используется для RAW)")
+		}
+		if cfg.RawPort < 0 || cfg.RawPort > 65535 {
+			return fmt.Errorf("RAW порт должен быть в диапазоне 1..65535 (указано %d)", cfg.RawPort)
+		}
+		if cfg.RawPort > 0 && cfg.RawPort == cfg.UDPPort {
+			return errors.New("для qWDTT RAW порт должен отличаться от основного UDP порта")
+		}
 	}
 	if inst.Engine == "mrtt" && (cfg.BindPort < 0 || cfg.BindPort > 65535) {
 		return fmt.Errorf("TCP порт привязки должен быть в диапазоне 0..65535 (указано %d)", cfg.BindPort)
