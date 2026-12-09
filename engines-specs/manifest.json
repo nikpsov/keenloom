@@ -3,7 +3,7 @@
     "repo": "ttrroyy/MRTT",
     "branch": "stable",
     "revision": "273ae67196213e745b498b5f492748dcd2cd5b43",
-    "version": "1.8.0-kl1",
+    "version": "1.8.0-kl2",
     "binaries": [
       "mrtt-client",
       "mrtt-server",
@@ -22,7 +22,7 @@
     "repo": "SpaceNeuroX/proxy-turn-vk-android",
     "branch": "master",
     "revision": "81179e5476d5a761872479383e82a7404f64beb0",
-    "version": "1.5.1-kl1",
+    "version": "1.5.1-kl2",
     "binaries": [
       "qwdtt-client",
       "qwdtt-server"
