@@ -3,6 +3,7 @@
 	import { api, APIError, type AccountMeta, type AuthMode, type DecodedLink, type InstanceView, type PolicyInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { copyText } from '$lib/clipboard';
+	import InfoTip from '$lib/components/InfoTip.svelte';
 
 	const WORKER_PRESETS = [9, 18, 27, 36];
 
@@ -870,62 +871,68 @@
 
 	<form onsubmit={saveEdit} class="p-5 flex flex-col gap-3.5 overflow-y-auto max-h-[calc(100dvh-160px)]">
 		{#if editTab === 'main'}
-			<div class="flex flex-col gap-1.5">
-				<label for="editCliName" class="kl-label">Название</label>
-				<input id="editCliName" class="kl-input" type="text" bind:value={editName} required />
-			</div>
-
-			<div class="flex flex-col gap-1.5">
-				<label for="editCliAuthMode" class="kl-label">Способ авторизации</label>
-				<div class="flex gap-2">
-					<select id="editCliAuthMode" name="editCliAuthMode" class="kl-select flex-1" bind:value={editAuthMode}>
-						{#if editHasSA || editAuthMode === 'server_binding'}
-							<option value="server_binding">Ключ сервера (без вашего аккаунта)</option>
-						{/if}
-						<option value="vk_teams">VK Teams (анонимно, без аккаунта VK)</option>
-						<option value="local_account" disabled={accounts.length === 0}>
-							Мой аккаунт VK / MAX{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
-						</option>
-					</select>
-					{#if editAuthMode === 'vk_teams'}
-						<button type="button" class="kl-btn whitespace-nowrap" disabled={testingTeams} onclick={runVKTeamsTest}>
-							{testingTeams ? 'Проверка…' : 'Проверить'}
-						</button>
-					{/if}
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Профиль</span>
 				</div>
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliName" class="kl-label">Название</label>
+						</div>
+						<input id="editCliName" class="kl-input" type="text" bind:value={editName} required />
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliAuthMode" class="kl-label">Авторизация TURN</label>
+							<InfoTip text="Источник учётных данных для подключения к VK TURN." />
+						</div>
+						<div class="flex gap-1.5">
+							<select id="editCliAuthMode" name="editCliAuthMode" class="kl-select flex-1 min-w-0" bind:value={editAuthMode}>
+								{#if editHasSA || editAuthMode === 'server_binding'}
+									<option value="server_binding">Ключ сервера</option>
+								{/if}
+								<option value="vk_teams">VK Teams (анонимно)</option>
+								<option value="local_account" disabled={accounts.length === 0}>
+									Мой аккаунт VK / MAX{accounts.length === 0 ? ' (нет)' : ''}
+								</option>
+							</select>
+							{#if editAuthMode === 'vk_teams'}
+								<button type="button" class="kl-btn kl-btn-sm whitespace-nowrap" disabled={testingTeams} onclick={runVKTeamsTest}>
+									{testingTeams ? '…' : 'Тест'}
+								</button>
+							{/if}
+						</div>
+					</div>
+				</div>
+
 				{#if editAuthMode === 'vk_teams' && teamsTestMsg}
 					<span class="kl-hint" style="color: {teamsTestOk ? 'var(--ok)' : 'var(--err)'};">{teamsTestMsg}</span>
 				{/if}
+
+				{#if editAuthMode === 'local_account' && accounts.length > 0}
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliAcc" class="kl-label">Мой аккаунт VK / MAX</label>
+						</div>
+						<select id="editCliAcc" name="editCliAcc" class="kl-select" bind:value={editAccId}>
+							{#each accounts as a}
+								<option value={a.id}>{a.label} ({a.provider.toUpperCase()})</option>
+							{/each}
+						</select>
+					</div>
+				{/if}
 			</div>
 
-			{#if editAuthMode === 'local_account' && accounts.length > 0}
-				<div class="flex flex-col gap-1.5">
-					<label for="editCliAcc" class="kl-label">Мой аккаунт VK / MAX</label>
-					<select id="editCliAcc" name="editCliAcc" class="kl-select" bind:value={editAccId}>
-						{#each accounts as a}
-							<option value={a.id}>{a.label} ({a.id}, {a.provider.toUpperCase()})</option>
-						{/each}
-					</select>
-				</div>
-			{/if}
-
-			<div class="flex flex-col gap-1.5">
-				<label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
-					<span class="flex flex-col gap-0.5">
-						<span class="text-[14px] font-medium">Показывать в «Приоритетах подключений» Keenetic</span>
-						<span class="text-[12px]" style="color: var(--text-muted);">
-							{editExposeInNdms
-								? 'Туннель виден в «Приоритетах подключений» Keenetic — его можно назначить устройствам.'
-								: 'Туннель скрыт из меню Keenetic и используется только для внутренней маршрутизации.'}
-						</span>
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title flex items-center gap-1.5">
+						Интеграция с Keenetic
+						<InfoTip text="Если включено, туннель отображается в «Приоритетах подключений» Keenetic и его можно назначить политикам маршрутизации." />
 					</span>
 					<input type="checkbox" switch bind:checked={editExposeInNdms} aria-label="Показывать в Keenetic" />
-				</label>
-			</div>
-
-			{#if editExposeInNdms && policies.length > 0}
-				<div class="flex flex-col gap-1.5">
-					<span class="kl-label">Политики Keenetic</span>
+				</div>
+				{#if editExposeInNdms && policies.length > 0}
 					<div class="flex flex-wrap gap-2">
 						{#each policies as p}
 							<label title={p.id} class="text-[13px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border cursor-pointer" style="border-color: var(--border-strong); background: var(--bg-input);">
@@ -934,12 +941,114 @@
 							</label>
 						{/each}
 					</div>
-				</div>
-			{/if}
+				{:else if !editExposeInNdms}
+					<span class="kl-hint">Туннель скрыт из меню Keenetic и используется только для внутренней маршрутизации.</span>
+				{/if}
+			</div>
 		{:else if editTab === 'server'}
-			<div class="flex flex-col gap-1.5">
-				<label for="editNewLink" class="kl-label">Обновить параметры из новой ссылки</label>
-				<div class="flex gap-2">
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Подключение</span>
+				</div>
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliHost" class="kl-label">Адрес сервера</label>
+						</div>
+						<input id="editCliHost" class="kl-input mono" type="text" bind:value={editHost} required />
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliPass" class="kl-label">Пароль профиля</label>
+						</div>
+						<div class="flex gap-1.5">
+							<input id="editCliPass" class="kl-input mono flex-1 min-w-0" type={editShowPass ? 'text' : 'password'} bind:value={editPass} required />
+							<button type="button" class="kl-btn kl-btn-sm" onclick={() => (editShowPass = !editShowPass)} title={editShowPass ? 'Скрыть' : 'Показать'}>
+								{editShowPass ? 'Скрыть' : 'Показать'}
+							</button>
+						</div>
+					</div>
+				</div>
+
+				{#if editEngine === 'qwdtt'}
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editQwdttMode" class="kl-label">Режим работы</label>
+							<InfoTip text="Сейчас активен RAW (встроенный TUN). Режим WireGuard появится в следующих версиях." />
+						</div>
+						<select id="editQwdttMode" class="kl-select" value="raw">
+							<option value="raw">RAW (встроенный TUN)</option>
+							<option value="wg" disabled>WireGuard (скоро)</option>
+						</select>
+					</div>
+				{/if}
+			</div>
+
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Порты ({editEngine === 'mrtt' ? 'UDP / TCP' : 'UDP'})</span>
+					<span class="kl-mini-pill kl-mini-pill-ok">{editEngine === 'mrtt' ? 'UDP активен' : 'RAW активен'}</span>
+				</div>
+
+				{#if editEngine === 'qwdtt'}
+					<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<span class="kl-active-dot"></span>
+								<label for="editCliPort" class="kl-label">Порт RAW</label>
+								<InfoTip text="Активный UDP-порт. Сейчас KeenLoom работает через него в режиме rawtun." />
+							</div>
+							<input id="editCliPort" class="kl-input mono kl-port-active" type="number" min="1" max="65535" bind:value={editPort} oninput={() => (editRawPortExplicit = true)} required />
+						</div>
+						<div class="flex flex-col gap-1.5 kl-field-dim">
+							<div class="kl-label-row">
+								<label for="editCliDtls" class="kl-label">Порт DTLS</label>
+								<InfoTip text="Порт сервера / DTLS (UDP). Сохраняется из ссылки для будущего режима WireGuard." />
+							</div>
+							<input id="editCliDtls" class="kl-input mono" type="number" min="0" max="65535" bind:value={editDtlsPort} />
+						</div>
+						<div class="flex flex-col gap-1.5 kl-field-dim">
+							<div class="kl-label-row">
+								<label for="editCliDirect" class="kl-label">Порт Direct</label>
+								<InfoTip text="Прямой UDP-порт без DTLS. Сохраняется из ссылки для будущего режима WireGuard." />
+							</div>
+							<input id="editCliDirect" class="kl-input mono" type="number" min="0" max="65535" bind:value={editDirectPort} />
+						</div>
+					</div>
+					{#if !editRawPortExplicit}
+						<div class="text-[12px] px-3 py-2 rounded-md" style="background: var(--warn-soft); color: var(--warn);">
+							В ссылке не был указан отдельный <span class="mono">&amp;raw=</span> порт — при необходимости укажите RAW-порт сервера вручную (часто <span class="mono">56003</span> или порт сервера +3).
+						</div>
+					{/if}
+				{:else}
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<span class="kl-active-dot"></span>
+								<label for="editCliPort" class="kl-label">Порт сервера (UDP)</label>
+								<InfoTip text="Основной UDP-порт сервера MRTT для туннельного трафика." />
+							</div>
+							<input id="editCliPort" class="kl-input mono kl-port-active" type="number" min="1" max="65535" bind:value={editPort} required />
+						</div>
+						{#if editHasSA}
+							<div class="flex flex-col gap-1.5">
+								<div class="kl-label-row">
+									<label for="editCliBindPort" class="kl-label">Порт привязки (TCP)</label>
+									<InfoTip text="TCP-порт Server-Binding API. Может совпадать с UDP-портом." />
+								</div>
+								<input id="editCliBindPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={editBindPort} />
+							</div>
+						{/if}
+					</div>
+				{/if}
+			</div>
+
+			<details class="kl-compact-import">
+				<summary>
+					<span>↻ Заменить параметры из новой ссылки</span>
+					<InfoTip text="Перезапишет адрес, порты, пароль и привязку, сохранив имя, OpkgTun и политики Keenetic." />
+				</summary>
+				<div class="kl-compact-import-body">
 					<input
 						id="editNewLink"
 						class="kl-input mono flex-1 min-w-0"
@@ -947,156 +1056,104 @@
 						placeholder={editEngine === 'qwdtt' ? 'qwdtt://... или wdtt://...' : 'mrtt://...'}
 						bind:value={editNewLink}
 					/>
-					<button type="button" class="kl-btn whitespace-nowrap" disabled={editDecodingLink} onclick={applyNewLinkInEdit}>
+					<button type="button" class="kl-btn kl-btn-sm whitespace-nowrap" disabled={editDecodingLink} onclick={applyNewLinkInEdit}>
 						{editDecodingLink ? '…' : 'Подставить'}
 					</button>
 				</div>
-				<span class="kl-hint">Перезапишет адрес, порты, пароль и привязку, сохранив имя, OpkgTun и политики.</span>
-			</div>
-
-			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-				<div class="flex flex-col gap-1.5">
-					<label for="editCliHost" class="kl-label">Адрес сервера</label>
-					<input id="editCliHost" class="kl-input mono" type="text" bind:value={editHost} required />
-				</div>
-				<div class="flex flex-col gap-1.5">
-					<label for="editCliPort" class="kl-label">
-						{editEngine === 'qwdtt' ? 'Порт RAW (UDP · активный)' : 'Порт сервера (UDP · активный)'}
-					</label>
-					<input id="editCliPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={editPort} oninput={() => (editRawPortExplicit = true)} required />
-				</div>
-			</div>
-
-			{#if editEngine === 'qwdtt' && !editRawPortExplicit}
-				<div class="text-[12px] px-3 py-2 rounded-md" style="background: var(--warn-soft); color: var(--warn);">
-					В ссылке не был указан отдельный <span class="mono">&amp;raw=</span> порт — при необходимости укажите RAW-порт сервера вручную (часто <span class="mono">56003</span> или порт сервера +3).
-				</div>
-			{/if}
-
-			{#if editEngine === 'qwdtt'}
-				<div class="flex flex-col gap-1.5">
-					<label for="editQwdttMode" class="kl-label">Режим работы</label>
-					<select id="editQwdttMode" class="kl-select" value="raw">
-						<option value="raw">RAW (встроенный TUN)</option>
-						<option value="wg" disabled>WireGuard (скоро)</option>
-					</select>
-				</div>
-			{/if}
-
-			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-				<div class="flex flex-col gap-1.5">
-					<label for="editCliPass" class="kl-label">Пароль профиля</label>
-					<div class="flex gap-1.5">
-						<input id="editCliPass" class="kl-input mono flex-1 min-w-0" type={editShowPass ? 'text' : 'password'} bind:value={editPass} required />
-						<button type="button" class="kl-btn kl-btn-sm" onclick={() => (editShowPass = !editShowPass)}>
-							{editShowPass ? 'Скрыть' : 'Показать'}
-						</button>
-					</div>
-				</div>
-				{#if editEngine === 'mrtt' && editHasSA}
-					<div class="flex flex-col gap-1.5">
-						<label for="editCliBindPort" class="kl-label">Порт привязки (TCP)</label>
-						<input id="editCliBindPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={editBindPort} />
-					</div>
-				{/if}
-			</div>
-
-			{#if editEngine === 'mrtt'}
-				<div class="flex flex-col gap-1.5">
-					<label for="editNativeSrtp" class="kl-label">Режим SRTP</label>
-					<select id="editNativeSrtp" class="kl-select" bind:value={editNativeSrtp}>
-						<option value="">По умолчанию (WRAP)</option>
-						<option value="auto">Авто (DTLS → WRAP)</option>
-						<option value="dtls">DTLS-SRTP (WebRTC)</option>
-						<option value="wrap">WRAP-SRTP</option>
-					</select>
-					<span class="kl-hint">DTLS-SRTP маскируется под WebRTC-звонок (требуется MRTT 1.8+ на сервере); «Авто» откатится на WRAP при ошибке.</span>
-				</div>
-			{/if}
-
-			{#if editEngine === 'qwdtt'}
-				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t" style="border-color: var(--border);">
-					<div class="flex flex-col gap-1.5">
-						<label for="editCliDtls" class="kl-label">Порт сервера / DTLS (UDP)</label>
-						<input id="editCliDtls" class="kl-input mono" type="number" min="0" max="65535" bind:value={editDtlsPort} />
-					</div>
-					<div class="flex flex-col gap-1.5">
-						<label for="editCliDirect" class="kl-label">Порт Direct (UDP)</label>
-						<input id="editCliDirect" class="kl-input mono" type="number" min="0" max="65535" bind:value={editDirectPort} />
-					</div>
-				</div>
-				<span class="kl-hint">
-					Сейчас KeenLoom работает в режиме <span class="mono">rawtun</span> через <strong>Порт RAW (UDP)</strong>. Порты DTLS и Direct сохраняются из ссылки для будущего режима WireGuard.
-				</span>
-			{/if}
+			</details>
 		{:else}
-			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-				<div class="flex flex-col gap-1.5">
-					<label for="editCliTransport" class="kl-label">Транспорт TURN</label>
-					<select id="editCliTransport" class="kl-select" bind:value={editTransport}>
-						<option value="udp">UDP (быстрее)</option>
-						<option value="tcp">TCP (при блокировке UDP)</option>
-					</select>
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Транспорт и маскировка</span>
 				</div>
-				<div class="flex flex-col gap-1.5">
-					<label for="editCliObfs" class="kl-label">Маскировка (obfs)</label>
-					<select id="editCliObfs" class="kl-select" bind:value={editObfs}>
-						<option value="audio">Аудио (audio)</option>
-						<option value="video">Видео (video)</option>
-					</select>
+				<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliWorkers" class="kl-label">Потоки (-n)</label>
+							<InfoTip text="Количество параллельных TURN-потоков (кратно 9). Больше — выше скорость и нагрузка на CPU." />
+						</div>
+						<input id="editCliWorkers" class="kl-input mono" type="number" min="9" max="72" step="9" bind:value={editWorkers} />
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliTransport" class="kl-label">Транспорт</label>
+							<InfoTip text="UDP быстрее; TCP помогает, если провайдер блокирует UDP 19302." />
+						</div>
+						<select id="editCliTransport" class="kl-select" bind:value={editTransport}>
+							<option value="udp">UDP</option>
+							<option value="tcp">TCP</option>
+						</select>
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliObfs" class="kl-label">Маскировка</label>
+							<InfoTip text="Имитация медиа-трафика звонка: аудио (audio) или видео (video)." />
+						</div>
+						<select id="editCliObfs" class="kl-select" bind:value={editObfs}>
+							<option value="audio">Аудио</option>
+							<option value="video">Видео</option>
+						</select>
+					</div>
 				</div>
-			</div>
-
-			<div class="flex flex-col gap-1.5">
-				<label for="editCliWorkers" class="kl-label">Потоки TURN (-n, кратно 9)</label>
 				<div class="flex gap-1.5 items-center flex-wrap">
-					<input id="editCliWorkers" class="kl-input mono w-24" type="number" min="9" max="72" step="9" bind:value={editWorkers} />
 					{#each WORKER_PRESETS as n}
 						<button
 							type="button"
 							class="kl-btn kl-btn-sm mono"
 							style={editWorkers === n ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
 							onclick={() => (editWorkers = n)}
-						>{n}</button>
+						>{n} пот.</button>
 					{/each}
 				</div>
 			</div>
 
-			{#if editEngine === 'mrtt'}
-				<div class="flex flex-col gap-1.5">
-					<label for="editNativeSrtp" class="kl-label">Режим SRTP</label>
-					<select id="editNativeSrtp" class="kl-select" bind:value={editNativeSrtp}>
-						<option value="">По умолчанию (WRAP)</option>
-						<option value="auto">Авто (DTLS → WRAP)</option>
-						<option value="dtls">DTLS-SRTP (WebRTC)</option>
-						<option value="wrap">WRAP-SRTP</option>
-					</select>
-					<span class="kl-hint">DTLS-SRTP маскируется под WebRTC-звонок (требуется MRTT 1.8+ на сервере); «Авто» откатится на WRAP при ошибке.</span>
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Дополнительно</span>
 				</div>
-			{/if}
-
-			{#if editEngine === 'qwdtt'}
-				<div class="flex flex-col gap-1.5">
-					<label for="editCliGoDns" class="kl-label">DNS для VK</label>
-					<select id="editCliGoDns" class="kl-select mono" bind:value={editGoDns}>
-						<option value="yandex">yandex</option>
-						<option value="cloudflare">cloudflare</option>
-						<option value="google">google</option>
-						<option value="doh-yandex">doh-yandex (DoH)</option>
-						<option value="operator">operator (DNS роутера)</option>
-					</select>
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+					{#if editEngine === 'mrtt'}
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<label for="editNativeSrtp" class="kl-label">Режим SRTP</label>
+								<InfoTip text="DTLS-SRTP маскируется под WebRTC-звонок (требуется MRTT 1.8+ на сервере); «Авто» откатится на WRAP при ошибке." />
+							</div>
+							<select id="editNativeSrtp" class="kl-select" bind:value={editNativeSrtp}>
+								<option value="">По умолчанию (WRAP)</option>
+								<option value="auto">Авто (DTLS → WRAP)</option>
+								<option value="dtls">DTLS-SRTP (WebRTC)</option>
+								<option value="wrap">WRAP-SRTP</option>
+							</select>
+						</div>
+					{:else}
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<label for="editCliGoDns" class="kl-label">DNS для VK</label>
+								<InfoTip text="DNS-резолвер, через который qWDTT обращается к серверам VK Calls." />
+							</div>
+							<select id="editCliGoDns" class="kl-select mono" bind:value={editGoDns}>
+								<option value="yandex">yandex</option>
+								<option value="cloudflare">cloudflare</option>
+								<option value="google">google</option>
+								<option value="doh-yandex">doh-yandex (DoH)</option>
+								<option value="operator">operator (роутер)</option>
+							</select>
+						</div>
+					{/if}
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editCliDevId" class="kl-label">Device ID</label>
+							<InfoTip text="Уникальный идентификатор устройства для привязки на сервере." />
+						</div>
+						<input id="editCliDevId" class="kl-input mono" type="text" bind:value={editDeviceId} placeholder="Авто" />
+					</div>
 				</div>
-			{/if}
-
-			<div class="flex flex-col gap-1.5">
-				<label for="editCliDevId" class="kl-label">Идентификатор устройства (Device ID)</label>
-				<input id="editCliDevId" class="kl-input mono" type="text" bind:value={editDeviceId} placeholder="Генерируется автоматически" />
 			</div>
 		{/if}
 
-		<div class="flex justify-between items-center gap-2 pt-3 mt-1 border-t" style="border-color: var(--border);">
+		<div class="flex justify-between items-center gap-2 pt-3 mt-1 border-t flex-wrap" style="border-color: var(--border);">
 			<span class="kl-hint">Запущенный клиент перезапустится после сохранения.</span>
-			<div class="flex gap-2">
+			<div class="flex gap-2 ml-auto">
 				<button type="button" class="kl-btn" onclick={() => editDlg?.close()}>Отмена</button>
 				<button type="submit" class="kl-btn kl-btn-primary" disabled={savingEdit}>
 					{savingEdit ? 'Сохранение…' : 'Сохранить'}

@@ -3,6 +3,7 @@
 	import { api, APIError, type AccountMeta, type ExternalHostInfo, type InstanceView } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { copyText } from '$lib/clipboard';
+	import InfoTip from '$lib/components/InfoTip.svelte';
 
 	const WORKER_PRESETS = [9, 18, 27, 36];
 
@@ -880,108 +881,167 @@
 
 	<form onsubmit={saveEdit} class="p-5 flex flex-col gap-3.5 overflow-y-auto max-h-[calc(100dvh-160px)]">
 		{#if editTab === 'main'}
-			<div class="flex flex-col gap-1.5">
-				<label for="editSrvName" class="kl-label">Имя сервера</label>
-				<input id="editSrvName" class="kl-input" type="text" bind:value={editName} required />
-			</div>
-
-			<div class="flex flex-col gap-1.5">
-				<label for="editSrvHost" class="kl-label">Внешний хост (белый IP или KeenDNS / Netcraze)</label>
-				<div class="flex gap-2">
-					<input id="editSrvHost" class="kl-input mono flex-1" type="text" bind:value={editHost} required />
-					<button
-						type="button"
-						class="kl-btn whitespace-nowrap"
-						disabled={detectingHost}
-						onclick={() => detectExternalHost('edit')}
-					>
-						{detectingHost ? 'Поиск…' : 'Определить IP'}
-					</button>
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Общее и доступ</span>
 				</div>
-				{#if hostInfo && hostInfo.candidates?.length > 0}
-					<div class="flex flex-wrap gap-1.5 mt-0.5">
-						{#each hostInfo.candidates as cand}
-							<button
-								type="button"
-								class="kl-btn kl-btn-sm mono"
-								style={editHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
-								onclick={() => (editHost = cand.value)}
-							>{cand.label}: {cand.value}</button>
-						{/each}
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editSrvName" class="kl-label">Имя сервера</label>
+						</div>
+						<input id="editSrvName" class="kl-input" type="text" bind:value={editName} required />
 					</div>
-				{/if}
-				{#if hostInfo?.behindNat}
-					<span class="kl-hint" style="color: var(--warn);">
-						Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
-					</span>
-				{/if}
-			</div>
-
-			<div class="flex flex-col gap-1.5">
-				<label for="editSrvAccessMode" class="kl-label">Доступ клиентов сервера</label>
-				<select id="editSrvAccessMode" name="editSrvAccessMode" class="kl-select" bind:value={editAccessMode}>
-					<option value="full">Полный доступ (Интернет + домашняя сеть LAN)</option>
-					<option value="internet">Только интернет (изоляция LAN и сервисов роутера)</option>
-				</select>
-			</div>
-
-			{#if editEngine === 'mrtt' && accounts.length > 0}
-				<div class="flex flex-col gap-1.5">
-					<span class="kl-label">Пул аккаунтов VK / MAX</span>
-					<div class="flex flex-wrap gap-2">
-						{#each accounts as a}
-							<label
-								class="text-[13px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border cursor-pointer"
-								style="border-color: var(--border-strong); background: var(--bg-input);"
-								title={a.id}
-							>
-								<input type="checkbox" checked={editAccIds.includes(a.id)} onchange={() => toggleEditAcc(a.id)} />
-								{a.label}
-							</label>
-						{/each}
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editSrvAccessMode" class="kl-label">Доступ клиентов</label>
+							<InfoTip text="«Только интернет» изолирует домашнюю сеть LAN и веб-интерфейс роутера от подключённых клиентов." />
+						</div>
+						<select id="editSrvAccessMode" name="editSrvAccessMode" class="kl-select" bind:value={editAccessMode}>
+							<option value="full">Полный доступ (Интернет + LAN)</option>
+							<option value="internet">Только интернет</option>
+						</select>
 					</div>
 				</div>
-			{:else if editEngine === 'qwdtt'}
-				<div class="flex flex-col gap-1.5">
-					<label for="editSrvVkHash" class="kl-label">VK-хеш звонка (опц.)</label>
-					<input id="editSrvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={editDefaultVkHash} />
+			</div>
+
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Адрес и {editEngine === 'mrtt' ? 'аккаунты' : 'VK-звонок'}</span>
 				</div>
-			{/if}
+				<div class="flex flex-col gap-1.5">
+					<div class="kl-label-row">
+						<label for="editSrvHost" class="kl-label">Внешний хост</label>
+						<InfoTip text="Белый IP или домен KeenDNS / Netcraze, на который подключаются клиенты." />
+					</div>
+					<div class="flex gap-2">
+						<input id="editSrvHost" class="kl-input mono flex-1 min-w-0" type="text" bind:value={editHost} required />
+						<button
+							type="button"
+							class="kl-btn kl-btn-sm whitespace-nowrap"
+							disabled={detectingHost}
+							onclick={() => detectExternalHost('edit')}
+						>
+							{detectingHost ? 'Поиск…' : 'Определить IP'}
+						</button>
+					</div>
+					{#if hostInfo && hostInfo.candidates?.length > 0}
+						<div class="flex flex-wrap gap-1.5 mt-0.5">
+							{#each hostInfo.candidates as cand}
+								<button
+									type="button"
+									class="kl-btn kl-btn-sm mono"
+									style={editHost === cand.value ? 'background: var(--accent-soft); color: var(--accent); border-color: var(--accent);' : ''}
+									onclick={() => (editHost = cand.value)}
+								>{cand.label}: {cand.value}</button>
+							{/each}
+						</div>
+					{/if}
+					{#if hostInfo?.behindNat}
+						<span class="kl-hint" style="color: var(--warn);">
+							Внимание: на WAN-интерфейсе серый IP ({hostInfo.wanIp}) — возможен CGNAT или двойной NAT.
+						</span>
+					{/if}
+				</div>
+
+				{#if editEngine === 'mrtt' && accounts.length > 0}
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<span class="kl-label">Пул аккаунтов VK / MAX</span>
+							<InfoTip text="Аккаунты для Server-Binding — клиенты смогут подключаться без собственного аккаунта VK." />
+						</div>
+						<div class="flex flex-wrap gap-2">
+							{#each accounts as a}
+								<label
+									class="text-[13px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border cursor-pointer"
+									style="border-color: var(--border-strong); background: var(--bg-input);"
+									title={a.id}
+								>
+									<input type="checkbox" checked={editAccIds.includes(a.id)} onchange={() => toggleEditAcc(a.id)} />
+									{a.label}
+								</label>
+							{/each}
+						</div>
+					</div>
+				{:else if editEngine === 'qwdtt'}
+					<div class="flex flex-col gap-1.5">
+						<div class="kl-label-row">
+							<label for="editSrvVkHash" class="kl-label">VK-хеш звонка (опц.)</label>
+							<InfoTip text="Постоянная ссылка звонка VK для добавления в клиентские ссылки подключения." />
+						</div>
+						<input id="editSrvVkHash" class="kl-input mono" type="text" placeholder="vk.ru/call/join/..." bind:value={editDefaultVkHash} />
+					</div>
+				{/if}
+			</div>
 		{:else}
-			{#if editEngine === 'qwdtt'}
-				<div class="flex flex-col gap-1.5">
-					<label for="editQwdttMode" class="kl-label">Режим работы</label>
-					<select id="editQwdttMode" class="kl-select" value="raw">
-						<option value="raw">RAW (встроенный TUN)</option>
-						<option value="wg" disabled>WireGuard (скоро)</option>
-					</select>
+			<div class="kl-section">
+				<div class="kl-section-head">
+					<span class="kl-section-title">Порты и подсеть</span>
+					<span class="kl-mini-pill kl-mini-pill-ok">{editEngine === 'mrtt' ? 'UDP + TCP' : 'RAW активен'}</span>
 				</div>
-			{/if}
 
-			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-				<div class="flex flex-col gap-1.5">
-					<label for="editSrvUdp" class="kl-label">
-						{editEngine === 'qwdtt' ? 'Порт сервера / DTLS (UDP)' : 'Порт сервера (UDP)'}
-					</label>
-					<input id="editSrvUdp" class="kl-input mono" type="number" min="1" max="65535" bind:value={editUdp} required />
-				</div>
 				{#if editEngine === 'qwdtt'}
 					<div class="flex flex-col gap-1.5">
-						<label for="editSrvRawPort" class="kl-label">Порт RAW (UDP · активный)</label>
-						<input id="editSrvRawPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={editRawPort} required />
+						<div class="kl-label-row">
+							<label for="editQwdttMode" class="kl-label">Режим работы</label>
+							<InfoTip text="Сейчас активен RAW (встроенный TUN). Режим WireGuard появится в следующих версиях." />
+						</div>
+						<select id="editQwdttMode" class="kl-select" value="raw">
+							<option value="raw">RAW (встроенный TUN)</option>
+							<option value="wg" disabled>WireGuard (скоро)</option>
+						</select>
+					</div>
+
+					<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<span class="kl-active-dot"></span>
+								<label for="editSrvRawPort" class="kl-label">Порт RAW</label>
+								<InfoTip text="Активный UDP-порт для RAW-трафика." />
+							</div>
+							<input id="editSrvRawPort" class="kl-input mono kl-port-active" type="number" min="1" max="65535" bind:value={editRawPort} required />
+						</div>
+						<div class="flex flex-col gap-1.5 kl-field-dim">
+							<div class="kl-label-row">
+								<label for="editSrvUdp" class="kl-label">Порт DTLS</label>
+								<InfoTip text="UDP-порт сервера / DTLS (пинг и будущий режим WireGuard)." />
+							</div>
+							<input id="editSrvUdp" class="kl-input mono" type="number" min="1" max="65535" bind:value={editUdp} required />
+						</div>
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<label for="editSrvSubnet" class="kl-label">Подсеть (CIDR)</label>
+								<InfoTip text="Внутренняя подсеть туннеля для клиентов сервера." />
+							</div>
+							<input id="editSrvSubnet" class="kl-input mono" type="text" bind:value={editSubnet} required />
+						</div>
 					</div>
 				{:else}
-					<div class="flex flex-col gap-1.5">
-						<label for="editSrvBind" class="kl-label">Порт привязки (TCP)</label>
-						<input id="editSrvBind" class="kl-input mono" type="number" min="0" max="65535" bind:value={editBind} />
-						<span class="kl-hint">Может совпадать с UDP-портом</span>
+					<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<span class="kl-active-dot"></span>
+								<label for="editSrvUdp" class="kl-label">Порт UDP</label>
+								<InfoTip text="Основной UDP-порт сервера MRTT для туннельного трафика." />
+							</div>
+							<input id="editSrvUdp" class="kl-input mono kl-port-active" type="number" min="1" max="65535" bind:value={editUdp} required />
+						</div>
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<label for="editSrvBind" class="kl-label">Порт TCP</label>
+								<InfoTip text="TCP-порт Server-Binding API. Может совпадать с UDP-портом." />
+							</div>
+							<input id="editSrvBind" class="kl-input mono" type="number" min="0" max="65535" bind:value={editBind} />
+						</div>
+						<div class="flex flex-col gap-1.5">
+							<div class="kl-label-row">
+								<label for="editSrvSubnet" class="kl-label">Подсеть (CIDR)</label>
+								<InfoTip text="Внутренняя подсеть туннеля для клиентов сервера." />
+							</div>
+							<input id="editSrvSubnet" class="kl-input mono" type="text" bind:value={editSubnet} required />
+						</div>
 					</div>
 				{/if}
-			</div>
-
-			<div class="flex flex-col gap-1.5">
-				<label for="editSrvSubnet" class="kl-label">Подсеть туннеля (CIDR)</label>
-				<input id="editSrvSubnet" class="kl-input mono" type="text" bind:value={editSubnet} required />
 			</div>
 		{/if}
 

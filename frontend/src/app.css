@@ -921,3 +921,137 @@ dialog.kl-dialog::backdrop {
 	background: rgba(8, 13, 21, 0.65);
 	backdrop-filter: blur(3px);
 }
+
+/* Variant B Modal Sections, Port Status & Top-Layer Popover Tooltips */
+.kl-section {
+	background: var(--bg-subpanel);
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	padding: 12px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 11px;
+}
+.kl-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.kl-section-title {
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--text-faint);
+}
+.kl-label-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 20px;
+}
+.kl-active-dot {
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--ok);
+	flex: none;
+}
+.kl-mini-pill {
+	font-size: 10px;
+	font-weight: 600;
+	padding: 1px 7px;
+	border-radius: 999px;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+}
+.kl-mini-pill-ok {
+	background: var(--ok-soft);
+	color: var(--ok);
+	border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent);
+}
+.kl-input.kl-port-active {
+	border-color: color-mix(in srgb, var(--ok) 48%, var(--border-strong));
+}
+.kl-field-dim .kl-label {
+	color: var(--text-faint);
+}
+.kl-field-dim .kl-input {
+	opacity: 0.72;
+}
+.kl-compact-import {
+	border: 1px dashed var(--border-strong);
+	border-radius: 8px;
+	background: var(--bg-subpanel);
+}
+.kl-compact-import > summary {
+	list-style: none;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 12px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--accent);
+}
+.kl-compact-import > summary::-webkit-details-marker {
+	display: none;
+}
+.kl-compact-import-body {
+	padding: 0 12px 10px;
+	display: flex;
+	gap: 8px;
+}
+
+.kl-info-tip {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	border-radius: 50%;
+	border: 1px solid var(--border-strong);
+	background: var(--surface-2);
+	color: var(--text-faint);
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+	cursor: help;
+	flex: none;
+	transition: color 140ms, border-color 140ms, background-color 140ms;
+}
+.kl-info-tip:hover,
+.kl-info-tip:focus-visible {
+	color: var(--accent);
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	outline: none;
+}
+.kl-float-tip {
+	position: fixed;
+	inset: auto;
+	margin: 0;
+	max-width: 260px;
+	padding: 7px 10px;
+	border-radius: 7px;
+	background: #0d1520;
+	color: #e6eef8;
+	border: 1px solid var(--border-strong);
+	box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52);
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 1.4;
+	white-space: normal;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+.kl-float-tip:popover-open,
+.kl-float-tip.is-open {
+	opacity: 1;
+}
