@@ -16,7 +16,9 @@
    - `go test ./...`
    - кросс-компиляцию для `arm64`, `mipsle`, `mips`
    - `npm run check && npm run build` в `frontend/`
-4. Используйте формат коммитов Conventional Commits (`feat(auth): ...`, `fix(ndms): ...`, `docs: ...`).
+4. Используйте формат коммитов Conventional Commits (`feat(auth): ...`, `fix(ndms): ...`, `docs: ...`):
+   - **Заголовок:** `<type>(<scope>): <краткое описание до 72 символов>` (`feat`, `fix`, `perf`, `refactor`, `docs`, `ci`, `chore`, `test`, `build`; типовые `scope`: `auth`, `ndms`, `netctrl`, `vk-turn`, `mrtt`, `qwdtt`, `cores`, `components`, `diagnostics`, `updater`, `ui`, `entware`).
+   - **Описание (body):** через пустую строку после заголовка — краткое пояснение на русском языке (что и зачем изменено).
 
 ## Лицензия вклада
 

@@ -91,6 +91,48 @@ jobs:
                       entry["minKeenloomVersion"] = min_kl
                   manifest["engines"][eng] = entry
           (out / "cores-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+          import re
+          notes_parts = [f"# Протокольные ядра {tag}"]
+          rows = [
+              "## 🧩 Обновлённые ядра",
+              "",
+              "| Движок | Версия | Upstream-коммит | Мин. версия keenloom |",
+              "|---|---|---|---|",
+          ]
+          for eng, info in manifest["engines"].items():
+              rows.append(
+                  f"| `{eng}` | `{info['version']}` | `{info['upstreamSha'][:8]}` | `{info.get('minKeenloomVersion', '—')}` |"
+              )
+          notes_parts.append("\n".join(rows))
+
+          cl_path = pathlib.Path("engines-specs/CHANGELOG.md")
+          if cl_path.exists():
+              cl_lines = cl_path.read_text(encoding="utf-8").splitlines()
+              pat = rf"^##\s+\[?{re.escape(tag)}\]?(?:\s+.*)?$"
+              cap = False
+              buf = []
+              for line in cl_lines:
+                  if re.match(pat, line):
+                      cap = True
+                      continue
+                  if cap and re.match(r"^##\s+", line):
+                      break
+                  if cap:
+                      buf.append(line)
+              body = "\n".join(buf).strip()
+              if body:
+                  if not re.match(r"^##+\s+", body):
+                      body = "## 📝 Что изменилось\n" + body
+                  else:
+                      body = re.sub(r"^###\s+", "## ", body, flags=re.MULTILINE)
+                  notes_parts.append(body)
+
+          notes_parts.append(
+              "## 📦 Установка\n"
+              "Обновление доступно прямо из Web UI в разделе **Настройки → Компоненты** (манифест подписан Ed25519)."
+          )
+          (out / "release-notes.md").write_text("\n\n".join(notes_parts) + "\n", encoding="utf-8")
           PY
 
       - name: Sign cores-manifest.json (Ed25519, release tags only)
@@ -118,6 +160,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           make_latest: false
+          body_path: dist/cores/release-notes.md
           files: |
             dist/cores/*.tar.gz
             dist/cores/cores-manifest.json

@@ -49,9 +49,50 @@ jobs:
       - name: Build OPKG repository for GitHub Pages
         run: bash ./scripts/build-opkg-index.sh dist/ipk dist/site
 
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          python3 - "${GITHUB_REF_NAME#v}" <<'PY'
+          import pathlib, re, sys
+
+          ver = sys.argv[1]
+          changelog = pathlib.Path("CHANGELOG.md")
+          section_body = ""
+          if changelog.exists():
+              text = changelog.read_text(encoding="utf-8")
+              pattern = rf"^##\s+\[?v?{re.escape(ver)}\]?(?:\s+.*)?$"
+              lines = text.splitlines()
+              capturing = False
+              buf = []
+              for line in lines:
+                  if re.match(pattern, line):
+                      capturing = True
+                      continue
+                  if capturing and re.match(r"^##\s+", line):
+                      break
+                  if capturing:
+                      buf.append(line)
+              section_body = "\n".join(buf).strip()
+              section_body = re.sub(r"^###\s+", "## ", section_body, flags=re.MULTILINE)
+
+          footer = (
+              "## 📦 Установка и обновление\n"
+              "- **Из Web UI:** **Настройки → Обновления**.\n"
+              "- **По SSH (Entware):** `opkg update && opkg upgrade keenloom`\n"
+              "- Поддерживаемые архитектуры: `aarch64-3.10`, `mipsel-3.4`, `mips-3.4`. Контрольные суммы — в `SHA256SUMS.txt`."
+          )
+          parts = [f"# keenloom {ver}"]
+          if section_body:
+              parts.append(section_body)
+          parts.append(footer)
+          out = pathlib.Path("dist/release-notes.md")
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+          PY
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: dist/release-notes.md
           files: |
             dist/ipk/*.ipk
             dist/ipk/SHA256SUMS.txt

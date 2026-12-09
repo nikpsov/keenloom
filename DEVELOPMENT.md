@@ -12,7 +12,10 @@
 - `internal/config/` — пути (`/opt/etc/keenloom`, `/var/run/keenloom`) и атомарная запись (`tmp + fsync + rename`).
 - `internal/auth/` — аутентификация строго через `/auth` роутера Keenetic (`x-ndw2` и `x-ndw4-interactive` Argon2id + HMAC-SHA3-512), cookie-сессии и `RouterLimiter`.
 - `internal/ndms/` — 3-уровневый RCI-клиент (`HTTP` → `SCGI` → `X-NDMA-TKN`), zero-fork хуки `55-keenloom.sh`, `OpkgTun` менеджер.
-- `internal/netctrl/` — `/dev/net/tun`, `SCM_RIGHTS` FD-passing (`-tun-fd-sock`), генератор `netfilter.d/65-keenloom.sh`.
+- `internal/netctrl/` — `/dev/net/tun`, `SCM_RIGHTS` FD-passing (`-tun-fd-sock`), композитор `netfilter.d/65-keenloom.sh` (`firewall_manager`).
+- `internal/runtime/` — супервизор процессов, backoff-перезапуск и кольцевой буфер логов `RingLog` в `tmpfs`.
+- `internal/components/` — реестр и менеджер модулей-компонентов (`components.json`, жизненный цикл и состояние).
+- `internal/modules/vkturn/` — изолированный модуль `vk-turn` (маршруты и оркестрация инстансов, аккаунтов и ядер TURN).
 - `internal/accounts/` — AES-256-GCM хранилище аккаунтов VK/MAX (ключ в `vault.key`).
 - `internal/turnbroker/` — чистый Go клиент VK (`messages.getCallToken` → `calls.okcdn.ru`) и MAX (`wss://api.oneme.ru/websocket` + адаптивный LZ4 буфер → `calls.okcdn.ru`).
 - `internal/extension/` — встроенное Chrome MV3 расширение с генерацией `.zip` под `origin` роутера.
@@ -21,7 +24,7 @@
 - `internal/instances/` — оркестратор клиентских и серверных инстансов.
 - `internal/exitreg/` — реестр активных выходов (точка будущей интеграции `sing-box`).
 - `internal/updater/` — проверка `Packages.gz`, проверка SHA-256 и detached `opkg install`.
-- `internal/api/` — REST API, SSE (`/api/events`) и отдача встроенного `.gz` SPA.
+- `internal/api/` — REST API, управление компонентами (`handlers_components.go`), диагностика и санитизированный экспорт логов (`diagnostics.go`), SSE (`/api/events`) и отдача встроенного `.gz` SPA.
 - `frontend/` — Svelte 5 + TypeScript + Tailwind CSS v4 (`@sveltejs/adapter-static`).
 
 ## Стратегия тестирования
@@ -81,7 +84,7 @@ git checkout -b dev   # или push в существующую ветку
 git push -u origin dev
 ```
 
-- Workflow прогоняет `go vet ./...`, `go test -race ./...`, собирает фронтенд и 3 `.ipk` под `aarch64-3.10`, `mipsel-3.4`, `mips-3.4` с версией вида `0.0.15-<slug>.<run_number>`.
+- Workflow прогоняет `go vet ./...`, `go test -race ./...`, собирает фронтенд и 3 `.ipk` под `aarch64-3.10`, `mipsel-3.4`, `mips-3.4` с версией вида `<next_patch>-<slug>.<commits>` (например, `0.0.16-dev.3` — автоматически от последнего релизного тега и числа коммитов с него).
 - Создаётся или обновляется rolling pre-release с тегом `branch-<slug>` (например, `branch-dev`), куда загружаются `.ipk`, `branch-manifest.json` и `install-branch.sh` (устаревшие `.ipk` прошлого прогона удаляются).
 - Переключиться на тестовую ветку на роутере можно в Web UI (**Настройки → Обновления**) либо одной командой по SSH:
   ```sh
@@ -98,7 +101,7 @@ git tag 0.0.15
 git push origin 0.0.15
 ```
 
-Workflow прогоняет тесты, собирает 3 `.ipk`, публикует GitHub Release и обновляет `opkg`-фид (`Packages.gz`) на GitHub Pages.
+Workflow прогоняет тесты, собирает 3 `.ipk`, публикует GitHub Release (автоматически подтягивая описание версии из `CHANGELOG.md`) и обновляет `opkg`-фид (`Packages.gz`) на GitHub Pages. Перед тегированием перенесите изменения из `## [Unreleased]` в секцию `## [X.Y.Z] — YYYY-MM-DD` в `CHANGELOG.md`.
 
 ### 3. Мониторинг upstream и релиз ядер (`cores-*`)
 
@@ -110,7 +113,7 @@ Workflow прогоняет тесты, собирает 3 `.ipk`, публик�
   git tag cores-20261207
   git push origin cores-20261207
   ```
-  При наличии секрета `CORES_ED25519_PRIVATE_KEY` манифест `cores-manifest.json` подписывается через `go run ./cmd/sign-manifest`.
+  При наличии секрета `CORES_ED25519_PRIVATE_KEY` манифест `cores-manifest.json` подписывается через `go run ./cmd/sign-manifest`. Ядра собираются на Go `1.26.x` (во избежание бага `go1.26.0` с `futex_time64 ENOSYS` на старых MIPS-ядрах `< 5.1`). Описание релиза ядер формируется автоматически из таблицы версий в `engines-specs/manifest.json` и секции `## [cores-YYYYMMDD]` в `engines-specs/CHANGELOG.md`.
 - **Генерация ключей Ed25519:**
   ```sh
   go run ./cmd/sign-manifest -keygen
