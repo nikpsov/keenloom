@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
@@ -45,7 +47,22 @@ jobs:
           PY
           )"
           VER_SLUG="$(echo "$SLUG" | cut -c1-16 | sed 's/[.-]*$//')"
-          VERSION="0.0.16-${VER_SLUG}.${GITHUB_RUN_NUMBER}"
+          LAST_TAG="$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+          if [ -n "$LAST_TAG" ]; then
+            NEXT_BASE="$(python3 - "$LAST_TAG" <<'PY'
+          import sys
+          parts = sys.argv[1].lstrip('v').split('.')
+          major, minor, patch = int(parts[0]), int(parts[1]), int(parts[2])
+          print(f"{major}.{minor}.{patch + 1}")
+          PY
+            )"
+            COMMITS="$(git rev-list --count "${LAST_TAG}..HEAD" 2>/dev/null || echo 1)"
+          else
+            NEXT_BASE="0.0.1"
+            COMMITS="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+          fi
+          [ "${COMMITS:-0}" -gt 0 ] 2>/dev/null || COMMITS=1
+          VERSION="${NEXT_BASE}-${VER_SLUG}.${COMMITS}"
           TAG="branch-${SLUG}"
           SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
           echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
