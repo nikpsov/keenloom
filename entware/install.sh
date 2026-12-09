@@ -38,6 +38,11 @@ echo "Установка keenloom..."
 
 LAN_IP="$(/opt/sbin/ip -4 addr show br0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1)"
 [ -n "$LAN_IP" ] || LAN_IP="192.168.1.1"
+LISTEN_PORT=""
+if [ -r /opt/etc/keenloom/settings.json ]; then
+    LISTEN_PORT="$(sed -n 's/.*"listenPort"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' /opt/etc/keenloom/settings.json | head -n 1)"
+fi
+[ -n "$LISTEN_PORT" ] || LISTEN_PORT="7780"
 echo ""
-echo "Готово! Web UI keenloom: http://${LAN_IP}:7780"
+echo "Готово! Web UI keenloom: http://${LAN_IP}:${LISTEN_PORT}"
 echo "Вход по логину и паролю администратора Keenetic."

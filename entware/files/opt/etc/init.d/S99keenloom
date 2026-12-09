@@ -40,6 +40,17 @@ get_lan_ip() {
     echo "$ip"
 }
 
+get_listen_port() {
+    port=""
+    if [ -r "$DATA_DIR/settings.json" ]; then
+        port="$(sed -n 's/.*"listenPort"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$DATA_DIR/settings.json" | head -n 1)"
+    fi
+    if [ -z "$port" ]; then
+        port="7780"
+    fi
+    echo "$port"
+}
+
 do_start() {
     if pid="$(is_running)"; then
         echo "$NAME already running (pid $pid)"
@@ -64,7 +75,7 @@ do_start() {
     i=0
     while [ "$i" -lt 10 ]; do
         if pid="$(is_running)"; then
-            echo "$NAME started (pid $pid) — http://$(get_lan_ip):7780"
+            echo "$NAME started (pid $pid) — http://$(get_lan_ip):$(get_listen_port)"
             return 0
         fi
         sleep 1
@@ -102,7 +113,7 @@ do_stop() {
 
 do_status() {
     if pid="$(is_running)"; then
-        echo "$NAME is running (pid $pid)"
+        echo "$NAME is running (pid $pid) — http://$(get_lan_ip):$(get_listen_port)"
         return 0
     fi
     echo "$NAME is stopped"
