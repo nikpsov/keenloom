@@ -19,17 +19,18 @@ import (
 )
 
 type ClientConfig struct {
-	Host          string   `json:"host"`
-	PeerPort      int      `json:"peerPort"`
-	DTLSPort      int      `json:"dtlsPort,omitempty"`
-	DirectPort    int      `json:"directPort,omitempty"`
-	Password      string   `json:"password"`
-	VKHashes      []string `json:"vkHashes"`
-	Workers       int      `json:"workers"`
-	TurnTransport string   `json:"turnTransport,omitempty"` // "udp" | "tcp"
-	Obfs          string   `json:"obfs,omitempty"`          // "audio" | "video"
-	GoDNS         string   `json:"goDns,omitempty"`         // "yandex" | "cloudflare" | "google" | "doh-yandex" | "operator"
-	DeviceID      string   `json:"deviceId,omitempty"`
+	Host            string   `json:"host"`
+	PeerPort        int      `json:"peerPort"`
+	DTLSPort        int      `json:"dtlsPort,omitempty"`
+	DirectPort      int      `json:"directPort,omitempty"`
+	RawPortExplicit bool     `json:"rawPortExplicit,omitempty"`
+	Password        string   `json:"password"`
+	VKHashes        []string `json:"vkHashes"`
+	Workers         int      `json:"workers"`
+	TurnTransport   string   `json:"turnTransport,omitempty"` // "udp" | "tcp"
+	Obfs            string   `json:"obfs,omitempty"`          // "audio" | "video"
+	GoDNS           string   `json:"goDns,omitempty"`         // "yandex" | "cloudflare" | "google" | "doh-yandex" | "operator"
+	DeviceID        string   `json:"deviceId,omitempty"`
 }
 
 type ServerConfig struct {
@@ -69,16 +70,17 @@ func (a *Adapter) DecodeLink(raw string) (*engines.DecodedLink, error) {
 	}
 	workers := engines.NormalizeWorkers(p.Workers, goRuntime.GOARCH)
 	cfgBytes, _ := json.Marshal(ClientConfig{
-		Host:          p.Host,
-		PeerPort:      peerPort,
-		DTLSPort:      p.DTLSPort,
-		DirectPort:    p.DirectPort,
-		Password:      p.Password,
-		VKHashes:      p.VKHashes,
-		Workers:       workers,
-		TurnTransport: "udp",
-		Obfs:          "audio",
-		GoDNS:         "yandex",
+		Host:            p.Host,
+		PeerPort:        peerPort,
+		DTLSPort:        p.DTLSPort,
+		DirectPort:      p.DirectPort,
+		RawPortExplicit: p.RawPort > 0,
+		Password:        p.Password,
+		VKHashes:        p.VKHashes,
+		Workers:         workers,
+		TurnTransport:   "udp",
+		Obfs:            "audio",
+		GoDNS:           "yandex",
 	})
 	return &engines.DecodedLink{
 		Engine:              "qwdtt",

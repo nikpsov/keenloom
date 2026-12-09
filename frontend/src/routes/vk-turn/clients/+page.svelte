@@ -43,7 +43,9 @@
 	let cliWorkers = $state(27);
 	let cliTransport = $state<'udp' | 'tcp'>('udp');
 	let cliObfs = $state<'audio' | 'video'>('audio');
+	let cliNativeSrtp = $state('');
 	let cliGoDns = $state('yandex');
+	let cliRawPortExplicit = $state(true);
 	let cliAuthMode = $state<AuthMode>('vk_teams');
 	let selectedAccId = $state('');
 	let cliExposeInNdms = $state(true);
@@ -72,7 +74,9 @@
 	let editWorkers = $state(27);
 	let editTransport = $state<'udp' | 'tcp'>('udp');
 	let editObfs = $state<'audio' | 'video'>('audio');
+	let editNativeSrtp = $state('');
 	let editGoDns = $state('yandex');
+	let editRawPortExplicit = $state(true);
 	let editDeviceId = $state('');
 	let editAuthMode = $state<AuthMode>('server_binding');
 	let editHasSA = $state(false);
@@ -162,7 +166,9 @@
 		cliWorkers = archDefaultWorkers();
 		cliTransport = 'udp';
 		cliObfs = 'audio';
+		cliNativeSrtp = '';
 		cliGoDns = 'yandex';
+		cliRawPortExplicit = true;
 		cliExposeInNdms = true;
 		selectedPolicies = [];
 		teamsTestMsg = '';
@@ -209,7 +215,9 @@
 			cliWorkers = suggestedW > 0 ? suggestedW : archDefaultWorkers();
 			cliTransport = sc.turnTransport === 'tcp' ? 'tcp' : 'udp';
 			cliObfs = sc.obfs === 'video' ? 'video' : 'audio';
+			cliNativeSrtp = String(sc.nativeSrtp ?? '');
 			cliGoDns = String(sc.goDns ?? 'yandex');
+			cliRawPortExplicit = res.engine !== 'qwdtt' || Boolean(sc.rawPortExplicit);
 			if (res.hasServerBinding) {
 				cliAuthMode = 'server_binding';
 			} else if (accounts.length === 0) {
@@ -256,6 +264,10 @@
 			};
 			if (decoded.engine === 'qwdtt') {
 				cfg.goDns = cliGoDns;
+				cfg.rawPortExplicit = cliRawPortExplicit;
+			}
+			if (decoded.engine === 'mrtt') {
+				cfg.nativeSrtp = cliNativeSrtp;
 			}
 			if (decoded.engine === 'mrtt' && decoded.hasServerBinding && cfg.sa && typeof cfg.sa === 'object') {
 				cfg.sa = { ...(cfg.sa as Record<string, unknown>), bindPort: Number(cliBindPort) };
@@ -308,7 +320,9 @@
 		editWorkers = Number(cfg.workers ?? archDefaultWorkers());
 		editTransport = cfg.turnTransport === 'tcp' ? 'tcp' : 'udp';
 		editObfs = cfg.obfs === 'video' ? 'video' : 'audio';
+		editNativeSrtp = String(cfg.nativeSrtp ?? '');
 		editGoDns = String(cfg.goDns ?? 'yandex');
+		editRawPortExplicit = c.engine !== 'qwdtt' || cfg.rawPortExplicit !== false;
 		editDeviceId = String(cfg.deviceId ?? '');
 		editAuthMode = c.authMode;
 		editHasSA = Boolean(sa);
@@ -340,6 +354,7 @@
 			if (editEngine === 'qwdtt') {
 				editDtlsPort = Number(sc.dtlsPort ?? editDtlsPort);
 				editDirectPort = Number(sc.directPort ?? editDirectPort);
+				editRawPortExplicit = Boolean(sc.rawPortExplicit);
 			}
 			if (editEngine === 'mrtt' && sc.sa && typeof sc.sa === 'object') {
 				const saObj = sc.sa as Record<string, unknown>;
@@ -371,8 +386,12 @@
 			};
 			if (editEngine === 'qwdtt') {
 				cfgPatch.goDns = editGoDns;
+				cfgPatch.rawPortExplicit = editRawPortExplicit;
 				if (editDtlsPort > 0) cfgPatch.dtlsPort = Number(editDtlsPort);
 				if (editDirectPort > 0) cfgPatch.directPort = Number(editDirectPort);
+			}
+			if (editEngine === 'mrtt') {
+				cfgPatch.nativeSrtp = editNativeSrtp;
 			}
 			if (editEngine === 'mrtt' && editHasSA) {
 				cfgPatch.sa = editReplacedSA
@@ -715,9 +734,24 @@
 						</div>
 						<div class="flex flex-col gap-1.5">
 							<label for="cliPort" class="kl-label">{decoded.engine === 'qwdtt' ? 'Порт RAW (UDP)' : 'Порт сервера (UDP)'}</label>
-							<input id="cliPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={cliPort} required />
+							<input id="cliPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={cliPort} oninput={() => (cliRawPortExplicit = true)} required />
 						</div>
 					</div>
+					{#if decoded.engine === 'qwdtt' && !cliRawPortExplicit}
+						<div class="text-[12px] px-3 py-2 rounded-md" style="background: var(--warn-soft); color: var(--warn);">
+							В ссылке не указан отдельный <span class="mono">&amp;raw=</span> порт — при необходимости укажите RAW-порт сервера вручную (часто <span class="mono">56003</span> или порт сервера +3).
+						</div>
+					{/if}
+
+					{#if decoded.engine === 'qwdtt'}
+						<div class="flex flex-col gap-1.5">
+							<label for="cliQwdttMode" class="kl-label">Режим работы</label>
+							<select id="cliQwdttMode" class="kl-select" value="raw">
+								<option value="raw">RAW (встроенный TUN)</option>
+								<option value="wg" disabled>WireGuard (скоро)</option>
+							</select>
+						</div>
+					{/if}
 
 					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
 						<div class="flex flex-col gap-1.5">
@@ -753,6 +787,18 @@
 							</select>
 						</div>
 					</div>
+
+					{#if decoded.engine === 'mrtt'}
+						<div class="flex flex-col gap-1.5">
+							<label for="cliNativeSrtp" class="kl-label">Режим SRTP</label>
+							<select id="cliNativeSrtp" class="kl-select" bind:value={cliNativeSrtp}>
+								<option value="">По умолчанию (WRAP)</option>
+								<option value="auto">Авто (DTLS → WRAP)</option>
+								<option value="dtls">DTLS-SRTP (WebRTC)</option>
+								<option value="wrap">WRAP-SRTP</option>
+							</select>
+						</div>
+					{/if}
 
 					{#if decoded.engine === 'qwdtt'}
 						<div class="flex flex-col gap-1.5">
@@ -917,9 +963,25 @@
 					<label for="editCliPort" class="kl-label">
 						{editEngine === 'qwdtt' ? 'Порт RAW (UDP · активный)' : 'Порт сервера (UDP · активный)'}
 					</label>
-					<input id="editCliPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={editPort} required />
+					<input id="editCliPort" class="kl-input mono" type="number" min="1" max="65535" bind:value={editPort} oninput={() => (editRawPortExplicit = true)} required />
 				</div>
 			</div>
+
+			{#if editEngine === 'qwdtt' && !editRawPortExplicit}
+				<div class="text-[12px] px-3 py-2 rounded-md" style="background: var(--warn-soft); color: var(--warn);">
+					В ссылке не был указан отдельный <span class="mono">&amp;raw=</span> порт — при необходимости укажите RAW-порт сервера вручную (часто <span class="mono">56003</span> или порт сервера +3).
+				</div>
+			{/if}
+
+			{#if editEngine === 'qwdtt'}
+				<div class="flex flex-col gap-1.5">
+					<label for="editQwdttMode" class="kl-label">Режим работы</label>
+					<select id="editQwdttMode" class="kl-select" value="raw">
+						<option value="raw">RAW (встроенный TUN)</option>
+						<option value="wg" disabled>WireGuard (скоро)</option>
+					</select>
+				</div>
+			{/if}
 
 			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
 				<div class="flex flex-col gap-1.5">
@@ -938,6 +1000,19 @@
 					</div>
 				{/if}
 			</div>
+
+			{#if editEngine === 'mrtt'}
+				<div class="flex flex-col gap-1.5">
+					<label for="editNativeSrtp" class="kl-label">Режим SRTP</label>
+					<select id="editNativeSrtp" class="kl-select" bind:value={editNativeSrtp}>
+						<option value="">По умолчанию (WRAP)</option>
+						<option value="auto">Авто (DTLS → WRAP)</option>
+						<option value="dtls">DTLS-SRTP (WebRTC)</option>
+						<option value="wrap">WRAP-SRTP</option>
+					</select>
+					<span class="kl-hint">DTLS-SRTP маскируется под WebRTC-звонок (требуется MRTT 1.8+ на сервере); «Авто» откатится на WRAP при ошибке.</span>
+				</div>
+			{/if}
 
 			{#if editEngine === 'qwdtt'}
 				<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t" style="border-color: var(--border);">
@@ -986,6 +1061,19 @@
 					{/each}
 				</div>
 			</div>
+
+			{#if editEngine === 'mrtt'}
+				<div class="flex flex-col gap-1.5">
+					<label for="editNativeSrtp" class="kl-label">Режим SRTP</label>
+					<select id="editNativeSrtp" class="kl-select" bind:value={editNativeSrtp}>
+						<option value="">По умолчанию (WRAP)</option>
+						<option value="auto">Авто (DTLS → WRAP)</option>
+						<option value="dtls">DTLS-SRTP (WebRTC)</option>
+						<option value="wrap">WRAP-SRTP</option>
+					</select>
+					<span class="kl-hint">DTLS-SRTP маскируется под WebRTC-звонок (требуется MRTT 1.8+ на сервере); «Авто» откатится на WRAP при ошибке.</span>
+				</div>
+			{/if}
 
 			{#if editEngine === 'qwdtt'}
 				<div class="flex flex-col gap-1.5">

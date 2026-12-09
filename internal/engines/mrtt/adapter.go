@@ -25,14 +25,15 @@ import (
 )
 
 type ClientConfig struct {
-	Host            string        `json:"host"`
-	PeerPort        int           `json:"peerPort"`
-	Password        string        `json:"password"`
-	Workers         int           `json:"workers"`
-	TurnTransport   string        `json:"turnTransport,omitempty"` // "udp" | "tcp"
-	Obfs            string        `json:"obfs,omitempty"`          // "audio" | "video"
-	DeviceID        string        `json:"deviceId,omitempty"`
-	SA              *ServerAccess `json:"sa,omitempty"`
+	Host          string        `json:"host"`
+	PeerPort      int           `json:"peerPort"`
+	Password      string        `json:"password"`
+	Workers       int           `json:"workers"`
+	TurnTransport string        `json:"turnTransport,omitempty"` // "udp" | "tcp"
+	Obfs          string        `json:"obfs,omitempty"`          // "audio" | "video"
+	NativeSRTP    string        `json:"nativeSrtp,omitempty"`    // "" | "auto" | "dtls" | "wrap"
+	DeviceID      string        `json:"deviceId,omitempty"`
+	SA            *ServerAccess `json:"sa,omitempty"`
 }
 
 type ServerConfig struct {
@@ -183,6 +184,9 @@ func (a *Adapter) BuildClientSpec(
 	}
 	if cfg.Obfs == "video" {
 		args = append(args, "-obfs", "video")
+	}
+	if cfg.NativeSRTP == "auto" || cfg.NativeSRTP == "dtls" || cfg.NativeSRTP == "wrap" {
+		args = append(args, "-native-srtp", cfg.NativeSRTP)
 	}
 
 	var env []string
