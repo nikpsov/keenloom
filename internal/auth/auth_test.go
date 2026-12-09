@@ -142,6 +142,42 @@ func TestKeeneticNDW4(t *testing.T) {
 	}
 }
 
+func TestKeenetic52DualSchemePrefersNDW2(t *testing.T) {
+	const (
+		wantLogin = "admin"
+		wantPass  = "pass52"
+		realm     = "Keenetic Test"
+		challenge = "test-challenge-520-abcdef123456"
+	)
+	expectedHash := hashNDW2(wantLogin, wantPass, realm, challenge)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "tok1"})
+			w.Header().Add("WWW-Authenticate", `x-ndw2-interactive realm="`+realm+`" challenge="`+challenge+`"`)
+			w.Header().Set("X-NDM-Realm", realm)
+			w.Header().Set("X-NDM-Challenge", challenge)
+			w.Header().Add("WWW-Authenticate", `x-ndw4-interactive endpoint="/auth" data="e30="`)
+			w.Header().Set("X-NDM-Data", "e30=")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["login"] == wantLogin && body["password"] == expectedHash {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	client := NewKeeneticClientWithBaseURL(srv.URL)
+	if err := client.Authenticate(context.Background(), wantLogin, wantPass); err != nil {
+		t.Fatalf("expected dual-scheme ndw2 success, got %v", err)
+	}
+}
+
 func TestRouterLimiterPersist(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "router-login.json")
 	now := time.Unix(1700000000, 0)

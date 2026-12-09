@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -144,15 +145,36 @@ func (c *KeeneticClient) Authenticate(ctx context.Context, login, password strin
 		}
 		return fmt.Errorf("get challenge from %s: %w", authURL, err)
 	}
+
+	// KeeneticOS 5.2.0 отдаёт одновременно x-ndw2-interactive (X-NDM-Challenge/Realm)
+	// и x-ndw4-interactive. Сначала пробуем лёгкий x-ndw2; если он отклонён и доступна
+	// схема ndw4 (например, у пользователя только Argon2-хеш) — делаем фоллбэк на ndw4
+	// со свежей сессией GET /auth.
+	if challenge != "" && realm != "" {
+		hashed := hashNDW2(login, password, realm, challenge)
+		ndw2Err := c.postNDW2(ctx, authURL, login, hashed, cookies)
+		if ndw2Err == nil {
+			return nil
+		}
+		if !ndw4 || !errors.Is(ndw2Err, ErrInvalidCredentials) {
+			log.Printf("[auth] ndw2 failed for %q via %s: %v", login, authURL, ndw2Err)
+			return ndw2Err
+		}
+		log.Printf("[auth] ndw2 rejected %q on dual-scheme router, falling back to ndw4", login)
+		_, _, _, freshCookies, cerr := c.getChallenge(ctx, authURL)
+		if cerr != nil {
+			if errors.Is(cerr, errAuthDisabled) {
+				return nil
+			}
+			return ndw2Err
+		}
+		return c.authenticateNDW4(ctx, authURL, login, password, freshCookies)
+	}
+
 	if ndw4 {
 		return c.authenticateNDW4(ctx, authURL, login, password, cookies)
 	}
-	if challenge == "" || realm == "" {
-		return fmt.Errorf("get challenge from %s: missing challenge or realm headers", authURL)
-	}
-
-	hashed := hashNDW2(login, password, realm, challenge)
-	return c.postNDW2(ctx, authURL, login, hashed, cookies)
+	return fmt.Errorf("get challenge from %s: missing challenge or realm headers", authURL)
 }
 
 func (c *KeeneticClient) getChallenge(ctx context.Context, authURL string) (challenge, realm string, ndw4 bool, cookies []*http.Cookie, err error) {

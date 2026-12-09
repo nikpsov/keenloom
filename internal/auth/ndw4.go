@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"log"
 	"net/http"
 
 	"golang.org/x/crypto/argon2"
@@ -43,18 +44,20 @@ func (c *KeeneticClient) authenticateNDW4(ctx context.Context, authURL, login, p
 	cnonceB64 := base64.StdEncoding.EncodeToString(cnonce)
 
 	var p ndw4Params
-	err := c.ndw4Post(ctx, authURL, cookies, map[string]string{
+	var err error
+	cookies, err = c.ndw4Post(ctx, authURL, cookies, map[string]string{
 		"login": login,
 		"nonce": cnonceB64,
 	}, &p)
 	if errors.Is(err, errNDW4NoData) {
+		log.Printf("[auth] ndw4 phase 1: 401 without %s for %q", ndw4DataHeader, login)
 		return ErrInvalidCredentials
 	}
 	if err != nil {
 		return fmt.Errorf("ndw4 phase 1: %w", err)
 	}
 	salt, err := base64.StdEncoding.DecodeString(p.Salt)
-	if err != nil || len(salt) != 16 || p.Nonce == "" || p.Iter == 0 || p.Memcost == 0 {
+	if err != nil || len(salt) == 0 || p.Nonce == "" || p.Iter == 0 || p.Memcost == 0 {
 		return errors.New("ndw4 phase 1: malformed params")
 	}
 
@@ -72,26 +75,33 @@ func (c *KeeneticClient) authenticateNDW4(ctx context.Context, authURL, login, p
 	var sig struct {
 		Signature string `json:"signature"`
 	}
-	if err := c.ndw4Post(ctx, authURL, cookies, map[string]string{
+	cookies, err = c.ndw4Post(ctx, authURL, cookies, map[string]string{
 		"login": login,
 		"nonce": p.Nonce,
 		"proof": base64.StdEncoding.EncodeToString(proof),
-	}, &sig); err != nil {
+	}, &sig)
+	if errors.Is(err, errNDW4NoData) {
+		log.Printf("[auth] ndw4 phase 2: 401 without %s for %q", ndw4DataHeader, login)
+		return ErrInvalidCredentials
+	}
+	if err != nil {
 		return fmt.Errorf("ndw4 phase 2: %w", err)
 	}
 
 	gotSig, err := base64.StdEncoding.DecodeString(sig.Signature)
 	if err != nil || !hmac.Equal(gotSig, hmacSHA3_512(serverKey, authMsg)) {
+		log.Printf("[auth] ndw4 phase 2: server signature mismatch for %q", login)
 		return ErrInvalidCredentials
 	}
 
 	sigProof := xorBytes(clientKey, hmacSHA3_512(storedKey[:], authMsg+";signature4="+sig.Signature))
-	if err := c.ndw4Post(ctx, authURL, cookies, map[string]string{
+	if _, err := c.ndw4Post(ctx, authURL, cookies, map[string]string{
 		"login":           login,
 		"nonce":           p.Nonce,
 		"signature-proof": base64.StdEncoding.EncodeToString(sigProof),
 	}, nil); err != nil {
 		if errors.Is(err, ErrInvalidCredentials) {
+			log.Printf("[auth] ndw4 phase 3: 401 rejected for %q", login)
 			return ErrInvalidCredentials
 		}
 		return fmt.Errorf("ndw4 phase 3: %w", err)
@@ -99,14 +109,39 @@ func (c *KeeneticClient) authenticateNDW4(ctx context.Context, authURL, login, p
 	return nil
 }
 
-func (c *KeeneticClient) ndw4Post(ctx context.Context, authURL string, cookies []*http.Cookie, body map[string]string, dst any) error {
+func mergeCookies(cur, incoming []*http.Cookie) []*http.Cookie {
+	if len(incoming) == 0 {
+		return cur
+	}
+	byName := make(map[string]*http.Cookie, len(cur)+len(incoming))
+	order := make([]string, 0, len(cur)+len(incoming))
+	for _, ck := range cur {
+		if _, ok := byName[ck.Name]; !ok {
+			order = append(order, ck.Name)
+		}
+		byName[ck.Name] = ck
+	}
+	for _, ck := range incoming {
+		if _, ok := byName[ck.Name]; !ok {
+			order = append(order, ck.Name)
+		}
+		byName[ck.Name] = ck
+	}
+	out := make([]*http.Cookie, 0, len(order))
+	for _, name := range order {
+		out = append(out, byName[name])
+	}
+	return out
+}
+
+func (c *KeeneticClient) ndw4Post(ctx context.Context, authURL string, cookies []*http.Cookie, body map[string]string, dst any) ([]*http.Cookie, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return cookies, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, authURL, bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return cookies, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", version.UserAgent())
@@ -116,36 +151,38 @@ func (c *KeeneticClient) ndw4Post(ctx context.Context, authURL string, cookies [
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return cookies, err
 	}
 	defer resp.Body.Close()
+
+	nextCookies := mergeCookies(cookies, resp.Cookies())
 
 	if dst == nil {
 		switch resp.StatusCode {
 		case http.StatusOK:
-			return nil
+			return nextCookies, nil
 		case http.StatusUnauthorized:
-			return ErrInvalidCredentials
+			return nextCookies, ErrInvalidCredentials
 		default:
-			return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+			return nextCookies, fmt.Errorf("unexpected status: %d", resp.StatusCode)
 		}
 	}
 
 	if resp.StatusCode != http.StatusUnauthorized {
-		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return nextCookies, fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 	hdr := resp.Header.Get(ndw4DataHeader)
 	if hdr == "" {
-		return errNDW4NoData
+		return nextCookies, errNDW4NoData
 	}
 	raw, err := base64.StdEncoding.DecodeString(hdr)
 	if err != nil {
-		return fmt.Errorf("decode %s: %w", ndw4DataHeader, err)
+		return nextCookies, fmt.Errorf("decode %s: %w", ndw4DataHeader, err)
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("unmarshal %s: %w", ndw4DataHeader, err)
+		return nextCookies, fmt.Errorf("unmarshal %s: %w", ndw4DataHeader, err)
 	}
-	return nil
+	return nextCookies, nil
 }
 
 func hmacSHA3_512(key []byte, msg string) []byte {
