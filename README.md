@@ -39,10 +39,16 @@ opkg update && opkg upgrade keenloom
 opkg install --force-reinstall ./keenloom_0.1.0_<arch>.ipk
 ```
 
-Удаление пакета (пользовательские конфиги в `/opt/etc/keenloom` сохраняются, системные правила и `OpkgTun` очищаются автоматически):
+Удаление пакета (пользовательские конфиги в `/opt/etc/keenloom` и скачанные ядра в `/opt/lib/keenloom` сохраняются, системные правила и `OpkgTun` очищаются автоматически):
 
 ```sh
 opkg remove keenloom
+```
+
+Полное удаление (вместе со всеми настройками, ключами, скачанными ядрами и фидом `opkg`):
+
+```sh
+opkg remove keenloom && rm -rf /opt/etc/keenloom /opt/lib/keenloom /opt/etc/opkg/keenloom.conf
 ```
 
 Управление сервисом:
