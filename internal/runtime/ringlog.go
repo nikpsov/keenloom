@@ -49,6 +49,31 @@ func (l *RingLog) ensureOpenLocked() error {
 	return nil
 }
 
+func (l *RingLog) Path() string { return l.path }
+
+// Write реализует io.Writer (удобно для log.SetOutput(io.MultiWriter(os.Stderr, ringLog))).
+// Строки пишутся как есть без дублирования префикса времени.
+func (l *RingLog) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	l.mu.Lock()
+	if err := l.ensureOpenLocked(); err == nil {
+		n, werr := l.f.Write(p)
+		if werr != nil {
+			_ = l.f.Close()
+			l.f = nil
+		} else {
+			l.size += int64(n)
+			if l.size > l.maxBytes {
+				l.trimLocked()
+			}
+		}
+	}
+	l.mu.Unlock()
+	return len(p), nil
+}
+
 func (l *RingLog) Append(line string) {
 	line = strings.TrimRight(line, "\r\n")
 	if line == "" {

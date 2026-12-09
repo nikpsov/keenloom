@@ -77,6 +77,8 @@ export interface SystemInfo {
 	hostname: string;
 	goArch: string;
 	goOS: string;
+	entwareArch?: string;
+	kernelRelease?: string;
 	uptimeSec: number;
 	memTotalMB: number;
 	memFreeMB: number;
@@ -284,6 +286,7 @@ export const api = {
 		}),
 	logout: () => request<{ success: boolean }>('/api/auth/logout', { method: 'POST' }),
 	systemInfo: () => request<SystemInfo>('/api/system/info'),
+	systemLogs: (tail = 200) => request<{ lines: string[] }>(`/api/system/logs?tail=${tail}`),
 	detectExternalHost: () => request<ExternalHostInfo>('/api/system/external-host'),
 	getSettings: () => request<Settings>('/api/settings'),
 	patchSettings: (patch: Partial<Settings>) =>

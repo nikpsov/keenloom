@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { api, APIError, type BranchInfo, type ComponentInfo, type UpdateInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
+	import { copyText } from '$lib/clipboard';
 	import { theme, type ThemeMode } from '$lib/theme.svelte';
 	import { ui } from '$lib/ui.svelte';
 
@@ -43,6 +44,65 @@
 	let branches = $state<BranchInfo[]>([]);
 	let loadingBranches = $state(false);
 	let branchesErr = $state('');
+
+	let svcLogDlg: HTMLDialogElement | undefined;
+	let svcLogLines = $state<string[]>([]);
+	let svcLogLoading = $state(false);
+	let svcLogPreEl: HTMLPreElement | undefined;
+
+	function componentsSummary(): string {
+		const installed = app.components.filter((c) => c.installed);
+		if (installed.length === 0) return 'нет установленных';
+		return installed
+			.map((c) => {
+				const cores = (c.cores ?? [])
+					.filter((cr) => cr.installed)
+					.map((cr) => `${cr.engine.toUpperCase()} ${cr.version || 'local'}`)
+					.join(', ');
+				return cores ? `${c.name} (${cores})` : c.name;
+			})
+			.join('; ');
+	}
+
+	async function copySystemInfoForIssue() {
+		const si = app.systemInfo;
+		const lines = [
+			`- **Модель роутера:** ${si?.router?.model || si?.hostname || '—'}`,
+			`- **KeeneticOS:** ${si?.router?.release || '—'}`,
+			`- **Ядро Linux:** ${si?.kernelRelease || '—'}`,
+			`- **Архитектура:** ${si?.entwareArch || si?.router?.arch || si?.goArch || '—'} (${si?.goOS ?? '—'}/${si?.goArch ?? '—'})`,
+			`- **KeenLoom:** ${si?.version ?? '—'} · \`${si?.commit ?? '—'}\` (ветка: \`${si?.updateBranch || 'main'}\`)`,
+			`- **Память (RAM):** свободно ${si?.memFreeMB ?? 0} / ${si?.memTotalMB ?? 0} МБ (KeenLoom: ${si?.appAllocMB ?? 0} МБ)`,
+			`- **Компоненты и ядра:** ${componentsSummary()}`,
+			`- **NDMS / Хуки:** ${si?.ndmsReady ? `${si.router.transportMode.toUpperCase()} OK` : 'Офлайн'} · хуки ${si?.hooksInstalled ? 'установлены' : 'не установлены'}`
+		];
+		const ok = await copyText(lines.join('\n'));
+		app.notify(ok ? 'Диагностика скопирована — вставьте в GitHub Issue' : 'Не удалось скопировать');
+	}
+
+	async function refreshServiceLogs() {
+		svcLogLoading = true;
+		try {
+			const res = await api.systemLogs(300);
+			svcLogLines = res.lines ?? [];
+			await tick();
+			if (svcLogPreEl) svcLogPreEl.scrollTop = svcLogPreEl.scrollHeight;
+		} catch (e) {
+			app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки лога службы');
+		} finally {
+			svcLogLoading = false;
+		}
+	}
+
+	async function openServiceLogs() {
+		svcLogDlg?.showModal();
+		await refreshServiceLogs();
+	}
+
+	async function copyServiceLogs() {
+		const ok = await copyText(svcLogLines.join('\n'), svcLogDlg);
+		app.notify(ok ? 'Лог службы скопирован' : 'Не удалось скопировать лог');
+	}
 
 	let checkingUpd = $state(false);
 	let applyingUpd = $state(false);
@@ -1190,9 +1250,22 @@
 					<div class="px-4 py-3.5 border-b flex items-center justify-between flex-wrap gap-2" style="border-color: var(--border);">
 						<div>
 							<h2 class="text-[16px] font-semibold m-0">Диагностика окружения KeeneticOS / Entware</h2>
-							<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Параметры роутера, архитектуры и сборки keenloom.</p>
+							<p class="text-[13px] m-0 mt-0.5" style="color: var(--text-muted);">Параметры роутера, архитектуры, памяти и сборки keenloom для баг-репортов.</p>
 						</div>
-						<button type="button" class="kl-btn kl-btn-sm" onclick={() => app.refreshSystemInfo()}>Обновить</button>
+						<div class="flex items-center gap-1.5 flex-wrap">
+							<button type="button" class="kl-btn kl-btn-primary kl-btn-sm" onclick={copySystemInfoForIssue}>
+								Копировать для Issue
+							</button>
+							<a href="/api/system/diagnostics/logs" download class="kl-btn kl-btn-sm no-underline">
+								Скачать логи
+							</a>
+							<button type="button" class="kl-btn kl-btn-sm" onclick={openServiceLogs}>
+								Лог службы
+							</button>
+							<button type="button" class="kl-btn kl-btn-sm" onclick={() => app.refreshSystemInfo()}>
+								Обновить
+							</button>
+						</div>
 					</div>
 					<div class="kl-table-wrap">
 						<table class="kl-table">
@@ -1206,12 +1279,34 @@
 									<td class="mono">{app.systemInfo?.router?.release || '—'}</td>
 								</tr>
 								<tr>
-									<td style="color: var(--text-muted);">Архитектура / ОС</td>
-									<td class="mono">{app.systemInfo?.router?.arch || app.systemInfo?.goArch || '—'} ({app.systemInfo?.goOS ?? '—'})</td>
+									<td style="color: var(--text-muted);">Ядро Linux</td>
+									<td class="mono">{app.systemInfo?.kernelRelease || '—'}</td>
+								</tr>
+								<tr>
+									<td style="color: var(--text-muted);">Архитектура Entware / Go</td>
+									<td class="mono">
+										{app.systemInfo?.entwareArch || app.systemInfo?.router?.arch || '—'} ({app.systemInfo?.goOS ?? '—'}/{app.systemInfo?.goArch ?? '—'})
+									</td>
 								</tr>
 								<tr>
 									<td style="color: var(--text-muted);">Версия / Коммит keenloom</td>
-									<td class="mono">{app.systemInfo?.version ?? '—'} · {app.systemInfo?.commit ?? '—'} ({app.systemInfo?.buildDate ?? '—'})</td>
+									<td class="mono">
+										{app.systemInfo?.version ?? '—'} · {app.systemInfo?.commit ?? '—'} · ветка {app.systemInfo?.updateBranch || 'main'} ({app.systemInfo?.buildDate ?? '—'})
+									</td>
+								</tr>
+								<tr>
+									<td style="color: var(--text-muted);">Память (RAM)</td>
+									<td class="mono">
+										{#if app.systemInfo?.memTotalMB}
+											свободно {app.systemInfo.memFreeMB} / {app.systemInfo.memTotalMB} МБ · KeenLoom {app.systemInfo.appAllocMB} МБ
+										{:else}
+											KeenLoom {app.systemInfo?.appAllocMB ?? 0} МБ
+										{/if}
+									</td>
+								</tr>
+								<tr>
+									<td style="color: var(--text-muted);">Компоненты и ядра</td>
+									<td class="mono">{componentsSummary()}</td>
 								</tr>
 								<tr>
 									<td style="color: var(--text-muted);">Связь с роутером</td>
@@ -1241,3 +1336,36 @@
 		</div>
 	</div>
 </div>
+
+<!-- Live Service Log Modal -->
+<dialog
+	bind:this={svcLogDlg}
+	closedby="any"
+	aria-labelledby="svcLogTitle"
+	class="kl-dialog"
+	style="width: min(700px, calc(100vw - 24px));"
+	onclick={(e) => { if (e.target === svcLogDlg) svcLogDlg?.close(); }}
+>
+	<div class="px-5 py-3.5 border-b flex items-center justify-between gap-2" style="border-color: var(--border);">
+		<div class="flex items-center gap-2 min-w-0">
+			<h2 id="svcLogTitle" class="text-[16px] font-bold m-0 truncate">Лог службы keenloom</h2>
+			<span class="kl-badge mono">tmpfs · ≤ 512 КБ</span>
+		</div>
+		<button type="button" class="kl-icon-btn" onclick={() => svcLogDlg?.close()} aria-label="Закрыть">✕</button>
+	</div>
+	<div class="p-0">
+		<pre
+			bind:this={svcLogPreEl}
+			class="mono text-[13px] leading-relaxed p-4 overflow-auto max-h-[400px] m-0 whitespace-pre-wrap break-all"
+			style="background: var(--bg-code); color: var(--text-muted);"
+		>{svcLogLoading && svcLogLines.length === 0 ? 'Загрузка…' : svcLogLines.length ? svcLogLines.join('\n') : 'Лог службы пока пуст.'}</pre>
+	</div>
+	<div class="px-5 py-3 border-t flex items-center justify-between gap-2" style="background: var(--surface-2); border-color: var(--border);">
+		<div class="flex items-center gap-2">
+			<button type="button" class="kl-btn kl-btn-sm" disabled={svcLogLoading} onclick={refreshServiceLogs}>Обновить</button>
+			<button type="button" class="kl-btn kl-btn-sm" onclick={copyServiceLogs}>Копировать</button>
+			<a href="/api/system/diagnostics/logs" download class="kl-btn kl-btn-sm no-underline">Скачать диагностику</a>
+		</div>
+		<button type="button" class="kl-btn kl-btn-primary kl-btn-sm" onclick={() => svcLogDlg?.close()}>Закрыть</button>
+	</div>
+</dialog>

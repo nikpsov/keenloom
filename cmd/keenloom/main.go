@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/nikpsov/keenloom/internal/modules/vkturn"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/netctrl"
+	klruntime "github.com/nikpsov/keenloom/internal/runtime"
 	"github.com/nikpsov/keenloom/internal/updater"
 	"github.com/nikpsov/keenloom/internal/version"
 )
@@ -58,6 +60,12 @@ func main() {
 	if err := paths.EnsureDirs(); err != nil {
 		log.Fatalf("[keenloom] init dirs: %v", err)
 	}
+
+	// Пишем лог самого демона в tmpfs (/var/run/keenloom/logs/keenloom.log, <= 512 КБ)
+	// без износа флеш-памяти роутера, дублируя в stderr для интерактивного запуска.
+	daemonLog := klruntime.NewRingLog(filepath.Join(paths.LogsDir(), "keenloom.log"), klruntime.DefaultRingLogCap, nil)
+	defer daemonLog.Close()
+	log.SetOutput(io.MultiWriter(os.Stderr, daemonLog))
 
 	settings, err := config.NewSettingsStore(paths.SettingsFile())
 	if err != nil {
@@ -143,6 +151,8 @@ func main() {
 		Components:        compMgr,
 		Updater:           ipkUpdater,
 		SSE:               sseHub,
+		LogsDir:           paths.LogsDir(),
+		EntwareArch:       coreMgr.Arch(),
 	})
 
 	httpSrv := &http.Server{

@@ -1,0 +1,70 @@
+name: Сообщить об ошибке (Bug report)
+description: Опишите проблему в работе KeenLoom, приложив диагностику и логи
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за репорт! Чем точнее указаны данные окружения и логи, тем быстрее получится воспроизвести и исправить ошибку.
+
+  - type: textarea
+    id: system_info
+    attributes:
+      label: Информация о системе
+      description: Откройте «Настройки → Система» в Web UI KeenLoom, нажмите «Копировать для Issue» и вставьте текст сюда.
+      placeholder: |
+        - **Модель роутера:** KN-1011
+        - **KeeneticOS:** 5.1.7
+        - **Ядро Linux:** 4.9-ndm-5
+        - **Архитектура:** mipsel-3.4
+        - **KeenLoom:** 0.0.16
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание проблемы
+      description: Коротко и понятно опишите, что именно не работает или ведёт себя неправильно.
+      placeholder: При запуске клиента qWDTT туннель уходит в ошибку...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Последовательность действий, которая приводит к ошибке.
+      placeholder: |
+        1. Открыл вкладку ...
+        2. Нажал ...
+        3. Увидел ошибку ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+      description: Что должно было произойти вместо ошибки (необязательно).
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи и скриншоты
+      description: Вставьте фрагмент лога или перетащите сюда файл из «Настройки → Система → Скачать логи» (пароли и токены маскируются автоматически).
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Проверка перед отправкой
+      options:
+        - label: Проверил проблему на актуальной версии KeenLoom
+          required: true
+        - label: Убедился, что в приложенных логах/скриншотах нет личных паролей и токенов
+          required: true

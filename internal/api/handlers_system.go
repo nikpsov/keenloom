@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nikpsov/keenloom/internal/components"
 	"github.com/nikpsov/keenloom/internal/config"
 	"github.com/nikpsov/keenloom/internal/exitreg"
 	"github.com/nikpsov/keenloom/internal/ndms"
@@ -27,9 +28,18 @@ type SystemHandlers struct {
 	opkgTun        *ndms.OpkgTunManager
 	exits          *exitreg.Registry
 	updater        *updater.Updater
+	components     *components.Manager
+	logsDir        string
+	entwareArch    string
 	hooksInstalled bool
 	startedAt      time.Time
 	memInfoFn      func() (totalMB, freeMB int)
+}
+
+func (h *SystemHandlers) SetDiagnostics(compMgr *components.Manager, logsDir, entwareArch string) {
+	h.components = compMgr
+	h.logsDir = logsDir
+	h.entwareArch = entwareArch
 }
 
 func NewSystemHandlers(
@@ -92,6 +102,8 @@ func (h *SystemHandlers) Info(w http.ResponseWriter, r *http.Request) {
 		"hostname":       hostname,
 		"goArch":         runtime.GOARCH,
 		"goOS":           runtime.GOOS,
+		"entwareArch":    h.entwareArch,
+		"kernelRelease":  readKernelRelease(),
 		"uptimeSec":      int64(time.Since(h.startedAt).Seconds()),
 		"memTotalMB":     totalMB,
 		"memFreeMB":      freeMB,

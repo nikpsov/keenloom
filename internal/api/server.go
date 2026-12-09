@@ -24,6 +24,8 @@ type ServerConfig struct {
 	Components        *components.Manager
 	Updater           *updater.Updater
 	SSE               *SSEHub
+	LogsDir           string
+	EntwareArch       string
 }
 
 type Server struct {
@@ -40,10 +42,13 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	authH := NewAuthHandlers(cfg.Authenticator, sessions, cfg.RouterLimiterFile, cfg.DevNoAuth)
 	sysH := NewSystemHandlers(cfg.Settings, sse, cfg.NDMS, cfg.OpkgTun, cfg.Exits, cfg.Updater, cfg.HooksInstalled, cfg.MemInfoFn)
+	sysH.SetDiagnostics(cfg.Components, cfg.LogsDir, cfg.EntwareArch)
 	compH := NewComponentHandlers(cfg.Components)
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/system/info", sysH.Info)
+	protected.HandleFunc("GET /api/system/logs", sysH.ServiceLogs)
+	protected.HandleFunc("GET /api/system/diagnostics/logs", sysH.DownloadDiagnostics)
 	protected.HandleFunc("GET /api/system/external-host", sysH.ExternalHost)
 	protected.HandleFunc("GET /api/ndms/policies", sysH.Policies)
 	protected.HandleFunc("GET /api/settings", sysH.GetSettings)
