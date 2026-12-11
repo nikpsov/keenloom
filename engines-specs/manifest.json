@@ -2,7 +2,7 @@
   "mrtt": {
     "repo": "ttrroyy/MRTT",
     "branch": "stable",
-    "revision": "273ae67196213e745b498b5f492748dcd2cd5b43",
+    "revision": "ee5e155d2097e9fb228fd6f127bb11bf0f3192b1",
     "version": "1.8.0-kl2",
     "binaries": [
       "mrtt-client",
