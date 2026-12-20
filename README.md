@@ -52,3 +52,7 @@ wget -qO- https://nikpsov.github.io/keenloom/install.sh | sh
 ## Лицензия
 
 Проект распространяется под лицензией **GNU General Public License v3.0** — см. [LICENSE](LICENSE).
+
+### Правила и VPN
+
+Компонент «Маршрутизация» позволяет направить выбранные сайты или весь интернет одного устройства через VLESS. Установка сама по себе не включает перехват. [Настройка и отмена](docs/guide/quickstart.md#правила-и-vpn)
