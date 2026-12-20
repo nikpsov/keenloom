@@ -12,17 +12,17 @@ import (
 )
 
 type CompileInput struct {
-	Config       Config
-	Snapshot     RouterSnapshot
-	ActiveCore   string // CoreFull | CoreLite
-	RunDir       string // /var/run/keenloom/routing
-	ListCache    *ListCache
-	DNSPort      int
-	TProxyPort   int
-	RedirBase    int
-	RedirCount   int
-	ClashPort    int
-	MixedPort    int
+	Config     Config
+	Snapshot   RouterSnapshot
+	ActiveCore string // CoreFull | CoreLite
+	RunDir     string // /var/run/keenloom/routing
+	ListCache  *ListCache
+	DNSPort    int
+	TProxyPort int
+	RedirBase  int
+	RedirCount int
+	ClashPort  int
+	MixedPort  int
 }
 
 type CompiledPlan struct {
@@ -121,14 +121,14 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 	// 2. Сборка DNS-серверов (router-dns, bootstrap-dns, fakeip + per-L3-exit DNS)
 	routerDNS := buildUpstreamDNSServer("router-dns", cfg.Settings)
 	bootstrapDNS := map[string]any{
-		"tag":    "bootstrap-dns",
-		"type":   "udp",
-		"server": "127.0.0.1",
+		"tag":         "bootstrap-dns",
+		"type":        "udp",
+		"server":      "127.0.0.1",
 		"server_port": 53,
 	}
 	fakeipDNS := map[string]any{
-		"tag":        "fakeip",
-		"type":       "fakeip",
+		"tag":         "fakeip",
+		"type":        "fakeip",
 		"inet4_range": cfg.Settings.FakeIPRange,
 	}
 	dnsServers := []any{routerDNS, bootstrapDNS, fakeipDNS}
@@ -173,7 +173,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			return tag, true
 		}
 		it, ok := ifaceByID[targetID]
-		if !ok || it.KernelIface == "" {
+		if !ok || !it.Available || it.KernelIface == "" || ExitPrioBase+nextExitSlot >= 100 {
 			return "", false
 		}
 		tag := "iface-" + sanitizeTag(it.KernelIface)
@@ -214,6 +214,8 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 
 		if in.ActiveCore == CoreLite && isQUICProtocol(typ) {
 			plan.Warnings = append(plan.Warnings, fmt.Sprintf("Подключение «%s» (%s) требует стандартного ядра sing-box (в lite вырезан QUIC).", c.Name, typ))
+			targetToTag["conn:"+c.ID] = TargetBlock
+			continue
 		}
 		if c.Server != "" {
 			addServerIP(c.Server)
@@ -223,6 +225,9 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 				ob["detour"] = dt
 			} else if dt, ok := targetToTag[c.Detour]; ok && dt != "direct" && dt != "block" {
 				ob["detour"] = dt
+			} else {
+				targetToTag["conn:"+c.ID] = TargetBlock
+				continue
 			}
 		}
 
@@ -350,7 +355,9 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 				members = append(members, t)
 			}
 		}
-		if len(members) == 0 {
+		if len(members) == 0 || (g.Mode == "chain" && (len(members) < 2 || len(members) != len(g.Members))) {
+			targetToTag["group:"+g.ID] = TargetBlock
+			plan.Warnings = append(plan.Warnings, fmt.Sprintf("Группа «%s» недоступна. Трафик заблокирован.", g.Name))
 			continue
 		}
 		if g.Mode == "chain" && len(members) >= 2 {
@@ -434,6 +441,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 	fullSrcIPs := map[string]bool{}
 	fullPolicyMarks := map[uint32]bool{}
 	fullAll := false
+	fullIfaces := map[string]bool{}
 	seenAnyNonDirectCapture := false
 	seenFullVPNRule := false
 
@@ -492,8 +500,8 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 				if t, ok := ensureInterfaceOutbound(r.Target); ok {
 					outTag = t
 				} else {
-					plan.Warnings = append(plan.Warnings, fmt.Sprintf("Правило «%s»: выход %s не найден (пропущено).", r.Name, r.Target))
-					continue
+					plan.Warnings = append(plan.Warnings, fmt.Sprintf("Правило «%s»: выход %s недоступен, трафик заблокирован.", r.Name, r.Target))
+					isBlock = true
 				}
 			} else if t, ok := targetToTag[r.Target]; ok {
 				outTag = t
@@ -503,8 +511,8 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 					isDirect = true
 				}
 			} else {
-				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Правило «%s»: подключение %s не найдено (пропущено).", r.Name, r.Target))
-				continue
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Правило «%s»: подключение %s недоступно, трафик заблокирован.", r.Name, r.Target))
+				isBlock = true
 			}
 		}
 
@@ -695,7 +703,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 
 		// KERNEL BYPASS PROMOTION #2:
 		// CIDR-исключения «Напрямую» выше «Весь трафик → VPN» уходят в KL_BYPASS_NET (0% через sing-box!)
-		if isDirect && seenFullVPNRule && r.Scope.Kind == "all" && len(ruleCIDRs) > 0 {
+		if isDirect && !seenAnyNonDirectCapture && seenFullVPNRule && r.Scope.Kind == "all" && len(ruleCIDRs) > 0 {
 			for _, c := range ruleCIDRs {
 				bypassDstCIDRs[c] = true
 			}
@@ -732,7 +740,11 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 					}
 				}
 			case "segments":
-				fullAll = true
+				for _, id := range r.Scope.Segments {
+					if seg, ok := segByID[id]; ok && seg.CIDR != "" && seenLAN[seg.KernelIface] {
+						fullIfaces[seg.KernelIface] = true
+					}
+				}
 			}
 		} else if !isDirect {
 			seenAnyNonDirectCapture = true
@@ -885,9 +897,9 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			"timestamp": true,
 		},
 		"dns": map[string]any{
-			"servers": dnsServers,
-			"rules":   dnsRules,
-			"final":   "router-dns",
+			"servers":  dnsServers,
+			"rules":    dnsRules,
+			"final":    "router-dns",
 			"strategy": "ipv4_only",
 		},
 		"inbounds":  inbounds,
@@ -949,11 +961,11 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		BypassPolicyMarks: mapUintKeysSorted(bypassPolicyMarks),
 		BypassDstCIDRs:    mapKeysSorted(bypassDstCIDRs),
 		RouteDstCIDRs:     mapKeysSorted(routeDstCIDRs),
-		FullAll:           fullAll,
-		FullSrcMACs:       mapKeysSorted(fullSrcMACs),
-		FullSrcIPs:        mapKeysSorted(fullSrcIPs),
-		FullPolicyMarks:   mapUintKeysSorted(fullPolicyMarks),
-		ExitRoutes:        exitRoutes,
+		FullAll:           fullAll, FullIfaces: mapKeysSorted(fullIfaces),
+		FullSrcMACs:     mapKeysSorted(fullSrcMACs),
+		FullSrcIPs:      mapKeysSorted(fullSrcIPs),
+		FullPolicyMarks: mapUintKeysSorted(fullPolicyMarks),
+		ExitRoutes:      exitRoutes,
 	}
 
 	return plan, nil

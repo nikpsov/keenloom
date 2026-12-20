@@ -424,20 +424,20 @@ func TestCompileSingBox114SchemasAndMarks(t *testing.T) {
 	cfg.Rules = []Rule{
 		{
 			ID: "r_dev_list", Name: "Phone YT", Enabled: true,
-			Scope: RuleScope{Kind: "devices", DeviceMACs: []string{"11:22:33:44:55:66"}},
-			Match: RuleMatch{Kind: "list", Entries: []string{"youtube.com"}},
+			Scope:  RuleScope{Kind: "devices", DeviceMACs: []string{"11:22:33:44:55:66"}},
+			Match:  RuleMatch{Kind: "list", Entries: []string{"youtube.com"}},
 			Target: "conn:wg1",
 		},
 		{
 			ID: "r_dev_all", Name: "Phone Full", Enabled: true,
-			Scope: RuleScope{Kind: "devices", DeviceMACs: []string{"11:22:33:44:55:66"}},
-			Match: RuleMatch{Kind: "all"},
+			Scope:  RuleScope{Kind: "devices", DeviceMACs: []string{"11:22:33:44:55:66"}},
+			Match:  RuleMatch{Kind: "all"},
 			Target: "conn:wg1",
 		},
 		{
 			ID: "r_all_all", Name: "All Direct", Enabled: true,
-			Scope: RuleScope{Kind: "all"},
-			Match: RuleMatch{Kind: "all"},
+			Scope:  RuleScope{Kind: "all"},
+			Match:  RuleMatch{Kind: "all"},
 			Target: TargetDirect,
 		},
 	}
@@ -530,5 +530,49 @@ func TestCompileSingBox114SchemasAndMarks(t *testing.T) {
 	cleanupScript := netctrl.RenderNetfilterHookComplete(nil, nil, nil, "/var/run/keenloom/netfilter.lock")
 	if !strings.Contains(cleanupScript, "kl_route_cleanup") {
 		t.Fatalf("expected kl_route_cleanup when routingPlan is nil")
+	}
+}
+
+func TestProtectedTraffic(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	all := Rule{ID: "first", Enabled: true, Scope: RuleScope{Kind: "all"}, Match: RuleMatch{Kind: "all"}, Target: TargetBlock}
+	direct := all
+	direct.ID = "later"
+	direct.Target = TargetDirect
+	direct.Match = RuleMatch{Kind: "list", Entries: []string{"8.8.8.0/24"}}
+	for _, target := range []string{TargetBlock, "iface:missing", "group:g"} {
+		all.Target = target
+		cfg.Groups = []OutboundGroup{{ID: "g", Mode: "chain", Members: []string{"iface:missing", TargetDirect}}}
+		cfg.Rules = []Rule{all, direct}
+		p, err := Compile(CompileInput{Config: cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !p.Firewall.FullAll || len(p.Firewall.BypassDstCIDRs) > 0 {
+			t.Fatalf("bypass of %s: %+v", target, p.Firewall)
+		}
+		rules := p.SingBoxConfig["route"].(map[string]any)["rules"].([]any)
+		if rules[len(rules)-2].(map[string]any)["action"] != "reject" {
+			t.Fatal(target, rules)
+		}
+	}
+	cfg.Settings.Segments = []string{"Bridge0", "Bridge1"}
+	cfg.Settings.BlockIPv6Leaks = true
+	all.Scope = RuleScope{Kind: "segments", Segments: []string{"Bridge1"}}
+	cfg.Rules = []Rule{all}
+	p, err := Compile(CompileInput{Config: cfg, Snapshot: RouterSnapshot{Segments: []SegmentInfo{{ID: "Bridge1", KernelIface: "br1", CIDR: "192.168.2.0/24"}}}})
+	if err != nil || p.Firewall.FullAll {
+		t.Fatal(err, p.Firewall)
+	}
+	script := netctrl.RenderNetfilterHookComplete(nil, nil, &p.Firewall, "")
+	for _, want := range []string{"KL_ROUTE_FWD -i br1 -p udp -j REJECT", "KL_ROUTE_V6BLK -i br1 -j REJECT", "-D FORWARD -i "} {
+
+		if !strings.Contains(script, want) {
+			t.Fatal(want)
+		}
+	}
+	if strings.Contains(script, "route flush table") {
+		t.Fatal("unscoped cleanup")
 	}
 }

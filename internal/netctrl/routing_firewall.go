@@ -46,6 +46,7 @@ type RoutingFirewallPlan struct {
 	BypassDstCIDRs    []string
 	RouteDstCIDRs     []string
 	FullAll           bool
+	FullIfaces        []string
 	FullSrcMACs       []string
 	FullSrcIPs        []string
 	FullPolicyMarks   []uint32
@@ -86,13 +87,9 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("        ipt -t \"$t\" -F \"$sub\" || true\n")
 	b.WriteString("        ipt -t \"$t\" -X \"$sub\" || true\n")
 	b.WriteString("    done\n")
-	b.WriteString("    IP_BIN=\"/opt/sbin/ip\"\n")
-	b.WriteString("    [ -x \"$IP_BIN\" ] || IP_BIN=\"ip\"\n")
-	b.WriteString("    \"$IP_BIN\" -4 rule del fwmark 0x20000000/0x20000000 lookup 118 2>/dev/null || true\n")
-	b.WriteString("    \"$IP_BIN\" -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true\n")
-	b.WriteString("    \"$IP_BIN\" -4 route flush table 118 2>/dev/null || true\n")
 	b.WriteString("}\n\n")
 
+	b.WriteString(cleanupPolicyRoutes)
 	if rp == nil || !rp.Enabled || len(rp.LANIfaces) == 0 || rp.RedirBasePort <= 0 {
 		b.WriteString("if ipt -t nat -L KL_ROUTE_DNS -n >/dev/null 2>&1 || ipt -t nat -L KL_ROUTE_TCP -n >/dev/null 2>&1 || ipt -t mangle -L KL_ROUTE_UDP -n >/dev/null 2>&1; then\n")
 		b.WriteString("    kl_route_cleanup\n")
@@ -132,14 +129,16 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	writeIpsetSwap(b, "KL_DENY_MAC", "hash:mac", rp.DenyMACs)
 	writeIpsetSwap(b, "KL_BYPASS_NET", "hash:net", rp.BypassDstCIDRs)
 	writeIpsetSwap(b, "KL_ROUTE_NET", "hash:net", rp.RouteDstCIDRs)
+	if len(rp.RouteDstCIDRs) > 0 || len(rp.DenyMACs) > 0 {
+		b.WriteString("else\n    return 1\n")
+	}
 	b.WriteString("fi\n\n")
 
 	// Настройка ip rule / table для UDP TPROXY (prio < 100, выше системного правила Keenetic 104)
 	fmt.Fprintf(b, "if [ \"$HAS_TPROXY\" = \"1\" ]; then\n")
 	fmt.Fprintf(b, "    \"$IP_BIN\" -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable)
-	fmt.Fprintf(b, "    \"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || \"$IP_BIN\" -4 rule add fwmark 0x%x lookup %d pref %d 2>/dev/null || true\n",
-		rp.TProxyMark, rp.TProxyMask, rp.TProxyTable, rp.TProxyPriority, rp.TProxyMark, rp.TProxyTable, rp.TProxyPriority)
-	fmt.Fprintf(b, "    \"$IP_BIN\" -4 route replace local 0.0.0.0/0 dev lo table %d 2>/dev/null || true\n", rp.TProxyTable)
+	fmt.Fprintf(b, "    \"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || return 1\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable, rp.TProxyPriority)
+	fmt.Fprintf(b, "    \"$IP_BIN\" -4 route add local 0.0.0.0/0 dev lo table %d 2>/dev/null || return 1\n", rp.TProxyTable)
 	b.WriteString("fi\n")
 
 	// Выделенные таблицы маршрутизации для L3-выходов (OpkgTun / WireguardN / интерфейсы Keenetic)
@@ -148,9 +147,8 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 			continue
 		}
 		fmt.Fprintf(b, "\"$IP_BIN\" -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", er.Mark, er.Mask, er.Table)
-		fmt.Fprintf(b, "\"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || \"$IP_BIN\" -4 rule add fwmark 0x%x lookup %d pref %d 2>/dev/null || true\n",
-			er.Mark, er.Mask, er.Table, er.Priority, er.Mark, er.Table, er.Priority)
-		fmt.Fprintf(b, "\"$IP_BIN\" -4 route replace default dev %s table %d 2>/dev/null || true\n", er.KernelIface, er.Table)
+		fmt.Fprintf(b, "\"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || return 1\n", er.Mark, er.Mask, er.Table, er.Priority)
+		fmt.Fprintf(b, "\"$IP_BIN\" -4 route add default dev %s proto 99 table %d 2>/dev/null || return 1\n", er.KernelIface, er.Table)
 	}
 	b.WriteString("\n")
 
@@ -230,30 +228,35 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 		fmt.Fprintf(b, "    ipt -t filter -A KL_ROUTE_FWD -d %s -j REJECT --reject-with icmp-net-unreachable || true\n", rp.FakeIPRange)
 	}
 	b.WriteString("    if [ \"$HAS_TPROXY\" = \"0\" ]; then\n")
-	if rp.FakeIPRange != "" {
-		fmt.Fprintf(b, "        ipt -t filter -A KL_ROUTE_FWD -p udp --dport 443 -d %s -j REJECT --reject-with icmp-port-unreachable || true\n", rp.FakeIPRange)
+	writeCommonBypasses(b, "filter", "KL_ROUTE_FWD", rp)
+	if rp.ExcludeNTP {
+		b.WriteString("        ipt -t filter -A KL_ROUTE_FWD -p udp --dport 123 -j RETURN || true\n")
 	}
-	if len(rp.RouteDstCIDRs) > 0 {
-		b.WriteString("        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t filter -A KL_ROUTE_FWD -p udp --dport 443 -m set --match-set KL_ROUTE_NET dst -j REJECT --reject-with icmp-port-unreachable || true\n")
-	}
+	protected := *rp
+	protected.FullSNI = false
+	protected.FakeIPRange = ""
+	writeCaptureTargets(b, "filter", "KL_ROUTE_FWD", "udp", &protected, "-j REJECT --reject-with icmp-port-unreachable")
 	b.WriteString("    fi\n")
-	b.WriteString("    ensure_top_rule filter FORWARD -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_FWD\n")
+	b.WriteString("    flush_tag_chain filter FORWARD KEENLOOM_ROUTE\n")
+	for _, dev := range rp.LANIfaces {
+		fmt.Fprintf(b, "    ensure_top_rule filter FORWARD -i %s -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_FWD\n", dev)
+	}
 	b.WriteString("fi\n")
 }
 
 func writeIpsetSwap(b *bytes.Buffer, name, setType string, items []string) {
 	tmp := name + "_T"
-	fmt.Fprintf(b, "    \"$IPSET\" create %s %s -exist 2>/dev/null || true\n", name, setType)
+	fmt.Fprintf(b, "    \"$IPSET\" create %s %s -exist 2>/dev/null || return 1\n", name, setType)
 	fmt.Fprintf(b, "    \"$IPSET\" destroy %s 2>/dev/null || true\n", tmp)
-	fmt.Fprintf(b, "    \"$IPSET\" create %s %s 2>/dev/null || true\n", tmp, setType)
+	fmt.Fprintf(b, "    \"$IPSET\" create %s %s 2>/dev/null || return 1\n", tmp, setType)
 	if len(items) > 0 {
-		fmt.Fprintf(b, "    \"$IPSET\" restore -! <<'EOF_%s'\n", name)
+		fmt.Fprintf(b, "    \"$IPSET\" restore -! <<'EOF_%s' || return 1\n", name)
 		for _, it := range items {
 			fmt.Fprintf(b, "add %s %s\n", tmp, it)
 		}
 		fmt.Fprintf(b, "EOF_%s\n", name)
 	}
-	fmt.Fprintf(b, "    \"$IPSET\" swap %s %s 2>/dev/null || true\n", tmp, name)
+	fmt.Fprintf(b, "    \"$IPSET\" swap %s %s 2>/dev/null || return 1\n", tmp, name)
 	fmt.Fprintf(b, "    \"$IPSET\" destroy %s 2>/dev/null || true\n", tmp)
 }
 
@@ -323,6 +326,9 @@ func writeCaptureTargets(b *bytes.Buffer, tbl, chain, proto string, rp *RoutingF
 	if len(rp.RouteDstCIDRs) > 0 {
 		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -p %s -m set --match-set KL_ROUTE_NET dst %s || true\n", tbl, chain, proto, action)
 	}
+	for _, dev := range rp.FullIfaces {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -i %s -p %s %s || return 1\n", tbl, chain, dev, proto, action)
+	}
 	// 4) Конкретные устройства / политики в режиме «Весь трафик → VPN»
 	// Матчим и по -s IP/32 (не зависит от xt_mac.ko!), и по MAC / connmark.
 	for _, ip := range rp.FullSrcIPs {
@@ -339,10 +345,13 @@ func writeCaptureTargets(b *bytes.Buffer, tbl, chain, proto string, rp *RoutingF
 // appendRoutingIPv6Guard добавляет опциональную блокировку утечек IPv6 в ip6tables (filter FORWARD)
 // только для устройств/политик в режиме «Весь трафик → VPN» и только пока живо ядро маршрутизации.
 func appendRoutingIPv6Guard(b *bytes.Buffer, rp *RoutingFirewallPlan) {
+	b.WriteString(cleanupIPv6)
 	if rp == nil || !rp.Enabled || !rp.BlockIPv6Leaks || len(rp.LANIfaces) == 0 || rp.RedirBasePort <= 0 {
+		b.WriteString("if [ \"$type\" = \"ip6tables\" ]; then kl_v6_cleanup; fi\n[ \"$type\" = \"ip6tables\" ] && exit 0\n")
 		return
 	}
-	if !rp.FullAll && len(rp.FullSrcMACs) == 0 && len(rp.FullPolicyMarks) == 0 {
+	if !rp.FullAll && len(rp.FullIfaces) == 0 && len(rp.FullSrcMACs) == 0 && len(rp.FullPolicyMarks) == 0 {
+		b.WriteString("if [ \"$type\" = \"ip6tables\" ]; then kl_v6_cleanup; exit 0; fi\n")
 		return
 	}
 	portPattern := fmt.Sprintf("%04X", rp.RedirBasePort)
@@ -350,22 +359,15 @@ func appendRoutingIPv6Guard(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 		portPattern = fmt.Sprintf("(%04X|%04X)", rp.RedirBasePort, rp.ClashPort)
 	}
 	b.WriteString("if [ \"$type\" = \"ip6tables\" ]; then\n")
-	b.WriteString("    IPT6=\"/opt/sbin/ip6tables\"\n")
-	b.WriteString("    [ -x \"$IPT6\" ] || IPT6=\"ip6tables\"\n")
-	b.WriteString("    command -v \"$IPT6\" >/dev/null 2>&1 || exit 0\n")
-	b.WriteString("    kl_v6_cleanup() {\n")
-	b.WriteString("        while \"$IPT6\" -D FORWARD -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null; do :; done\n")
-	b.WriteString("        \"$IPT6\" -F KL_ROUTE_V6BLK 2>/dev/null || true\n")
-	b.WriteString("        \"$IPT6\" -X KL_ROUTE_V6BLK 2>/dev/null || true\n")
-	b.WriteString("    }\n")
+	b.WriteString("    command -v \"$IPT6\" >/dev/null 2>&1 || exit 1\n")
 	fmt.Fprintf(b, "    if ! grep -qiE ':%s (00000000|00000000000000000000000000000000):0000 0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then\n", portPattern)
 	b.WriteString("        kl_v6_cleanup\n")
 	b.WriteString("        exit 0\n")
 	b.WriteString("    fi\n")
 	b.WriteString("    if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
 	b.WriteString("        kl_v6_cleanup\n")
-	b.WriteString("        \"$IPT6\" -N KL_ROUTE_V6BLK 2>/dev/null || true\n")
-	b.WriteString("        \"$IPT6\" -F KL_ROUTE_V6BLK 2>/dev/null || true\n")
+	b.WriteString("        \"$IPT6\" -N KL_ROUTE_V6BLK 2>/dev/null || exit 1\n")
+	b.WriteString("        \"$IPT6\" -F KL_ROUTE_V6BLK 2>/dev/null || exit 1\n")
 	b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -d fe80::/10 -j RETURN 2>/dev/null || true\n")
 	b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -d fc00::/7 -j RETURN 2>/dev/null || true\n")
 	b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -d ff00::/8 -j RETURN 2>/dev/null || true\n")
@@ -375,18 +377,21 @@ func appendRoutingIPv6Guard(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	for _, mark := range rp.BypassPolicyMarks {
 		fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m connmark --mark 0x%x/0x0fffffff -j RETURN 2>/dev/null || true\n", mark)
 	}
+	for _, dev := range rp.FullIfaces {
+		fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -i %s -j REJECT --reject-with icmp6-adm-prohibited || exit 1\n", dev)
+	}
 	if rp.FullAll {
-		b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || true\n")
+		b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || exit 1\n")
 	} else {
 		for _, mac := range rp.FullSrcMACs {
-			fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m mac --mac-source %s -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || true\n", mac)
+			fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m mac --mac-source %s -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || exit 1\n", mac)
 		}
 		for _, mark := range rp.FullPolicyMarks {
-			fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m connmark --mark 0x%x/0x0fffffff -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || true\n", mark)
+			fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m connmark --mark 0x%x/0x0fffffff -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || exit 1\n", mark)
 		}
 	}
 	for _, lanIf := range rp.LANIfaces {
-		fmt.Fprintf(b, "        \"$IPT6\" -I FORWARD 1 -i %s -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null || true\n", lanIf)
+		fmt.Fprintf(b, "        \"$IPT6\" -I FORWARD 1 -i %s -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null || exit 1\n", lanIf)
 	}
 	b.WriteString("    fi\n")
 	b.WriteString("    exit 0\n")
@@ -440,3 +445,36 @@ func CheckRoutingFirewallActive() (dnsActive bool, tcpActive bool) {
 	text := string(out)
 	return strings.Contains(text, "-j KL_ROUTE_DNS"), strings.Contains(text, "-j KL_ROUTE_TCP")
 }
+
+const cleanupIPv6 = `
+IPT6="/opt/sbin/ip6tables"
+[ -x "$IPT6" ] || IPT6=ip6tables
+kl_v6_cleanup() {
+    "$IPT6" -S FORWARD 2>/dev/null | awk '/KEENLOOM_ROUTE_V6/ && /-j KL_ROUTE_V6BLK/ { for(i=1;i<=NF;i++) if($i=="-i") print $(i+1) }' |
+    while read -r dev; do
+        "$IPT6" -D FORWARD -i "$dev" -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null || true
+    done
+    "$IPT6" -F KL_ROUTE_V6BLK 2>/dev/null || true
+    "$IPT6" -X KL_ROUTE_V6BLK 2>/dev/null || true
+}
+`
+const cleanupPolicyRoutes = `
+IP_BIN="/opt/sbin/ip"
+[ -x "$IP_BIN" ] || IP_BIN=ip
+if "$IP_BIN" -4 rule show 2>/dev/null | grep -Eq "lookup (118|12[0-9]|13[01])( |$)"; then
+for mask in 0x20000000/0x20000000 0x400000/0x400000; do
+    if "$IP_BIN" -4 rule del pref 95 fwmark "$mask" lookup 118 2>/dev/null; then
+        "$IP_BIN" -4 route del local 0.0.0.0/0 dev lo table 118 2>/dev/null || true
+    fi
+done
+slot=0
+while [ "$slot" -lt 12 ]; do
+    tbl=$((120+slot))
+    mark=$(printf '0x%x' $((0x10010000+slot*65536)))
+    if "$IP_BIN" -4 rule del pref $((90+slot)) fwmark "$mark/0x10ff0000" lookup "$tbl" 2>/dev/null; then
+        "$IP_BIN" -4 route del default proto 99 table "$tbl" 2>/dev/null || true
+    fi
+    slot=$((slot+1))
+done
+fi
+`

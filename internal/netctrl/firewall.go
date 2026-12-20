@@ -128,12 +128,7 @@ func RenderNetfilterHookComplete(rules []ServerFirewallRule, hubRules []HubFirew
 	var b bytes.Buffer
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("# Managed by keenloom — do not edit manually.\n")
-	if routingPlan != nil && routingPlan.Enabled && routingPlan.BlockIPv6Leaks &&
-		(routingPlan.FullAll || len(routingPlan.FullSrcMACs) > 0 || len(routingPlan.FullPolicyMarks) > 0) {
-		appendRoutingIPv6Guard(&b, routingPlan)
-	} else {
-		b.WriteString("[ \"$type\" = \"ip6tables\" ] && exit 0\n\n")
-	}
+	appendRoutingIPv6Guard(&b, routingPlan)
 	b.WriteString("IPT=\"/opt/sbin/iptables\"\n")
 	b.WriteString("[ -x \"$IPT\" ] || IPT=\"iptables\"\n\n")
 	b.WriteString("KVER=\"$(uname -r 2>/dev/null)\"\n")
@@ -302,9 +297,9 @@ func RenderNetfilterHookComplete(rules []ServerFirewallRule, hubRules []HubFirew
 
 	fmt.Fprintf(&b, "if command -v flock >/dev/null 2>&1; then\n")
 	fmt.Fprintf(&b, "    mkdir -p \"$(dirname %s)\" 2>/dev/null || true\n", lockFile)
-	fmt.Fprintf(&b, "    ( flock -w 5 9 || exit 0; apply_all ) 9>%s\n", lockFile)
+	fmt.Fprintf(&b, "    ( flock -w 5 9 || exit 1; apply_all ) 9>%s\n", lockFile)
 	fmt.Fprintf(&b, "else\n    apply_all\nfi\n")
-	b.WriteString("exit 0\n")
+	b.WriteString("exit $?\n")
 	return b.String()
 }
 
@@ -489,17 +484,24 @@ func ApplyNetfilterHookComplete(hookPath, lockFile string, rules []ServerFirewal
 		return err
 	}
 	var lastErr error
-	for attempt := 1; attempt <= 3; attempt++ {
-		cmd := exec.Command("/bin/sh", hookPath)
-		cmd.Env = append(os.Environ(), "type=iptables", "table=")
-		if out, err := cmd.CombinedOutput(); err == nil {
-			return nil
-		} else {
-			lastErr = fmt.Errorf("run %s (attempt %d): %w (%s)", hookPath, attempt, err, strings.TrimSpace(string(out)))
-			time.Sleep(time.Duration(attempt) * time.Second)
+	for _, kind := range []string{"ip6tables", "iptables"} {
+		lastErr = nil
+		for attempt := 1; attempt <= 3; attempt++ {
+			cmd := exec.Command("/bin/sh", hookPath)
+			cmd.Env = append(os.Environ(), "type="+kind, "table=")
+			if out, err := cmd.CombinedOutput(); err == nil {
+				lastErr = nil
+				break
+			} else {
+				lastErr = fmt.Errorf("run %s (attempt %d): %w (%s)", hookPath, attempt, err, strings.TrimSpace(string(out)))
+				time.Sleep(time.Duration(attempt) * time.Second)
+			}
+		}
+		if lastErr != nil {
+			return lastErr
 		}
 	}
-	return lastErr
+	return nil
 }
 
 // FlushAllKeenloomRules удаляет все активные правила iptables с комментарием KEENLOOM_*
@@ -531,18 +533,8 @@ done
 for setname in KL_DENY_MAC KL_BYPASS_NET KL_ROUTE_NET; do
     ipset destroy "$setname" 2>/dev/null || true
 done
-ip -4 rule del fwmark 0x20000000/0x20000000 lookup 118 2>/dev/null || true
-ip -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true
-ip -4 route flush table 118 2>/dev/null || true
-for tbl in 120 121 122 123 124 125 126 127 128 129 130 131; do
-    ip -4 rule del lookup "$tbl" 2>/dev/null || true
-    ip -4 route flush table "$tbl" 2>/dev/null || true
-done
-if command -v ip6tables >/dev/null 2>&1; then
-    while ip6tables -D FORWARD -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null; do :; done
-    ip6tables -F KL_ROUTE_V6BLK 2>/dev/null || true
-    ip6tables -X KL_ROUTE_V6BLK 2>/dev/null || true
-fi
+ ` + cleanupPolicyRoutes + cleanupIPv6 + `
+kl_v6_cleanup
 `
 	_ = exec.Command("/bin/sh", "-c", script).Run()
 }
