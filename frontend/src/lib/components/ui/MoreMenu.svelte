@@ -11,10 +11,12 @@
 		label = 'Ещё действия',
 		buttonClass = '',
 		icon = 'more',
+		text = '',
 		children
 	}: {
 		label?: string;
 		buttonClass?: string;
+		text?: string;
 		icon?: 'more' | 'chevron-down';
 		children: Snippet<[close: () => void]>;
 	} = $props();
@@ -49,8 +51,9 @@
 	});
 </script>
 
-<details bind:this={detailsEl} class="kl-more-menu" class:is-links={icon === 'chevron-down'}>
+<details bind:this={detailsEl} class="kl-more-menu" class:has-text={!!text} class:is-links={icon === 'chevron-down'}>
 	<summary aria-label={label} title={label} class={buttonClass}>
+		{#if text}<span>{text}</span>{/if}
 		<Icon name={icon} size={16} />
 	</summary>
 	<div class="kl-more-menu-pop" role="menu">

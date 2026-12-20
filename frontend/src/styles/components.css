@@ -740,7 +740,8 @@
 		position: relative;
 		display: inline-flex;
 	}
-	.kl-more-menu > summary {
+	.kl-more-menu.has-text > summary { list-style: none; }
+	.kl-more-menu:not(.has-text) > summary {
 		list-style: none;
 		width: 28px;
 		height: 28px;
@@ -756,8 +757,8 @@
 	.kl-more-menu > summary::-webkit-details-marker {
 		display: none;
 	}
-	.kl-more-menu > summary:hover,
-	.kl-more-menu[open] > summary {
+	.kl-more-menu:not(.has-text) > summary:hover,
+	.kl-more-menu:not(.has-text)[open] > summary {
 		background: var(--bg-hover);
 		color: var(--text);
 		border-color: var(--border);
@@ -777,7 +778,7 @@
 		flex-direction: column;
 		gap: 1px;
 	}
-	.kl-more-menu.is-links > summary {
+	.kl-more-menu.is-links:not(.has-text) > summary {
 		padding: 0;
 	}
 	.kl-more-menu.is-links .kl-more-menu-pop {

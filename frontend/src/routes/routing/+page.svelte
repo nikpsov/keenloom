@@ -14,7 +14,7 @@
 	import ComponentGuard from '$lib/components/ComponentGuard.svelte';
 	import PageHeader from '$lib/components/layout/PageHeader.svelte';
 	import FormField from '$lib/components/patterns/FormField.svelte';
-	import FormSection from '$lib/components/patterns/FormSection.svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import ListState from '$lib/components/patterns/ListState.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LiveLogModal from '$lib/components/ui/LiveLogModal.svelte';
@@ -27,6 +27,7 @@
 	import SubscriptionFormModal from '$lib/features/routing/SubscriptionFormModal.svelte';
 	import {
 		DNS_MODE_HINT,
+		deviceLabel,
 		formatSubQuota,
 		matchLabel,
 		ruleAppliesToDevice,
@@ -86,6 +87,15 @@
 	let memoryLimitMib = $state(0);
 	let settingsSynced = $state(false);
 
+	let dirty = $state(false);
+	let autoRefreshHours = $state(24);
+	let diagnoseOpen = $state(false);
+	function openDiagnosis() {
+		diagResult = null;
+		diagErr = '';
+		diagDeviceMac = filterDeviceMac;
+		diagnoseOpen = true;
+	}
 	const data = $derived(routingStore.data);
 	const status = $derived(data?.status ?? null);
 	const config = $derived(data?.config ?? null);
@@ -121,6 +131,9 @@
 	});
 
 	function syncSettingsFromConfig(cfg: NonNullable<typeof config>) {
+
+		if (dirty) return;
+		autoRefreshHours = cfg.settings.autoRefreshHours ?? 24;
 		dnsMode = cfg.settings.dnsMode === 'custom' ? 'custom' : 'router';
 		customDns = cfg.settings.customDns ?? '';
 		geoSiteUrl = cfg.settings.geoSiteUrl ?? '';
@@ -179,19 +192,6 @@
 			e.preventDefault();
 			selectTab(tabs[next].id, true);
 		}
-	}
-
-	function statusBadgeProps(): { text: string; variant: 'ok' | 'err' | 'warn' | 'neutral' } {
-		if (!status) return { text: 'Загрузка', variant: 'neutral' };
-		if (status.state === 'running') {
-			return {
-				text: status.captureMode === 'redirect' ? 'Активна (Redirect)' : 'Активна (Hybrid)',
-				variant: 'ok'
-			};
-		}
-		if (status.state === 'no_core') return { text: 'Нет ядра', variant: 'warn' };
-		if (status.state === 'error') return { text: 'Ошибка', variant: 'err' };
-		return { text: 'Выключена', variant: 'neutral' };
 	}
 
 	async function runBusy(fn: () => Promise<void>) {
@@ -398,7 +398,7 @@
 		await runBusy(async () => {
 			const res = await api.routingSelectSubServer(subId, serverId);
 			routingStore.patchState(res);
-			app.notifySuccess('Активный сервер переключён');
+			app.notifySuccess(config?.enabled ? 'Активный сервер переключён' : 'Выбор сервера сохранён');
 		});
 	}
 
@@ -423,11 +423,17 @@
 	async function handleSaveSettings(e: SubmitEvent) {
 		e.preventDefault();
 		if (!config) return;
+
+		if (!activeSegments.length) {
+			app.notifyError('Выберите хотя бы одну домашнюю сеть.');
+			return;
+		}
 		await runBusy(async () => {
 			const res = await api.routingUpdateSettings({
 				corePreference: corePref,
 				settings: {
 					...config.settings,
+					autoRefreshHours,
 					dnsMode,
 					customDns: dnsMode === 'custom' ? customDns.trim() : '',
 					geoSiteUrl: geoSiteUrl.trim(),
@@ -441,6 +447,7 @@
 					memoryLimitMib: Number(memoryLimitMib) || 0
 				}
 			});
+			dirty = false;
 			routingStore.patchState(res);
 			app.notifySuccess('Настройки маршрутизации применены');
 		});
@@ -457,38 +464,39 @@
 </script>
 
 <ComponentGuard id="routing" name="Маршрутизация">
-	{@const badge = statusBadgeProps()}
-	<div class="flex items-start justify-between gap-4 flex-wrap">
-		<PageHeader
-			title="Маршрутизация"
-			badge={status?.activeCore ? status.activeCore : 'sing-box-lx'}
-			subtitle="Направляйте выбранные сайты, сервисы, устройства или политики Keenetic через VPN-подписки и туннели Keenloom. Прямой трафик идёт на полной скорости роутера."
-		/>
-		<div class="flex items-center gap-3 flex-wrap pt-1">
-			<StatusBadge text={badge.text} variant={badge.variant} dot />
+
+	<div class="flex items-start justify-between gap-2 flex-wrap mb-2">
+		<PageHeader title="Маршрутизация" />
+		<div class="flex items-center gap-3 ml-auto">
 			{#if config}
 				<label class="flex items-center gap-2 text-[13px] font-medium cursor-pointer">
 					<input
-						type="checkbox"
+						type="checkbox" aria-label="Включить маршрутизацию"
 						switch
 						checked={config.enabled}
 						disabled={busy}
 						onchange={(e) => handleToggleEnabled(e.currentTarget.checked)}
 					/>
-					<span>{config.enabled ? 'Включена' : 'Выключена'}</span>
+					<span>{status?.state === 'error' ? 'Ошибка запуска' : config.enabled ? 'Включена' : 'Выключена'}</span>
 				</label>
 			{/if}
-			<button type="button" class="kl-btn kl-btn-sm" onclick={() => (liveConnsOpen = true)}>
-				<Icon name="network" size={14} />
-				<span>Соединения</span>
-			</button>
-			<button type="button" class="kl-btn kl-btn-sm" onclick={() => (logOpen = true)}>
-				<Icon name="terminal" size={14} />
-				<span>Журнал</span>
-			</button>
+
+			<MoreMenu label="Действия маршрутизации">
+				{#snippet children(close)}
+					<button type="button" class="kl-more-menu-item" onclick={() => { close(); openDiagnosis(); }}>Проверить сайт</button>
+					<button type="button" class="kl-more-menu-item" onclick={() => { close(); liveConnsOpen = true; }}>Активные соединения</button>
+					<button type="button" class="kl-more-menu-item" onclick={() => { close(); logOpen = true; }}>Журнал</button>
+					<button type="button" class="kl-more-menu-item" disabled={refreshingLists} onclick={() => { close(); void handleRefreshLists(); }}>Обновить списки</button>
+				{/snippet}
+			</MoreMenu>
 		</div>
 	</div>
-
+	{#if status?.state === 'running' && status.captureMode === 'redirect'}
+		<div class="kl-alert kl-alert-warn mb-4" role="status">Работает только TCP. Для полного VPN соединения UDP блокируются. Вызовы и игры могут не работать.</div>
+	{/if}
+	{#each status?.warnings ?? [] as warning}
+		<div class="kl-alert kl-alert-warn mb-2" role="status">{warning}</div>
+	{/each}
 	{#if status?.state === 'no_core'}
 		<div class="kl-alert kl-alert-warn mb-4 flex items-center justify-between gap-3 flex-wrap" role="status">
 			<span>
@@ -541,27 +549,18 @@
 				<div class="kl-toolbar-c">
 					<div class="flex items-center gap-2 flex-wrap">
 						<select
-							class="kl-select text-[13px]"
+							class="kl-select text-[13px] max-w-xs"
 							aria-label="Фильтр правил по устройству"
 							bind:value={filterDeviceMac}
 						>
-							<option value="">Все устройства (общий список)</option>
+							<option value="">Все устройства</option>
 							{#each devices as dev (dev.mac)}
-								<option value={dev.mac}>Правила для: {dev.name}</option>
+								<option value={dev.mac}>{deviceLabel(dev, devices)}</option>
 							{/each}
 						</select>
-						<span class="text-[12px] text-muted">Правила срабатывают сверху вниз — верхние важнее</span>
+						<span class="text-[12px] text-muted">Первым сработает верхнее подходящее правило.</span>
 					</div>
 					<div class="flex items-center gap-2">
-						<button
-							type="button"
-							class="kl-btn kl-btn-sm"
-							disabled={refreshingLists}
-							onclick={handleRefreshLists}
-						>
-							<Icon name="refresh" size={14} />
-							<span>{refreshingLists ? 'Обновляю…' : 'Обновить списки'}</span>
-						</button>
 						<button
 							type="button"
 							class="kl-btn kl-btn-primary kl-btn-sm"
@@ -579,7 +578,7 @@
 				{#if filteredRules.length === 0}
 					<ListState loading={false}>
 						{#if filterDeviceMac}
-							Для выбранного устройства сейчас нет активных правил — весь его трафик идёт напрямую.
+							Для выбранного устройства нет правил.
 						{:else}
 							Правил пока нет. Сначала добавьте VPN-подписку или подключение на вкладке «Подключения», затем нажмите «Добавить правило».
 						{/if}
@@ -588,7 +587,7 @@
 					<div class="kl-card divide-y divide-border">
 						{#each filteredRules as r, idx (r.id)}
 							{@const globalIdx = config.rules.findIndex((x) => x.id === r.id)}
-							<div class="kl-entity-row p-4 flex items-center justify-between gap-3 flex-wrap">
+							<div class="kl-entity-row p-3 flex items-center justify-between gap-3 flex-wrap">
 								<div class="flex items-start gap-3 min-w-0 flex-1">
 									<span class="text-[12px] font-medium text-muted tabular pt-1 w-6 shrink-0">
 										#{globalIdx + 1}
@@ -605,10 +604,13 @@
 											{:else}
 												<StatusBadge text={targetLabel(r.target, config, interfaces)} variant="blue" />
 											{/if}
+
+											{#if r.match.kind === 'all'}<StatusBadge text="Весь трафик" variant="warn" />{/if}
 										</div>
 										<div class="text-[13px] text-muted mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
-											<span><strong>Для кого:</strong> {scopeLabel(r, devices, policies, segments)}</span>
-											<span><strong>Что:</strong> {matchLabel(r, presets)}</span>
+
+											<span>{scopeLabel(r, devices, policies, segments)}</span>
+											{#if r.match.kind !== 'all'}<span>{matchLabel(r, presets)}</span>{/if}
 										</div>
 									</div>
 								</div>
@@ -679,33 +681,28 @@
 			</div>
 		{:else if activeTab === 'connections'}
 			<div id="route-panel-connections" role="tabpanel" aria-labelledby="route-tab-connections" class="flex flex-col gap-5">
-				<div class="flex flex-col gap-3">
-					<div class="kl-toolbar-c">
-						<h2 class="text-[15px] font-semibold">Подписки VPN</h2>
-						<button
-							type="button"
-							class="kl-btn kl-btn-primary kl-btn-sm"
-							onclick={() => {
-								editingSub = null;
-								subModalOpen = true;
-							}}
-						>
-							<Icon name="plus" size={14} />
-							<span>Добавить подписку</span>
-						</button>
-					</div>
 
-					{#if config.subscriptions.length === 0}
-						<ListState loading={false}>
-							Подписок пока нет. Добавьте URL-ссылку подписки от вашего VPN-провайдера.
-						</ListState>
-					{:else}
-						<div class="flex flex-col gap-3">
+				<div class="flex items-center justify-between gap-2">
+					<h2 class="text-base font-semibold">Мои подключения</h2>
+					<MoreMenu label="Добавить подключение" text="Добавить" icon="chevron-down" buttonClass="kl-btn kl-btn-sm kl-btn-primary">
+						{#snippet children(close)}
+							<button type="button" class="kl-more-menu-item" onclick={() => { close(); editingSub = null; subModalOpen = true; }}>Подписка VPN</button>
+							<button type="button" class="kl-more-menu-item" onclick={() => { close(); editingConn = null; connModalOpen = true; }}>Отдельное подключение</button>
+							<button type="button" class="kl-more-menu-item" onclick={() => { close(); editingGrp = null; grpModalOpen = true; }}>Группа или цепочка</button>
+						{/snippet}
+					</MoreMenu>
+				</div>
+				{#if !config.subscriptions.length && !config.connections.length && !config.groups.length}
+					<ListState loading={false}>Нажмите «Добавить», чтобы подключить подписку VPN или отдельный сервер.</ListState>
+				{/if}
+				{#if config.subscriptions.length}
+					<h3 class="font-medium text-sm">Подписки VPN</h3>
+					<div class="kl-card divide-y divide-border">
 							{#each config.subscriptions as sub (sub.id)}
 								{@const quota = formatSubQuota(sub.userInfo)}
-								<div class="kl-card p-4 flex flex-col gap-3">
-									<div class="flex items-start justify-between gap-3 flex-wrap">
-										<div class="min-w-0">
+
+								<div class="flex items-center flex-wrap gap-3 p-3">
+									<div class="min-w-0 flex-1">
 											<div class="flex items-center gap-2 flex-wrap">
 												<span class="font-semibold text-[14px]">{sub.name}</span>
 												<StatusBadge
@@ -723,18 +720,41 @@
 												<div class="text-[12px] text-err mt-1">{sub.lastError}</div>
 											{/if}
 										</div>
-										<div class="flex items-center gap-2">
+									{#if sub.mode === 'manual' && sub.servers.length > 0}
+
+										<div class="w-full sm:w-auto sm:max-w-xs max-sm:order-last min-w-0">
+											<select
+												id={`sub-srv-${sub.id}`}
+												aria-label={"Активный сервер подписки " + sub.name} class="kl-select"
+												value={sub.activeServerId || sub.servers[0].id}
+												disabled={busy}
+												onchange={(e) => {
+													const select = e.currentTarget;
+													const id = select.value;
+													select.value = sub.activeServerId || sub.servers[0].id;
+													void handleSelectSubServer(sub.id, id);
+												}}
+											>
+												{#each sub.servers as srv (srv.id)}
+													<option value={srv.id} disabled={srv.excluded}>
+														{srv.name} ({srv.protocol.toUpperCase()})
+													</option>
+												{/each}
+											</select>
+
+										</div>
+									{/if}
+											<MoreMenu label={`Ещё действия для подписки ${sub.name}`}>
+												{#snippet children(close)}
 											<button
 												type="button"
-												class="kl-btn kl-btn-sm"
+												class="kl-more-menu-item"
 												disabled={refreshingSubId === sub.id}
-												onclick={() => handleRefreshSub(sub)}
+												onclick={() => { close(); void handleRefreshSub(sub); }}
 											>
 												<Icon name="refresh" size={14} />
 												<span>{refreshingSubId === sub.id ? 'Обновляю…' : 'Обновить'}</span>
 											</button>
-											<MoreMenu label={`Ещё действия для подписки ${sub.name}`}>
-												{#snippet children(close)}
 													<button
 														type="button"
 														class="kl-more-menu-item"
@@ -760,56 +780,16 @@
 													</button>
 												{/snippet}
 											</MoreMenu>
-										</div>
-									</div>
-
-									{#if sub.mode === 'manual' && sub.servers.length > 0}
-										<FormField for={`sub-srv-${sub.id}`} label="Активный сервер (переключается мгновенно)">
-											<select
-												id={`sub-srv-${sub.id}`}
-												class="kl-select"
-												value={sub.activeServerId || sub.servers[0].id}
-												disabled={busy}
-												onchange={(e) => handleSelectSubServer(sub.id, e.currentTarget.value)}
-											>
-												{#each sub.servers as srv (srv.id)}
-													<option value={srv.id}>
-														{srv.name} ({srv.protocol.toUpperCase()})
-													</option>
-												{/each}
-											</select>
-										</FormField>
-									{/if}
 								</div>
 							{/each}
 						</div>
 					{/if}
-				</div>
 
-				<div class="flex flex-col gap-3">
-					<div class="kl-toolbar-c">
-						<h2 class="text-[15px] font-semibold">Отдельные VPN-подключения</h2>
-						<button
-							type="button"
-							class="kl-btn kl-btn-sm"
-							onclick={() => {
-								editingConn = null;
-								connModalOpen = true;
-							}}
-						>
-							<Icon name="plus" size={14} />
-							<span>Добавить подключение</span>
-						</button>
-					</div>
-
-					{#if config.connections.length === 0}
-						<ListState loading={false}>
-							Отдельных подключений нет. Можно добавить ссылки VLESS, Hysteria2, Trojan, Shadowsocks, AmneziaWG (.conf / vpn://) и другие.
-						</ListState>
-					{:else}
+				{#if config.connections.length}
+					<h3 class="font-medium text-sm">Отдельные подключения</h3>
 						<div class="kl-card divide-y divide-border">
 							{#each config.connections as conn (conn.id)}
-								<div class="p-4 flex items-center justify-between gap-3 flex-wrap">
+								<div class="p-3 flex items-center justify-between gap-3 flex-wrap">
 									<div class="min-w-0">
 										<div class="flex items-center gap-2 flex-wrap">
 											<span class="font-medium text-[14px]">{conn.name}</span>
@@ -854,32 +834,12 @@
 							{/each}
 						</div>
 					{/if}
-				</div>
 
-				<div class="flex flex-col gap-3">
-					<div class="kl-toolbar-c">
-						<h2 class="text-[15px] font-semibold">Группы резервирования и цепочки (Multi-hop)</h2>
-						<button
-							type="button"
-							class="kl-btn kl-btn-sm"
-							onclick={() => {
-								editingGrp = null;
-								grpModalOpen = true;
-							}}
-						>
-							<Icon name="plus" size={14} />
-							<span>Создать группу / цепочку</span>
-						</button>
-					</div>
-
-					{#if config.groups.length === 0}
-						<ListState loading={false}>
-							Групп и цепочек пока нет. Например, можно собрать цепочку «VK TURN → зарубежный VPN» или авто-резерв из двух провайдеров.
-						</ListState>
-					{:else}
+				{#if config.groups.length}
+					<h3 class="font-medium text-sm">Группы и цепочки VPN</h3>
 						<div class="kl-card divide-y divide-border">
 							{#each config.groups as grp (grp.id)}
-								<div class="p-4 flex items-center justify-between gap-3 flex-wrap">
+								<div class="p-3 flex items-center justify-between gap-3 flex-wrap">
 									<div class="min-w-0">
 										<div class="flex items-center gap-2 flex-wrap">
 											<span class="font-medium text-[14px]">{grp.name}</span>
@@ -931,16 +891,15 @@
 							{/each}
 						</div>
 					{/if}
-				</div>
 
-				<div class="flex flex-col gap-3">
-					<h2 class="text-[15px] font-semibold">Выходы Keenloom и интерфейсы роутера</h2>
-					{#if interfaces.length === 0}
-						<ListState loading={false}>Активные выходы Keenloom и VPN-интерфейсы Keenetic не найдены.</ListState>
-					{:else}
-						<div class="kl-card divide-y divide-border">
-							{#each interfaces as it (it.id)}
-								<div class="p-3.5 flex items-center justify-between gap-3">
+				{#each ['exit', 'iface'] as kind}
+					{@const available = interfaces.filter((it) => (it.kind === 'exit') === (kind === 'exit'))}
+					{#if available.length}
+						<details class="kl-card p-3">
+							<summary class="text-sm cursor-pointer font-medium">{kind === 'exit' ? 'Туннели Keenloom' : 'Интерфейсы Keenetic'} · {available.length}</summary>
+						<div class="divide-y divide-border">
+							{#each available as it (it.id)}
+								<div class="py-2 flex items-center justify-between gap-3">
 									<div class="min-w-0">
 										<div class="font-medium text-[14px]">{it.name}</div>
 										<div class="text-[12px] text-muted tabular">
@@ -955,239 +914,167 @@
 								</div>
 							{/each}
 						</div>
+
+						</details>
 					{/if}
-				</div>
+				{/each}
 			</div>
 		{:else if activeTab === 'settings'}
 			<div id="route-panel-settings" role="tabpanel" aria-labelledby="route-tab-settings">
-				<form class="flex flex-col gap-4" onsubmit={handleSaveSettings}>
-				{#if status}
-					<div class="kl-kpi-grid">
-						<div class="kl-card p-4">
-							<div class="text-[12px] text-muted">Ядро маршрутизации</div>
-							<div class="text-[15px] font-semibold mt-1">
-								{status.activeCore || 'Не установлено'}
-							</div>
-							<div class="text-[12px] text-muted mt-0.5">
-								Рекомендовано: {status.recommendedCore}
-							</div>
-						</div>
-						<div class="kl-card p-4">
-							<div class="text-[12px] text-muted">Перехват трафика</div>
-							<div class="text-[15px] font-semibold mt-1">
-								{status.captureMode === 'redirect' ? 'Redirect (TCP)' : 'Hybrid (TCP + UDP)'}
-							</div>
-							<div class="text-[12px] text-muted mt-0.5">Прямой трафик в обход ядра</div>
-						</div>
-						<div class="kl-card p-4">
-							<div class="text-[12px] text-muted">Прозрачный DNS</div>
-							<div class="text-[15px] font-semibold mt-1">
-								{status.dnsActive ? 'Активен' : 'Выключен'}
-							</div>
-							<div class="text-[12px] text-muted mt-0.5">Без ручной настройки клиентов</div>
-						</div>
-					</div>
-				{/if}
 
-					<FormSection title="Проверить сайт или IP-адрес">
-						<p class="text-[13px] text-muted m-0">
-							Введите домен (например, youtube.com) или IP, чтобы увидеть, какое правило сработает, пойдёт ли трафик в обход ядра и доступен ли выбранный выход.
-						</p>
-						<div class="flex items-center gap-2 flex-wrap">
-							<input
-								class="kl-input flex-1"
-								type="text"
-								aria-label="Домен или IP для проверки"
-								placeholder="youtube.com или 149.154.167.50"
-								bind:value={diagHost}
-								onkeydown={(e) => {
-									if (e.key === 'Enter') {
-										e.preventDefault();
-										void handleDiagnose();
-									}
-								}}
-							/>
-							<select class="kl-select" aria-label="Устройство для проверки" bind:value={diagDeviceMac}>
-								<option value="">Любое устройство</option>
-								{#each devices as dev (dev.mac)}
-									<option value={dev.mac}>{dev.name}</option>
-								{/each}
+				<form class="flex flex-col gap-3" onsubmit={handleSaveSettings} oninput={(e) => { if (!(e.target instanceof HTMLInputElement && e.target.type === "file")) dirty = true; }}>
+
+				<details class="kl-card p-4">
+					<summary class="cursor-pointer text-sm font-medium">Домашние сети · {activeSegments.length}</summary>
+					<div class="flex flex-col gap-3 mt-4">
+						<div class="flex flex-col gap-2">
+							{#each segments as seg (seg.id)}
+								<label class="flex items-center justify-between gap-2 text-[13px] cursor-pointer">
+									<span class="flex items-center gap-2">
+										<input
+											type="checkbox"
+											checked={activeSegments.includes(seg.id)}
+											onchange={() => toggleSegment(seg.id)}
+										/>
+										<span>{seg.description} ({seg.id})</span>
+									</span>
+									<span class="text-[12px] text-muted tabular">{seg.cidr || seg.kernelIface}</span>
+								</label>
+							{/each}
+						</div>
+						<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer mt-2">
+							<input type="checkbox" switch bind:checked={includeServerTunnels} />
+							<span>Применять правила для клиентов серверных туннелей Keenloom (VK TURN сервер)</span>
+						</label>
+					</div>
+				</details>
+
+				<details class="kl-card p-4">
+					<summary class="cursor-pointer text-sm font-medium">DNS и защита от обхода VPN</summary>
+					<div class="flex flex-col gap-3 mt-4">
+						<FormField for="routeDnsMode" label="DNS для обычных сайтов" hint={DNS_MODE_HINT}>
+							<select id="routeDnsMode" class="kl-select" bind:value={dnsMode}>
+								<option value="router">Системный DNS роутера Keenetic (рекомендуется)</option>
+								<option value="custom">Свой DNS-сервер (DoH / DoT / IP)</option>
 							</select>
+						</FormField>
+
+						{#if dnsMode === 'custom'}
+							<FormField for="routeCustomDns" label="Адрес DNS-сервера">
+								<input
+									id="routeCustomDns"
+									class="kl-input"
+									type="text"
+									placeholder="https://1.1.1.1/dns-query или 8.8.8.8"
+									bind:value={customDns}
+								/>
+							</FormField>
+						{/if}
+
+						<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+							<input type="checkbox" switch bind:checked={dropAaaa} />
+							<span>Защита от утечек IPv6 (отдавать IPv4 для сайтов из правил)</span>
+						</label>
+
+						<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+							<input type="checkbox" switch bind:checked={blockIpv6Leaks} />
+							<span>Запретить обход VPN через IPv6 для устройств с правилом «Весь трафик»</span>
+						</label>
+
+						<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+							<input type="checkbox" switch bind:checked={excludeNtp} />
+							<span>Не направлять синхронизацию времени (NTP) через VPN</span>
+						</label>
+					</div>
+				</details>
+
+				<details class="kl-card p-4">
+					<summary class="cursor-pointer text-sm font-medium">Обновление подписок и списков</summary>
+					<div class="flex flex-col gap-3 mt-4">
+						<FormField for="routingInterval" label="Как часто обновлять данные" hint="Роутер проверяет подписки, списки и выбранные категории, пока маршрутизация включена.">
+							<select id="routingInterval" class="kl-select" bind:value={autoRefreshHours}>
+								<option value={0}>Вручную</option>
+								<option value={6}>Каждые 6 часов</option>
+								<option value={12}>Каждые 12 часов</option>
+								<option value={24}>Раз в сутки</option>
+								<option value={168}>Раз в неделю</option>
+							</select>
+						</FormField>
 							<button
 								type="button"
-								class="kl-btn kl-btn-primary kl-btn-sm"
-								disabled={diagBusy || !diagHost.trim()}
-								onclick={() => void handleDiagnose()}
+								class="kl-btn kl-btn-sm"
+								disabled={refreshingLists}
+								onclick={handleRefreshLists}
 							>
-								{diagBusy ? 'Проверяю…' : 'Проверить'}
+								<Icon name="refresh" size={14} />
+								<span>{refreshingLists ? 'Обновляю…' : 'Обновить списки'}</span>
 							</button>
-						</div>
-						<label class="flex items-center gap-2 text-[12px] text-muted cursor-pointer">
-							<input type="checkbox" bind:checked={diagCheckExit} />
-							<span>Также определить внешний IP через локальный прокси ядра</span>
-						</label>
+							<button
+								type="button"
+								class="kl-btn kl-btn-sm"
+								disabled={refreshingGeo || dirty}
+								onclick={() => handleRefreshGeo('both')}
+							>
+								<Icon name="refresh" size={14} />
+								<span>{refreshingGeo ? 'Обновляю…' : 'Обновить базы Geo'}</span>
+							</button>
 
-						{#if diagErr}
-							<div class="kl-alert kl-alert-err" role="alert">{diagErr}</div>
-						{:else if diagResult}
-							<div class="kl-card p-3.5 flex flex-col gap-1.5 text-[13px]">
-								<div class="flex items-center gap-2 flex-wrap">
-									<span class="font-mono font-medium">{diagResult.normalizedHost}</span>
-									<span>→</span>
-									<StatusBadge
-										text={diagResult.targetLabel}
-										variant={diagResult.target === 'direct'
-											? 'teal'
-											: diagResult.target === 'block'
-												? 'err'
-												: 'blue'}
-									/>
-									{#if diagResult.bypassKernel}
-										<StatusBadge text="В обход ядра (HWNAT)" variant="ok" />
-									{/if}
-									{#if diagResult.delayMs !== undefined}
-										<StatusBadge text={`${diagResult.delayMs} мс`} variant="ok" />
-									{/if}
-									{#if diagResult.exitIp}
-										<StatusBadge text={`Внешний IP: ${diagResult.exitIp}`} variant="neutral" />
-									{/if}
-								</div>
-								{#if diagResult.matchedRule}
-									<div class="text-[12px] text-secondary">
-										Правило #{diagResult.matchedRule.priority} «{diagResult.matchedRule.name}» ({diagResult.matchedRule.reason})
-									</div>
-								{/if}
-								<div class="text-[12px] text-muted">{diagResult.explanation}</div>
-								{#if diagResult.probeError}
-									<div class="text-[12px] text-err">Проверка выхода: {diagResult.probeError}</div>
-								{/if}
-							</div>
-						{/if}
-					</FormSection>
-
-				<FormSection title="DNS и защита от утечек">
-					<FormField for="routeDnsMode" label="DNS для обычных сайтов" hint={DNS_MODE_HINT}>
-						<select id="routeDnsMode" class="kl-select" bind:value={dnsMode}>
-							<option value="router">Системный DNS роутера Keenetic (рекомендуется)</option>
-							<option value="custom">Свой DNS-сервер (DoH / DoT / IP)</option>
-						</select>
-					</FormField>
-
-					{#if dnsMode === 'custom'}
-						<FormField for="routeCustomDns" label="Адрес DNS-сервера">
+						<details>
+							<summary class="cursor-pointer text-sm">Источники и загрузка баз GeoSite и GeoIP</summary>
+							<div class="flex flex-col gap-3 mt-3">
+							<p class="text-sm text-muted">Если меняете адреса, сохраните настройки перед обновлением. Роутер оставляет только выбранные категории.</p>
+						<FormField for="routeGeoSiteUrl" label="URL базы geosite.dat (пусто = Loyalsoldier)">
 							<input
-								id="routeCustomDns"
+								id="routeGeoSiteUrl"
 								class="kl-input"
-								type="text"
-								placeholder="https://1.1.1.1/dns-query или 8.8.8.8"
-								bind:value={customDns}
+								type="url"
+								placeholder="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+								bind:value={geoSiteUrl}
 							/>
 						</FormField>
-					{/if}
-
-					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
-						<input type="checkbox" switch bind:checked={dropAaaa} />
-						<span>Защита от утечек IPv6 (отдавать IPv4 для сайтов из правил)</span>
-					</label>
-
-					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
-						<input type="checkbox" switch bind:checked={blockIpv6Leaks} />
-						<span>Блокировать прямой IPv6 в ip6tables для устройств в режиме «Весь трафик через VPN»</span>
-					</label>
-
-					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
-						<input type="checkbox" switch bind:checked={excludeNtp} />
-						<span>Не направлять синхронизацию времени (NTP) через VPN</span>
-					</label>
-				</FormSection>
-
-				<FormSection title="Сегменты домашней сети">
-					<div class="flex flex-col gap-2">
-						{#each segments as seg (seg.id)}
-							<label class="flex items-center justify-between gap-2 text-[13px] cursor-pointer">
-								<span class="flex items-center gap-2">
-									<input
-										type="checkbox"
-										checked={activeSegments.includes(seg.id)}
-										onchange={() => toggleSegment(seg.id)}
-									/>
-									<span>{seg.description} ({seg.id})</span>
-								</span>
-								<span class="text-[12px] text-muted tabular">{seg.cidr || seg.kernelIface}</span>
+						<FormField for="routeGeoIpUrl" label="URL базы geoip.dat (пусто = Loyalsoldier)">
+							<input
+								id="routeGeoIpUrl"
+								class="kl-input"
+								type="url"
+								placeholder="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
+								bind:value={geoIpUrl}
+							/>
+						</FormField>
+						<div class="flex items-center gap-2 flex-wrap">
+							<label class="kl-btn kl-btn-sm cursor-pointer">
+								<Icon name="upload" size={14} />
+								<span>{uploadingGeo ? 'Обработка…' : 'Загрузить geosite.dat'}</span>
+								<input
+									type="file"
+									accept=".dat"
+									class="sr-only"
+									disabled={uploadingGeo}
+									onchange={(e) => {
+										void handleUploadGeo('geosite', e.currentTarget.files?.[0]);
+										e.currentTarget.value = '';
+									}}
+								/>
 							</label>
-						{/each}
+							<label class="kl-btn kl-btn-sm cursor-pointer">
+								<Icon name="upload" size={14} />
+								<span>{uploadingGeo ? 'Обработка…' : 'Загрузить geoip.dat'}</span>
+								<input
+									type="file"
+									accept=".dat"
+									class="sr-only"
+									disabled={uploadingGeo}
+									onchange={(e) => {
+										void handleUploadGeo('geoip', e.currentTarget.files?.[0]);
+										e.currentTarget.value = '';
+									}}
+								/>
+							</label>
+						</div>
+							</div>
+						</details>
 					</div>
-					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer mt-2">
-						<input type="checkbox" switch bind:checked={includeServerTunnels} />
-						<span>Применять правила для клиентов серверных туннелей Keenloom (VK TURN сервер)</span>
-					</label>
-				</FormSection>
-
-				<FormSection title="Базы GeoSite / GeoIP (.dat)">
-					{#snippet action()}
-						<button
-							type="button"
-							class="kl-btn kl-btn-sm"
-							disabled={refreshingGeo}
-							onclick={() => handleRefreshGeo('both')}
-						>
-							<Icon name="refresh" size={14} />
-							<span>{refreshingGeo ? 'Обновляю…' : 'Обновить базы Geo'}</span>
-						</button>
-					{/snippet}
-					<p class="text-[13px] text-muted m-0">
-						База скачивается потоково (~64 КБ RAM), вырезаются только выбранные в правилах теги, а сам большой файл .dat сразу удаляется.
-					</p>
-					<FormField for="routeGeoSiteUrl" label="URL базы geosite.dat (пусто = Loyalsoldier)">
-						<input
-							id="routeGeoSiteUrl"
-							class="kl-input"
-							type="url"
-							placeholder="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
-							bind:value={geoSiteUrl}
-						/>
-					</FormField>
-					<FormField for="routeGeoIpUrl" label="URL базы geoip.dat (пусто = Loyalsoldier)">
-						<input
-							id="routeGeoIpUrl"
-							class="kl-input"
-							type="url"
-							placeholder="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
-							bind:value={geoIpUrl}
-						/>
-					</FormField>
-					<div class="flex items-center gap-2 flex-wrap">
-						<label class="kl-btn kl-btn-sm cursor-pointer">
-							<Icon name="upload" size={14} />
-							<span>{uploadingGeo ? 'Обработка…' : 'Загрузить geosite.dat'}</span>
-							<input
-								type="file"
-								accept=".dat"
-								class="sr-only"
-								disabled={uploadingGeo}
-								onchange={(e) => {
-									void handleUploadGeo('geosite', e.currentTarget.files?.[0]);
-									e.currentTarget.value = '';
-								}}
-							/>
-						</label>
-						<label class="kl-btn kl-btn-sm cursor-pointer">
-							<Icon name="upload" size={14} />
-							<span>{uploadingGeo ? 'Обработка…' : 'Загрузить geoip.dat'}</span>
-							<input
-								type="file"
-								accept=".dat"
-								class="sr-only"
-								disabled={uploadingGeo}
-								onchange={(e) => {
-									void handleUploadGeo('geoip', e.currentTarget.files?.[0]);
-									e.currentTarget.value = '';
-								}}
-							/>
-						</label>
-					</div>
-				</FormSection>
-
+				</details>
 				<details class="kl-card p-4">
 					<summary class="text-[14px] font-medium cursor-pointer">Расширенные параметры</summary>
 					<div class="flex flex-col gap-3 mt-4">
@@ -1225,16 +1112,134 @@
 					</div>
 				</details>
 
-				<div class="flex justify-end">
-					<button type="submit" class="kl-btn kl-btn-primary" disabled={busy}>
-						{busy ? 'Применяю…' : 'Сохранить настройки'}
-					</button>
-				</div>
+				{#if dirty}
+					<div class="flex items-center justify-end gap-2 flex-wrap">
+						<button type="button" class="kl-btn" disabled={busy} onclick={() => { dirty = false; if (config) syncSettingsFromConfig(config); }}>Отменить</button>
+						<button type="submit" class="kl-btn kl-btn-primary" disabled={busy}>Сохранить настройки</button>
+					</div>
+				{/if}
 				</form>
+
+				<details class="kl-card p-4 mt-3">
+					<summary class="cursor-pointer text-sm font-medium">Диагностика</summary>
+					<div class="flex flex-col gap-3 mt-4">
+					{#if status}
+						<div class="grid gap-2 md:grid-cols-3">
+							<div class="kl-card p-4">
+								<div class="text-[12px] text-muted">Ядро маршрутизации</div>
+								<div class="text-[15px] font-semibold mt-1">
+									{status.activeCore || 'Не установлено'}
+								</div>
+								<div class="text-[12px] text-muted mt-0.5">
+									Рекомендовано: {status.recommendedCore}
+								</div>
+							</div>
+							<div class="kl-card p-4">
+								<div class="text-[12px] text-muted">Перехват трафика</div>
+								<div class="text-[15px] font-semibold mt-1">
+									{status.captureMode === 'redirect' ? 'Только TCP' : 'TCP и UDP'}
+								</div>
+								<div class="text-[12px] text-muted mt-0.5">Протоколы перехвата</div>
+							</div>
+							<div class="kl-card p-4">
+								<div class="text-[12px] text-muted">Прозрачный DNS</div>
+								<div class="text-[15px] font-semibold mt-1">
+									{status.dnsActive ? 'Активен' : 'Выключен'}
+								</div>
+								<div class="text-[12px] text-muted mt-0.5">Без ручной настройки клиентов</div>
+							</div>
+						</div>
+					{/if}
+
+						<div class="flex gap-2 flex-wrap">
+							<button type="button" class="kl-btn kl-btn-sm" onclick={openDiagnosis}>Проверить сайт</button>
+							<button type="button" class="kl-btn kl-btn-sm" onclick={() => (liveConnsOpen = true)}>Активные соединения</button>
+							<button type="button" class="kl-btn kl-btn-sm" onclick={() => (logOpen = true)}>Журнал</button>
+						</div>
+					</div>
+				</details>
 			</div>
 		{/if}
 	{/if}
 
+	<Modal bind:open={diagnoseOpen} title="Проверить сайт">
+		<div class="kl-dialog-body flex flex-col gap-3">
+						<p class="text-[13px] text-muted m-0">
+							Введите домен (например, youtube.com) или IP, чтобы увидеть, какое правило сработает, пойдёт ли трафик в обход ядра и доступен ли выбранный выход.
+						</p>
+						<div class="flex items-center gap-2 flex-wrap">
+							<input
+								class="kl-input flex-1"
+								type="text"
+								aria-label="Домен или IP для проверки"
+								placeholder="youtube.com или 149.154.167.50"
+								bind:value={diagHost}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') {
+										e.preventDefault();
+										void handleDiagnose();
+									}
+								}}
+							/>
+							<select class="kl-select" aria-label="Устройство для проверки" bind:value={diagDeviceMac}>
+								<option value="">Любое устройство</option>
+								{#each devices as dev (dev.mac)}
+									<option value={dev.mac}>{deviceLabel(dev, devices)}</option>
+								{/each}
+							</select>
+							<button
+								type="button"
+								class="kl-btn kl-btn-primary kl-btn-sm"
+								disabled={diagBusy || !diagHost.trim()}
+								onclick={() => void handleDiagnose()}
+							>
+								{diagBusy ? 'Проверяю…' : 'Проверить'}
+							</button>
+						</div>
+						<label class="flex items-center gap-2 text-[12px] text-muted cursor-pointer">
+							<input type="checkbox" bind:checked={diagCheckExit} />
+							<span>Проверить внешний IP выбранного выхода через api.ipify.org</span>
+						</label>
+
+						{#if diagErr}
+							<div class="kl-alert kl-alert-err" role="alert">{diagErr}</div>
+						{:else if diagResult}
+							<div class="kl-card p-3.5 flex flex-col gap-1.5 text-[13px]">
+								<div class="flex items-center gap-2 flex-wrap">
+									<span class="font-mono font-medium">{diagResult.normalizedHost}</span>
+									<span>→</span>
+									<StatusBadge
+										text={diagResult.targetLabel}
+										variant={diagResult.target === 'direct'
+											? 'teal'
+											: diagResult.target === 'block'
+												? 'err'
+												: 'blue'}
+									/>
+									{#if diagResult.bypassKernel}
+										<StatusBadge text="Напрямую" variant="ok" />
+									{/if}
+									{#if diagResult.delayMs !== undefined}
+										<StatusBadge text={`${diagResult.delayMs} мс`} variant="ok" />
+									{/if}
+									{#if diagResult.exitIp}
+										<StatusBadge text={`Внешний IP: ${diagResult.exitIp}`} variant="neutral" />
+									{/if}
+								</div>
+								{#if diagResult.matchedRule}
+									<div class="text-[12px] text-secondary">
+										Правило #{diagResult.matchedRule.priority} «{diagResult.matchedRule.name}» ({diagResult.matchedRule.reason})
+									</div>
+								{/if}
+								<div class="text-[12px] text-muted">{diagResult.explanation}</div>
+								{#if diagResult.probeError}
+									<div class="text-[12px] text-err">Проверка выхода: {diagResult.probeError}</div>
+								{/if}
+							</div>
+						{/if}
+
+		</div>
+	</Modal>
 	{#if config}
 		<RuleFormModal
 			bind:open={ruleModalOpen}

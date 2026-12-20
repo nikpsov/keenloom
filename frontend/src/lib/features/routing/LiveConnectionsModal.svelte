@@ -27,11 +27,11 @@
 		if (!q) return items;
 		return items.filter(
 			(c) =>
-				c.host.toLowerCase().includes(q) ||
-				c.destIp.toLowerCase().includes(q) ||
+				(c.host ?? '').toLowerCase().includes(q) ||
+				(c.destIp ?? '').toLowerCase().includes(q) ||
 				c.sourceIp.toLowerCase().includes(q) ||
 				deviceName(c.sourceIp).toLowerCase().includes(q) ||
-				c.chains.join(' ').toLowerCase().includes(q)
+				(c.chains ?? []).join(' ').toLowerCase().includes(q)
 		);
 	});
 
@@ -67,7 +67,7 @@
 		void load();
 		if (autoRefresh) {
 			timer = setInterval(() => {
-				if (open && !loading) void load();
+				if (open && !document.hidden && !loading) void load();
 			}, 2500);
 		}
 		return () => stopTimer();
@@ -76,7 +76,7 @@
 	onDestroy(stopTimer);
 </script>
 
-<Modal bind:open title="Живые соединения маршрутизации (RAM)">
+<Modal bind:open title="Активные соединения">
 	<div class="kl-dialog-body flex flex-col gap-3">
 		<div class="flex items-center justify-between gap-2 flex-wrap">
 			<input
@@ -125,7 +125,7 @@
 									<span class="text-muted ml-1 uppercase">{c.network}</span>
 								</td>
 								<td class="py-2 px-2.5">
-									<StatusBadge text={c.chains[0] || 'direct'} variant="blue" />
+									<StatusBadge text={c.chains?.[0] || 'direct'} variant="blue" />
 								</td>
 								<td class="py-2 px-2.5 text-right text-[12px] text-muted tabular">
 									↑{formatBytes(c.upload)} / ↓{formatBytes(c.download)}

@@ -355,7 +355,13 @@ test('Маршрутизация: вкладки, модалки, диагнос
 		}
 	}));
 
-	for (const width of [1440, 390]) {
+	let submitted;
+	await page.route('**/api/modules/routing/rules', route => {
+		submitted = route.request().postDataJSON();
+		return route.fulfill({ json: { ...routingState, rule: submitted } });
+	});
+	for (const theme of ['light', 'dark']) for (const width of [1440, 768, 390]) {
+		await page.emulateMedia({ colorScheme: theme });
 		await page.setViewportSize({ width, height: 860 });
 		await page.goto('http://panel.test/routing');
 		await expect(page.getByRole('heading', { name: 'Маршрутизация' })).toBeVisible();
@@ -368,6 +374,17 @@ test('Маршрутизация: вкладки, модалки, диагнос
 		const unboundRule = await page.locator('dialog[open] label[for]').evaluateAll(labels =>
 			labels.filter(label => !label.control).map(label => label.htmlFor));
 		expect(unboundRule).toEqual([]);
+		await expect(page.locator('#ruleTarget')).toBeInViewport();
+		await expect(page.locator('#ruleEntries')).toBeHidden();
+		await page.getByRole('button', { name: 'YouTube', exact: true }).click();
+		await page.getByRole('button', { name: 'Создать правило' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'Выберите, куда' })).toBeVisible();
+		await page.locator('#ruleTarget').selectOption('sub:s1');
+		submitted = undefined;
+		await page.getByRole('button', { name: 'Создать правило' }).click();
+		await expect.poll(() => submitted).toMatchObject({ target: 'sub:s1', match: { kind: 'list', presets: ['youtube'] } });
+		await expect(page.locator('dialog[open]')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Добавить правило' }).click();
 		await checkWidth(page);
 		await page.keyboard.press('Escape');
 
@@ -381,20 +398,32 @@ test('Маршрутизация: вкладки, модалки, диагнос
 		await page.getByRole('tab', { name: /Подключения/ }).click();
 		await expect(page.getByRole('tabpanel', { name: /Подключения/ }).getByText('VK TURN → Германия')).toBeVisible();
 		await checkWidth(page);
-		await page.getByRole('button', { name: 'Создать группу / цепочку' }).click();
+		await page.locator('summary[aria-label="Добавить подключение"]').click();
+		await page.getByRole('button', { name: 'Группа или цепочка' }).click();
 		await expect(page.locator('dialog[open]')).toBeVisible();
 		await page.keyboard.press('Escape');
 
 		// Вкладка «Настройки» и диагностика «Проверить сайт»
 		await page.getByRole('tab', { name: 'Настройки' }).click();
 		await checkWidth(page);
+		await page.locator('summary').filter({hasText: 'Обновление подписок'}).click();
+		await page.locator('#routingInterval').selectOption({label: 'Каждые 6 часов'});
+		await expect(page.getByRole('button',{name: 'Сохранить настройки'})).toBeVisible();
+		await page.getByRole('tab', {name: /Правила/}).click();
+		await page.locator('summary[aria-label="Действия маршрутизации"]').click();
+		await page.getByRole('button',{name: 'Проверить сайт'}).click();
 		await page.getByLabel('Домен или IP для проверки').fill('youtube.com');
 		await page.getByRole('button', { name: 'Проверить' }).click();
 		await expect(page.getByText(/Правило #1 «YouTube через подписку»/)).toBeVisible();
 		await expect(page.getByText('42 мс')).toBeVisible();
 
 		// Модалка живых соединений
-		await page.getByRole('button', { name: 'Соединения' }).click();
+		await page.keyboard.press('Escape');
+		await page.getByRole('tab', {name:'Настройки'}).click();
+		await page.locator('summary').filter({hasText: 'Обновление подписок'}).click();
+		await expect(page.locator('#routingInterval option:checked')).toHaveText('Каждые 6 часов');
+		await page.locator('summary').filter({hasText: 'Диагностика'}).click();
+		await page.getByRole('button', { name: 'Активные соединения' }).click();
 		await expect(page.getByText('youtube.com:443')).toBeVisible();
 		await page.keyboard.press('Escape');
 	}

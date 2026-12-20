@@ -36,6 +36,11 @@
 	</div>
 {:else if example === 'menu'}
 	<div class="flex justify-end">
+		<MoreMenu label="Добавить подключение" text="Добавить" icon="chevron-down" buttonClass="kl-btn kl-btn-sm kl-btn-primary">
+			{#snippet children(close)}
+				<button type="button" class="kl-more-menu-item" onclick={() => { selected = 'Подписка'; close(); }}>Подписка</button>
+			{/snippet}
+		</MoreMenu>
 		<MoreMenu label="Ещё действия для домашнего туннеля">
 			{#snippet children(close)}
 				{#each ['Изменить', 'Удалить'] as action}

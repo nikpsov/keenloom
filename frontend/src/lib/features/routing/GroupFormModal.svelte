@@ -220,7 +220,7 @@
 				{#if mode !== 'chain'}
 					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer mt-2">
 						<input type="checkbox" switch bind:checked={fallbackDirect} />
-						<span>Если все выходы недоступны — пускать напрямую</span>
+						<span>Разрешить прямое подключение, если выбранный маршрут недоступен</span>
 					</label>
 				{/if}
 			</FormSection>

@@ -14,7 +14,7 @@ export const SCOPE_HINT =
 	'Все устройства — правило работает для всей домашней сети. Конкретные устройства — только для выбранных телефонов, ТВ или ПК. Политики Keenetic — для устройств из выбранного профиля подключений роутера. Сегменты сети — для выбранной сети (например, Гостевой Wi-Fi).';
 
 export const SUB_MODE_HINT =
-	'Вручную — вы сами выбираете активный сервер из списка (переключение мгновенное, без обрыва сети). Автовыбор быстрого — роутер автоматически выбирает сервер с наименьшей задержкой. Резервный по порядку — использует первый доступный сервер и переключается на следующий при сбое.';
+	'Вручную — вы сами выбираете активный сервер из списка. Автовыбор быстрого — роутер автоматически выбирает сервер с наименьшей задержкой. Резервный по порядку — использует первый доступный сервер и переключается на следующий при сбое.';
 
 export const DNS_MODE_HINT =
 	'Системный DNS роутера — обычные сайты работают через настройки DNS самого Keenetic (включая DoT/DoH и локальные имена). Свой DNS-сервер — отправлять обычные запросы на указанный DoH, DoT или IP-адрес.';
@@ -49,6 +49,12 @@ export function targetLabel(
 	return target;
 }
 
+export function deviceLabel(dev: RoutingDevice, devices: RoutingDevice[]): string {
+	return devices.some((other) => other.mac !== dev.mac && other.name === dev.name)
+		? dev.name + ' · ' + (dev.ip || dev.mac.slice(-8))
+		: dev.name;
+}
+
 export function scopeLabel(
 	rule: RoutingRule,
 	devices: RoutingDevice[],
@@ -60,7 +66,10 @@ export function scopeLabel(
 	if (sc.kind === 'devices') {
 		const macs = sc.deviceMacs ?? [];
 		if (macs.length === 0) return 'Устройства не выбраны';
-		const names = macs.map((m) => devices.find((d) => d.mac === m)?.name || m);
+		const names = macs.map((m) => {
+			const dev = devices.find((d) => d.mac === m);
+			return dev ? deviceLabel(dev, devices) : m;
+		});
 		return names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} и ещё ${names.length - 2}`;
 	}
 	if (sc.kind === 'policies') {

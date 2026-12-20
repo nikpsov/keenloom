@@ -14,10 +14,9 @@
 	} from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import FormField from '$lib/components/patterns/FormField.svelte';
-	import FormSection from '$lib/components/patterns/FormSection.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
-	import { SCOPE_HINT } from './helpers';
+	import { SCOPE_HINT, targetLabel } from './helpers';
 
 	let {
 		open = $bindable(false),
@@ -60,21 +59,19 @@
 		geoip: []
 	});
 	let remoteListURL = $state('');
-	let target = $state('direct');
+	let target = $state('');
 	let saving = $state(false);
 	let errMsg = $state('');
 
-	function defaultTarget(): string {
-		if (config.groups.length > 0) return `group:${config.groups[0].id}`;
-		if (config.subscriptions.length > 0) return `sub:${config.subscriptions[0].id}`;
-		if (config.connections.length > 0) return `conn:${config.connections[0].id}`;
-		if (interfaces.length > 0) return interfaces[0].id;
-		return 'direct';
-	}
-
+	let expanded = $state(false);
+	const chosen = $derived(selectedPresets.map((id) => presets.find((p) => p.id === id)?.name ?? id));
+	const subject = $derived(matchKind === 'all' ? 'Весь трафик' : chosen.length ? chosen.join(', ') : 'Выбранные адреса');
+	const destination = $derived(targetLabel(target, config, interfaces));
+	const suggested = $derived(subject + ' → ' + destination);
 	function initForm(r: RoutingRule | null) {
 		errMsg = '';
 		saving = false;
+		expanded = false;
 		if (r) {
 			name = r.name;
 			enabled = r.enabled;
@@ -100,7 +97,7 @@
 			entriesText = '';
 			geoTags = [];
 			remoteListURL = '';
-			target = defaultTarget();
+			target = '';
 		}
 		geoTagInput = '';
 	}
@@ -151,6 +148,7 @@
 			.map((s) => s.trim())
 			.filter(Boolean);
 		const remoteLists = remoteListURL.trim() ? [{ url: remoteListURL.trim() }] : [];
+		remoteLists.push(...(rule?.match.remoteLists?.slice(1) ?? []));
 
 		if (
 			matchKind === 'list' &&
@@ -171,17 +169,15 @@
 			return;
 		}
 
-		const autoName =
-			name.trim() ||
-			(matchKind === 'all'
-				? 'Весь трафик'
-				: selectedPresets.length > 0
-					? selectedPresets
-							.slice(0, 2)
-							.map((id) => presets.find((p) => p.id === id)?.name || id)
-							.join(', ')
-					: 'Своё правило');
-
+		if (!target) {
+			errMsg = 'Выберите, куда направлять трафик.';
+			return;
+		}
+		if (scopeKind === 'segments' && !segmentIds.length) {
+			errMsg = 'Выберите хотя бы одну сеть.';
+			return;
+		}
+		const autoName = name.trim() || suggested;
 		const payload: Omit<RoutingRule, 'id'> = {
 			name: autoName,
 			enabled,
@@ -205,10 +201,10 @@
 		try {
 			if (rule) {
 				await api.routingUpdateRule(rule.id, payload);
-				app.notifySuccess('Правило обновлено и применено');
+				app.notifySuccess('Правило обновлено');
 			} else {
 				await api.routingAddRule(payload);
-				app.notifySuccess('Правило добавлено и применено');
+				app.notifySuccess('Правило добавлено');
 			}
 			open = false;
 			await onSaved();
@@ -220,33 +216,55 @@
 	}
 </script>
 
-<Modal bind:open title={isEdit ? 'Изменить правило' : 'Новое правило маршрутизации'}>
+<Modal bind:open title={isEdit ? 'Изменить правило' : 'Новое правило'}>
 	<form class="kl-dialog-form" onsubmit={handleSubmit}>
 		<div class="kl-dialog-body flex flex-col gap-4">
 			{#if errMsg}
 				<div class="kl-alert kl-alert-err" role="alert">{errMsg}</div>
 			{/if}
 
-			<FormSection title="Основное">
-				{#snippet action()}
-					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
-						<input type="checkbox" switch bind:checked={enabled} />
-						<span>Включено</span>
-					</label>
-				{/snippet}
-				<FormField for="ruleFormName" label="Название правила" hint="Необязательно — если оставить пустым, подставится автоматически по выбранным сервисам.">
-					<input
-						id="ruleFormName"
-						class="kl-input"
-						type="text"
-						placeholder="Например: YouTube и AI для дома"
-						bind:value={name}
-					/>
+				<FormField
+					for="ruleTarget"
+					label="Куда направлять"
+					hint="Выберите VPN или туннель. «Напрямую» оставит обычное подключение, а «Заблокировать доступ» запретит соединение."
+				>
+					<select id="ruleTarget" class="kl-select" bind:value={target}>
+					<option value="" disabled>Выберите подключение или действие</option>
+						{#if config.groups.length > 0}
+							<optgroup label="Группы и цепочки (Multi-hop)">
+								{#each config.groups as grp (grp.id)}
+									<option value={`group:${grp.id}`}>{grp.name}</option>
+								{/each}
+							</optgroup>
+						{/if}
+						{#if config.subscriptions.length > 0}
+							<optgroup label="Подписки VPN">
+								{#each config.subscriptions as sub (sub.id)}
+									<option value={`sub:${sub.id}`}>{sub.name} ({sub.servers.length} серв.)</option>
+								{/each}
+							</optgroup>
+						{/if}
+						{#if config.connections.length > 0}
+							<optgroup label="Подключения VPN">
+								{#each config.connections as conn (conn.id)}
+									<option value={`conn:${conn.id}`}>{conn.name}</option>
+								{/each}
+							</optgroup>
+						{/if}
+						{#if interfaces.length > 0}
+							<optgroup label="Выходы Keenloom и интерфейсы роутера">
+								{#each interfaces as it (it.id)}
+									<option value={it.id}>{it.name}{it.available ? '' : ' (неактивен)'}</option>
+								{/each}
+							</optgroup>
+						{/if}
+						<optgroup label="Особые действия">
+							<option value="direct">Напрямую (исключить из VPN)</option>
+							<option value="block">Заблокировать доступ</option>
+						</optgroup>
+					</select>
 				</FormField>
-			</FormSection>
-
-			<FormSection title="1. Для кого действует правило">
-				<FormField for="ruleScopeKind" label="Охват устройств" hint={SCOPE_HINT}>
+				<FormField for="ruleScopeKind" label="Для кого" hint={SCOPE_HINT}>
 					<select id="ruleScopeKind" class="kl-select" bind:value={scopeKind}>
 						<option value="all">Все устройства в сети</option>
 						<option value="devices">Конкретные устройства</option>
@@ -314,13 +332,10 @@
 						{/each}
 					</div>
 				{/if}
-			</FormSection>
-
-			<FormSection title="2. Что направлять">
 				<FormField
 					for="ruleMatchKind"
-					label="Тип трафика"
-					hint="Выбранные сервисы и адреса — прямой трафик идёт в обход VPN на полной скорости роутера. Весь трафик — все сайты и подключения выбранных устройств пойдут по этому правилу."
+					label="Что направлять"
+					hint="Выберите сервисы или добавьте свои адреса. Остальные подключения проверяются по следующим правилам. Весь трафик — все сайты и подключения выбранных устройств пойдут по этому правилу."
 				>
 					<select id="ruleMatchKind" class="kl-select" bind:value={matchKind}>
 						<option value="list">Выбранные сервисы, сайты и IP</option>
@@ -332,7 +347,7 @@
 					<div class="flex flex-col gap-2">
 						<span class="text-[13px] font-medium text-secondary">Готовые сервисы</span>
 						<div class="flex flex-wrap gap-2">
-							{#each presets as p (p.id)}
+							{#each presets.filter((p, i) => expanded || i < 4 || selectedPresets.includes(p.id)) as p (p.id)}
 								{@const active = selectedPresets.includes(p.id)}
 								<button
 									type="button"
@@ -344,9 +359,15 @@
 									{p.name}
 								</button>
 							{/each}
+
+						{#if presets.length > 4}
+							<button type="button" class="kl-btn kl-btn-sm" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>{expanded ? 'Свернуть' : 'Ещё'}</button>
+						{/if}
 						</div>
 					</div>
 
+					<details open={!!rule?.match.entries?.length}>
+						<summary class="cursor-pointer text-sm font-medium">Свои сайты и IP-адреса</summary>
 					<FormField
 						for="ruleEntries"
 						label="Свои сайты и IP-адреса"
@@ -361,9 +382,13 @@
 						></textarea>
 					</FormField>
 
+					</details>
+					<details open={!!rule?.match.geoTags?.length || !!rule?.match.remoteLists?.length}>
+						<summary class="cursor-pointer text-sm font-medium">Категории и внешние списки</summary>
+						<div class="flex flex-col gap-3 mt-3">
 					<FormField
 						for="ruleGeoTag"
-						label="Теги баз geosite.dat / geoip.dat"
+						label="Категории сайтов и IP-адресов"
 						hint="Например, geosite:youtube или geoip:ru. Сами базы можно обновить или загрузить на вкладке «Настройки» — на роутере сохраняются только выбранные теги."
 					>
 						<div class="flex items-center gap-2 flex-wrap">
@@ -421,57 +446,38 @@
 							bind:value={remoteListURL}
 						/>
 					</FormField>
-				{/if}
-			</FormSection>
 
-			<FormSection title="3. Куда направлять">
-				<FormField
-					for="ruleTarget"
-					label="Выход для трафика"
-					hint="Выберите VPN-подписку, подключение, выход Keenloom или «Напрямую», чтобы исключить выбранные сайты/устройства из правил ниже."
-				>
-					<select id="ruleTarget" class="kl-select" bind:value={target}>
-						{#if config.groups.length > 0}
-							<optgroup label="Группы и цепочки (Multi-hop)">
-								{#each config.groups as grp (grp.id)}
-									<option value={`group:${grp.id}`}>{grp.name}</option>
-								{/each}
-							</optgroup>
-						{/if}
-						{#if config.subscriptions.length > 0}
-							<optgroup label="Подписки VPN">
-								{#each config.subscriptions as sub (sub.id)}
-									<option value={`sub:${sub.id}`}>{sub.name} ({sub.servers.length} серв.)</option>
-								{/each}
-							</optgroup>
-						{/if}
-						{#if config.connections.length > 0}
-							<optgroup label="Подключения VPN">
-								{#each config.connections as conn (conn.id)}
-									<option value={`conn:${conn.id}`}>{conn.name}</option>
-								{/each}
-							</optgroup>
-						{/if}
-						{#if interfaces.length > 0}
-							<optgroup label="Выходы Keenloom и интерфейсы роутера">
-								{#each interfaces as it (it.id)}
-									<option value={it.id}>{it.name}{it.available ? '' : ' (неактивен)'}</option>
-								{/each}
-							</optgroup>
-						{/if}
-						<optgroup label="Особые действия">
-							<option value="direct">Напрямую (исключить из VPN)</option>
-							<option value="block">Заблокировать доступ</option>
-						</optgroup>
-					</select>
+						</div>
+					</details>
+				{/if}
+				{#if isEdit}
+					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+						<input type="checkbox" switch bind:checked={enabled} />
+						<span>Включено</span>
+					</label>
+
+				{/if}
+				<FormField for="ruleFormName" label="Название правила" hint="Необязательно — если оставить пустым, подставится автоматически по выбранным сервисам.">
+					<input
+						id="ruleFormName"
+						class="kl-input"
+						type="text"
+						placeholder={target ? suggested : "Заполнится автоматически"}
+						bind:value={name}
+					/>
 				</FormField>
-			</FormSection>
+
+				{#if target}
+					<p class="text-sm text-muted m-0 break-words" aria-live="polite">
+						{subject} · {scopeKind === 'all' ? 'Все устройства' : scopeKind === 'devices' ? 'Устройств выбрано ' + deviceMacs.length : scopeKind === 'segments' ? 'Сетей выбрано ' + segmentIds.length : 'Политик выбрано ' + policyIds.length} → {destination}
+					</p>
+				{/if}
 		</div>
 
 		<div class="kl-dialog-footer">
 			<button type="button" class="kl-btn" onclick={() => (open = false)}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={saving}>
-				{saving ? 'Применяю…' : 'Сохранить'}
+				{saving ? 'Применяю…' : isEdit ? 'Сохранить' : 'Создать правило'}
 			</button>
 		</div>
 	</form>

@@ -141,7 +141,7 @@
 
 				<FormField for="subMode" label="Выбор сервера" hint={SUB_MODE_HINT}>
 					<select id="subMode" class="kl-select" bind:value={mode}>
-						<option value="manual">Вручную (мгновенное переключение)</option>
+						<option value="manual">Вручную</option>
 						<option value="urltest">Автовыбор самого быстрого</option>
 						<option value="failover">Резервный по порядку</option>
 					</select>
@@ -182,7 +182,7 @@
 
 				<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
 					<input type="checkbox" switch bind:checked={fallbackDirect} />
-					<span>Если все серверы недоступны — пускать напрямую (иначе доступ блокируется)</span>
+					<span>Разрешить прямое подключение, если выбранный маршрут недоступен</span>
 				</label>
 			</FormSection>
 		</div>

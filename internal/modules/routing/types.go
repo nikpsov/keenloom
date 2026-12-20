@@ -62,7 +62,7 @@ type RoutingSettings struct {
 	DropAAAA              *bool    `json:"dropAaaa,omitempty"`
 	BlockIPv6Leaks        bool     `json:"blockIpv6Leaks,omitempty"`
 	FullSNI               bool     `json:"fullSni,omitempty"`
-	AutoRefreshHours      int      `json:"autoRefreshHours,omitempty"`
+	AutoRefreshHours      int      `json:"autoRefreshHours"`
 	MemoryLimitMiB        int      `json:"memoryLimitMib,omitempty"`
 	UpdateViaConnectionID string   `json:"updateViaConnectionId,omitempty"`
 	GeoSiteURL            string   `json:"geoSiteUrl,omitempty"`
