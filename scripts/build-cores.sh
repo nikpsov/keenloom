@@ -169,6 +169,7 @@ build_singbox() {
 
     echo "=== Building ${engine} (${repo}@${rev}, tags=${tags}) ==="
     clone_pinned "$repo" "$branch" "$rev" "$dir"
+    git -C "$dir" submodule update --init --depth 1 -- submodules
     apply_patches "$dir" "$ROOT_DIR/engines-specs/${engine}/patches"
 
     for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
