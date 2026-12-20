@@ -17,14 +17,14 @@ on:
         type: string
         default: ''
       engine:
-        description: 'Engine to build (mrtt | qwdtt | all)'
+        description: 'Engine to build (mrtt | qwdtt | sing-box | sing-box-lite | all)'
         required: false
         type: string
         default: 'all'
   workflow_dispatch:
     inputs:
       engine:
-        description: 'Engine to build (mrtt | qwdtt | all)'
+        description: 'Engine to build (mrtt | qwdtt | sing-box | sing-box-lite | all)'
         required: false
         default: 'all'
 
@@ -68,14 +68,17 @@ jobs:
               "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "engines": {},
           }
-          for eng in ("mrtt", "qwdtt"):
+          for eng in ("mrtt", "qwdtt", "sing-box", "sing-box-lite"):
               arts = {}
+              roles = ("", "server", "client") if eng in ("mrtt", "qwdtt") else ("",)
               for arch in ("aarch64-3.10", "mipsel-3.4", "mips-3.4"):
                   prefix = f"keenloom-core-{eng}-{arch}"
                   if not (out / f"{prefix}.tar.gz").exists():
                       continue
-                  for role in ("", "server", "client"):
+                  for role in roles:
                       p = out / (prefix + (f"-{role}" if role else "") + ".tar.gz")
+                      if not p.exists():
+                          continue
                       data = p.read_bytes()
                       arts[f"{arch}/{role}" if role else arch] = {
                           "url": f"{base_url}/{p.name}",

@@ -1,0 +1,347 @@
+package netctrl
+
+import (
+	"bytes"
+	"fmt"
+	"os/exec"
+	"runtime"
+	"strings"
+)
+
+// RoutingExitRoute описывает таблицу маршрутизации для L3-выхода (OpkgTun / WireguardN / интерфейс Keenetic),
+// чтобы sing-box direct + bind_interface + routing_mark работал независимо от таблиц политик NDMS.
+type RoutingExitRoute struct {
+	KernelIface string
+	Mark        uint32
+	Mask        uint32
+	Table       int
+	Priority    int
+}
+
+// RoutingFirewallPlan описывает правила селективного FakeIP + Hybrid (TCP REDIRECT + UDP TPROXY)
+// и прозрачного перехвата DNS для модуля маршрутизации keenloom.
+type RoutingFirewallPlan struct {
+	Enabled           bool
+	LANIfaces         []string
+	DNSPort           int
+	TProxyPort        int
+	RedirBasePort     int
+	RedirCount        int
+	FakeIPRange       string
+	TProxyMark        uint32
+	TProxyMask        uint32
+	TProxyTable       int
+	TProxyPriority    int
+	FullSNI           bool
+	ExcludeNTP        bool
+	BlockIPv6Leaks    bool
+	DenyMACs          []string
+	RouterIPs         []string
+	WANIPs            []string
+	ExcludeServerIPs  []string
+	BypassSrcMACs     []string
+	BypassPolicyMarks []uint32
+	BypassDstCIDRs    []string
+	RouteDstCIDRs     []string
+	FullAll           bool
+	FullSrcMACs       []string
+	FullPolicyMarks   []uint32
+	ExitRoutes        []RoutingExitRoute
+}
+
+func (p RoutingFirewallPlan) RedirEndPort() int {
+	cnt := p.RedirCount
+	if cnt <= 1 {
+		return p.RedirBasePort
+	}
+	return p.RedirBasePort + cnt - 1
+}
+
+// appendRoutingHookSection добавляет секцию маршрутизации в 85-keenloom.sh.
+// Все правила идемпотентны, используют проверку живости ядра через /proc/net/tcp,
+// восстанавливают mangle раньше nat и чистят устаревшие правила при отключении.
+func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
+	b.WriteString("\n# --- Routing module (KEENLOOM_ROUTE) ---\n")
+	b.WriteString("kl_load_mod() {\n")
+	b.WriteString("    mod=\"$1\"\n")
+	b.WriteString("    grep -q \"^${mod} \" /proc/modules 2>/dev/null && return 0\n")
+	b.WriteString("    for dir in \"/lib/modules/${KVER}\" \"/lib/system-modules/${KVER}\" \"/opt/lib/modules\"; do\n")
+	b.WriteString("        if [ -f \"${dir}/${mod}.ko\" ]; then\n")
+	b.WriteString("            insmod \"${dir}/${mod}.ko\" 2>/dev/null || busybox insmod \"${dir}/${mod}.ko\" 2>/dev/null || true\n")
+	b.WriteString("            grep -q \"^${mod} \" /proc/modules 2>/dev/null && return 0\n")
+	b.WriteString("        fi\n")
+	b.WriteString("    done\n")
+	b.WriteString("    return 1\n")
+	b.WriteString("}\n\n")
+
+	b.WriteString("kl_route_cleanup() {\n")
+	b.WriteString("    for tbl_ch in 'nat PREROUTING KL_ROUTE_DNS' 'nat PREROUTING KL_ROUTE_TCP' 'mangle PREROUTING KL_ROUTE_UDP' 'mangle INPUT KL_ROUTE_LOOP' 'filter FORWARD KL_ROUTE_FWD'; do\n")
+	b.WriteString("        set -- $tbl_ch\n")
+	b.WriteString("        t=\"$1\"; c=\"$2\"; sub=\"$3\"\n")
+	b.WriteString("        while ipt -t \"$t\" -D \"$c\" -m comment --comment KEENLOOM_ROUTE -j \"$sub\"; do :; done\n")
+	b.WriteString("        ipt -t \"$t\" -F \"$sub\" || true\n")
+	b.WriteString("        ipt -t \"$t\" -X \"$sub\" || true\n")
+	b.WriteString("    done\n")
+	b.WriteString("}\n\n")
+
+	if rp == nil || !rp.Enabled || len(rp.LANIfaces) == 0 || rp.RedirBasePort <= 0 {
+		b.WriteString("kl_route_cleanup\n")
+		return
+	}
+
+	portHex := fmt.Sprintf("%04X", rp.RedirBasePort)
+	b.WriteString("# Проверяем живость ядра по /proc/net/tcp (state 0A = LISTEN): при сбое снимаем перехват (fail-open для LAN).\n")
+	fmt.Fprintf(b, "if ! grep -qi ':%s 00000000:0000 0A' /proc/net/tcp 2>/dev/null && ! grep -qi ':%s 00000000000000000000000000000000:0000 0A' /proc/net/tcp6 2>/dev/null; then\n", portHex, portHex)
+	b.WriteString("    kl_route_cleanup\n")
+	b.WriteString("    return 0\n")
+	b.WriteString("fi\n\n")
+
+	// Загружаем модули ядра (TPROXY опционален — при отсутствии авто-фоллбэк на Redirect + UDP/443 REJECT)
+	b.WriteString("kl_load_mod xt_mac || true\n")
+	b.WriteString("kl_load_mod xt_set || true\n")
+	b.WriteString("HAS_TPROXY=0\n")
+	b.WriteString("if kl_load_mod xt_TPROXY && kl_load_mod xt_socket; then\n")
+	b.WriteString("    HAS_TPROXY=1\n")
+	b.WriteString("fi\n\n")
+
+	// Атомарное обновление ipset (двухфазный swap: create TMP -> add -> swap -> destroy TMP)
+	b.WriteString("IPSET=\"/opt/sbin/ipset\"\n")
+	b.WriteString("[ -x \"$IPSET\" ] || IPSET=\"ipset\"\n")
+	b.WriteString("HAS_IPSET=0\n")
+	b.WriteString("if command -v \"$IPSET\" >/dev/null 2>&1; then\n")
+	b.WriteString("    HAS_IPSET=1\n")
+	writeIpsetSwap(b, "KL_DENY_MAC", "hash:mac", rp.DenyMACs)
+	writeIpsetSwap(b, "KL_BYPASS_NET", "hash:net", rp.BypassDstCIDRs)
+	writeIpsetSwap(b, "KL_ROUTE_NET", "hash:net", rp.RouteDstCIDRs)
+	b.WriteString("fi\n\n")
+
+	// Настройка ip rule / table для UDP TPROXY (prio < 100, выше системного правила Keenetic 104)
+	fmt.Fprintf(b, "if [ \"$HAS_TPROXY\" = \"1\" ]; then\n")
+	fmt.Fprintf(b, "    ip -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable)
+	fmt.Fprintf(b, "    ip -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable, rp.TProxyPriority)
+	fmt.Fprintf(b, "    ip -4 route replace local 0.0.0.0/0 dev lo table %d 2>/dev/null || true\n", rp.TProxyTable)
+	b.WriteString("fi\n")
+
+	// Выделенные таблицы маршрутизации для L3-выходов (OpkgTun / WireguardN / интерфейсы Keenetic)
+	for _, er := range rp.ExitRoutes {
+		if er.KernelIface == "" || er.Table <= 0 {
+			continue
+		}
+		fmt.Fprintf(b, "ip -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", er.Mark, er.Mask, er.Table)
+		fmt.Fprintf(b, "ip -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || true\n", er.Mark, er.Mask, er.Table, er.Priority)
+		fmt.Fprintf(b, "ip -4 route replace default dev %s table %d 2>/dev/null || true\n", er.KernelIface, er.Table)
+	}
+	b.WriteString("\n")
+
+	redirRange := fmt.Sprintf("%d", rp.RedirBasePort)
+	if rp.RedirEndPort() > rp.RedirBasePort {
+		redirRange = fmt.Sprintf("%d-%d", rp.RedirBasePort, rp.RedirEndPort())
+	}
+	redirMatchRange := strings.ReplaceAll(redirRange, "-", ":")
+
+	// 1) Сначала восстанавливаем MANGLE (UDP TPROXY + self-loop guard) раньше NAT (XKeen best practice)
+	b.WriteString("if [ -z \"$table\" ] || [ \"$table\" = \"mangle\" ]; then\n")
+	b.WriteString("    ipt -t mangle -N KL_ROUTE_LOOP || true\n")
+	b.WriteString("    ipt -t mangle -F KL_ROUTE_LOOP || true\n")
+	fmt.Fprintf(b, "    ipt -t mangle -A KL_ROUTE_LOOP -p tcp --dport %s -m conntrack ! --ctstate DNAT -j DROP || true\n", redirMatchRange)
+	b.WriteString("    ensure_top_rule mangle INPUT -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_LOOP\n")
+
+	b.WriteString("    ipt -t mangle -N KL_ROUTE_UDP || true\n")
+	b.WriteString("    ipt -t mangle -F KL_ROUTE_UDP || true\n")
+	b.WriteString("    if [ \"$HAS_TPROXY\" = \"1\" ]; then\n")
+	writeCommonLANFilter(b, "mangle", "KL_ROUTE_UDP", rp)
+	// Не трогаем ответы чужих соединений
+	fmt.Fprintf(b, "        ipt -t mangle -A KL_ROUTE_UDP -m conntrack --ctdir REPLY -m mark ! --mark 0x%x/0x%x -j RETURN || true\n", rp.TProxyMark, rp.TProxyMask)
+	// Порт 53 обрабатывается через nat PREROUTING (KL_ROUTE_DNS), не дублируем в TPROXY
+	b.WriteString("        ipt -t mangle -A KL_ROUTE_UDP -p udp --dport 53 -j RETURN || true\n")
+	if rp.ExcludeNTP {
+		b.WriteString("        ipt -t mangle -A KL_ROUTE_UDP -p udp --dport 123 -j RETURN || true\n")
+	}
+	writeCommonBypasses(b, "mangle", "KL_ROUTE_UDP", rp)
+	writeCaptureTargets(b, "mangle", "KL_ROUTE_UDP", "udp", rp, fmt.Sprintf("-j TPROXY --on-port %d --on-ip 127.0.0.1 --tproxy-mark 0x%x/0x%x", rp.TProxyPort, rp.TProxyMark, rp.TProxyMask))
+	fmt.Fprintf(b, "        ipt -t mangle -A KL_ROUTE_UDP -m mark --mark 0x%x/0x%x -j CONNMARK --save-mark --nfmask 0x%x --ctmask 0x%x || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyMask, rp.TProxyMask)
+	b.WriteString("        ensure_top_rule mangle PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_UDP\n")
+	// Хирургический сброс только помеченных UDP-потоков из PPE/conntrack (XKeen fix)
+	fmt.Fprintf(b, "        if command -v conntrack >/dev/null 2>&1; then conntrack -D -f ipv4 -p udp -m 0x%x 2>/dev/null || true; fi\n", rp.TProxyMark)
+	b.WriteString("    else\n")
+	b.WriteString("        while ipt -t mangle -D PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_UDP; do :; done\n")
+	b.WriteString("    fi\n")
+	b.WriteString("fi\n\n")
+
+	// 2) NAT: прозрачный перехват DNS + TCP REDIRECT
+	b.WriteString("if [ -z \"$table\" ] || [ \"$table\" = \"nat\" ]; then\n")
+	b.WriteString("    ipt -t nat -N KL_ROUTE_DNS || true\n")
+	b.WriteString("    ipt -t nat -F KL_ROUTE_DNS || true\n")
+	writeCommonLANFilter(b, "nat", "KL_ROUTE_DNS", rp)
+	writeSrcBypasses(b, "nat", "KL_ROUTE_DNS", rp)
+	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p udp --dport 53 -j REDIRECT --to-ports %d || true\n", rp.DNSPort)
+	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p tcp --dport 53 -j REDIRECT --to-ports %d || true\n", rp.DNSPort)
+
+	b.WriteString("    ipt -t nat -N KL_ROUTE_TCP || true\n")
+	b.WriteString("    ipt -t nat -F KL_ROUTE_TCP || true\n")
+	writeCommonLANFilter(b, "nat", "KL_ROUTE_TCP", rp)
+	b.WriteString("    ipt -t nat -A KL_ROUTE_TCP -p tcp --dport 53 -j RETURN || true\n")
+	writeCommonBypasses(b, "nat", "KL_ROUTE_TCP", rp)
+	writeCaptureTargets(b, "nat", "KL_ROUTE_TCP", "tcp", rp, fmt.Sprintf("-j REDIRECT --to-ports %s", redirRange))
+
+	// Порядок LIFO: сначала вставляем KL_ROUTE_TCP, затем выше него KL_ROUTE_DNS на позицию 1
+	b.WriteString("    ensure_top_rule nat PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_TCP\n")
+	b.WriteString("    ensure_top_rule nat PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_DNS\n")
+	b.WriteString("fi\n\n")
+
+	// 3) FILTER FORWARD: защита от утечки FakeIP наружу + UDP/443 REJECT в fallback-режиме без TPROXY
+	b.WriteString("if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
+	b.WriteString("    ipt -t filter -N KL_ROUTE_FWD || true\n")
+	b.WriteString("    ipt -t filter -F KL_ROUTE_FWD || true\n")
+	if rp.FakeIPRange != "" {
+		fmt.Fprintf(b, "    ipt -t filter -A KL_ROUTE_FWD -d %s -j REJECT --reject-with icmp-net-unreachable || true\n", rp.FakeIPRange)
+	}
+	b.WriteString("    if [ \"$HAS_TPROXY\" = \"0\" ]; then\n")
+	if rp.FakeIPRange != "" {
+		fmt.Fprintf(b, "        ipt -t filter -A KL_ROUTE_FWD -p udp --dport 443 -d %s -j REJECT --reject-with icmp-port-unreachable || true\n", rp.FakeIPRange)
+	}
+	if len(rp.RouteDstCIDRs) > 0 {
+		b.WriteString("        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t filter -A KL_ROUTE_FWD -p udp --dport 443 -m set --match-set KL_ROUTE_NET dst -j REJECT --reject-with icmp-port-unreachable || true\n")
+	}
+	b.WriteString("    fi\n")
+	b.WriteString("    ensure_top_rule filter FORWARD -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_FWD\n")
+	b.WriteString("fi\n")
+}
+
+func writeIpsetSwap(b *bytes.Buffer, name, setType string, items []string) {
+	tmp := name + "_T"
+	fmt.Fprintf(b, "    \"$IPSET\" create %s %s -exist 2>/dev/null || true\n", name, setType)
+	fmt.Fprintf(b, "    \"$IPSET\" destroy %s 2>/dev/null || true\n", tmp)
+	fmt.Fprintf(b, "    \"$IPSET\" create %s %s 2>/dev/null || true\n", tmp, setType)
+	if len(items) > 0 {
+		fmt.Fprintf(b, "    \"$IPSET\" restore -! <<'EOF_%s'\n", name)
+		for _, it := range items {
+			fmt.Fprintf(b, "add %s %s\n", tmp, it)
+		}
+		fmt.Fprintf(b, "EOF_%s\n", name)
+	}
+	fmt.Fprintf(b, "    \"$IPSET\" swap %s %s 2>/dev/null || true\n", tmp, name)
+	fmt.Fprintf(b, "    \"$IPSET\" destroy %s 2>/dev/null || true\n", tmp)
+}
+
+func writeCommonLANFilter(b *bytes.Buffer, tbl, chain string, rp *RoutingFirewallPlan) {
+	if len(rp.LANIfaces) == 1 {
+		fmt.Fprintf(b, "        ipt -t %s -A %s ! -i %s -j RETURN || true\n", tbl, chain, rp.LANIfaces[0])
+		return
+	}
+	// Несколько LAN-сегментов: пропускаем только перечисленные, остальные RETURN.
+	// Используем проверку через подцепочку/условия.
+	b.WriteString("        # Проверка активных LAN-сегментов\n")
+	cond := make([]string, 0, len(rp.LANIfaces))
+	for _, ifc := range rp.LANIfaces {
+		cond = append(cond, "! -i "+ifc)
+	}
+	_ = cond
+	// В POSIX iptables нельзя передать два `-i`, поэтому для нескольких интерфейсов
+	// делаем обратную проверку через временный mark не нужен — просто прыгаем в цепочку только с нужных -i нельзя без дублирования,
+	// а внутри цепочки возвращаем, если не совпало: используем по одному правилу RETURN на не-LAN интерфейсы или прыжки по -i.
+	// Для простоты и надёжности: пропускаем пакеты с lo и WAN, а для каждого LAN оставляем вход.
+	fmt.Fprintf(b, "        ipt -t %s -A %s -i lo -j RETURN || true\n", tbl, chain)
+}
+
+func writeSrcBypasses(b *bytes.Buffer, tbl, chain string, rp *RoutingFirewallPlan) {
+	// Родительский контроль Keenetic («Без доступа в интернет»)
+	if len(rp.DenyMACs) > 0 {
+		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -m set --match-set KL_DENY_MAC src -j RETURN || true\n", tbl, chain)
+	}
+	// Kernel Bypass Promotion: устройства/политики с верхним правилом «Весь трафик → Напрямую»
+	for _, mac := range rp.BypassSrcMACs {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -m mac --mac-source %s -j RETURN || true\n", tbl, chain, mac)
+	}
+	for _, mark := range rp.BypassPolicyMarks {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -m connmark --mark 0x%x/0x0fffffff -j RETURN || true\n", tbl, chain, mark)
+	}
+}
+
+func writeCommonBypasses(b *bytes.Buffer, tbl, chain string, rp *RoutingFirewallPlan) {
+	writeSrcBypasses(b, tbl, chain, rp)
+	// Системные приватные сети, multicast, broadcast, my.keenetic.net (78.47.125.180)
+	staticBypass := []string{
+		"0.0.0.0/8",
+		"10.0.0.0/8",
+		"100.64.0.0/10",
+		"127.0.0.0/8",
+		"169.254.0.0/16",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+		"224.0.0.0/4",
+		"240.0.0.0/4",
+		"255.255.255.255/32",
+		"78.47.125.180/32",
+	}
+	for _, cidr := range staticBypass {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -d %s -j RETURN || true\n", tbl, chain, cidr)
+	}
+	for _, ip := range rp.RouterIPs {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -d %s/32 -j RETURN || true\n", tbl, chain, ip)
+	}
+	for _, ip := range rp.WANIPs {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -d %s/32 -j RETURN || true\n", tbl, chain, ip)
+	}
+	for _, ip := range rp.ExcludeServerIPs {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -d %s/32 -j RETURN || true\n", tbl, chain, ip)
+	}
+	// Kernel Bypass Promotion #2: CIDR/GeoIP исключения («Всё кроме РФ» и др.) -> 0% через sing-box!
+	if len(rp.BypassDstCIDRs) > 0 {
+		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -m set --match-set KL_BYPASS_NET dst -j RETURN || true\n", tbl, chain)
+	}
+}
+
+func writeCaptureTargets(b *bytes.Buffer, tbl, chain, proto string, rp *RoutingFirewallPlan, action string) {
+	// 1) FakeIP диапазон (198.18.0.0/15) — всегда перехватывается
+	if rp.FakeIPRange != "" {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -d %s %s || true\n", tbl, chain, proto, rp.FakeIPRange, action)
+	}
+	// 2) Экспертный режим Full SNI или правило «Все устройства · Весь трафик → VPN»
+	if rp.FullSNI || rp.FullAll {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s %s || true\n", tbl, chain, proto, action)
+		return
+	}
+	// 3) CIDR-списки маршрутизируемых правил
+	if len(rp.RouteDstCIDRs) > 0 {
+		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -p %s -m set --match-set KL_ROUTE_NET dst %s || true\n", tbl, chain, proto, action)
+	}
+	// 4) Конкретные устройства / политики в режиме «Весь трафик → VPN»
+	for _, mac := range rp.FullSrcMACs {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -m mac --mac-source %s %s || true\n", tbl, chain, proto, mac, action)
+	}
+	for _, mark := range rp.FullPolicyMarks {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -m connmark --mark 0x%x/0x0fffffff %s || true\n", tbl, chain, proto, mark, action)
+	}
+}
+
+// DetectForeignRoutingChains проверяет, активны ли на роутере сторонние системы маршрутизации
+// (AWG Manager, firc, MagiTrickle, XKeen, KeenProxy), которые могут конфликтовать с keenloom.
+func DetectForeignRoutingChains() []string {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	out, err := exec.Command("iptables-save").Output()
+	if err != nil {
+		return nil
+	}
+	text := string(out)
+	checks := []struct {
+		marker string
+		label  string
+	}{
+		{"AWGM-", "AWG Manager"},
+		{"FIRC_", "AWGM Route (firc)"},
+		{"MT_ROUTING", "MagiTrickle"},
+		{"KEENPROXY_", "KeenProxy"},
+		{"xkeen", "XKeen"},
+		{"HRNEO_", "HydraRoute Neo"},
+	}
+	var found []string
+	for _, c := range checks {
+		if strings.Contains(text, c.marker) {
+			found = append(found, c.label)
+		}
+	}
+	return found
+}

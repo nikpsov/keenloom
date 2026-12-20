@@ -116,6 +116,12 @@ func RenderNetfilterHook(rules []ServerFirewallRule, lockFile string) string {
 // RenderNetfilterHookAll генерирует единый /opt/etc/ndm/netfilter.d/85-keenloom.sh
 // для правил серверных туннелей (vk-turn) и компонента «Хаб» (hub).
 func RenderNetfilterHookAll(rules []ServerFirewallRule, hubRules []HubFirewallRule, lockFile string) string {
+	return RenderNetfilterHookComplete(rules, hubRules, nil, lockFile)
+}
+
+// RenderNetfilterHookComplete генерирует единый /opt/etc/ndm/netfilter.d/85-keenloom.sh
+// для серверных туннелей (vk-turn), «Хаба» (hub) и «Маршрутизации» (routing).
+func RenderNetfilterHookComplete(rules []ServerFirewallRule, hubRules []HubFirewallRule, routingPlan *RoutingFirewallPlan, lockFile string) string {
 	if lockFile == "" {
 		lockFile = DefaultNetfilterLock
 	}
@@ -288,6 +294,9 @@ func RenderNetfilterHookAll(rules []ServerFirewallRule, hubRules []HubFirewallRu
 			fmt.Fprintf(&b, "        ensure_top_rule mangle FORWARD -o %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %s -j TCPMSS --clamp-mss-to-pmtu\n", hr.KernelIface, tag)
 		}
 		b.WriteString("    fi\n")
+	}
+	if routingPlan != nil {
+		appendRoutingHookSection(&b, routingPlan)
 	}
 	b.WriteString("}\n\n")
 
@@ -464,13 +473,18 @@ func ApplyNetfilterHook(hookPath, lockFile string, rules []ServerFirewallRule) e
 
 // ApplyNetfilterHookAll записывает общий 85-keenloom.sh для серверных правил и правил Хаба.
 func ApplyNetfilterHookAll(hookPath, lockFile string, rules []ServerFirewallRule, hubRules []HubFirewallRule) error {
+	return ApplyNetfilterHookComplete(hookPath, lockFile, rules, hubRules, nil)
+}
+
+// ApplyNetfilterHookComplete записывает общий 85-keenloom.sh для серверных правил, Хаба и Маршрутизации.
+func ApplyNetfilterHookComplete(hookPath, lockFile string, rules []ServerFirewallRule, hubRules []HubFirewallRule, routingPlan *RoutingFirewallPlan) error {
 	if hookPath == "" {
 		hookPath = DefaultNetfilterHook
 	}
 	if hookPath == DefaultNetfilterHook {
 		_ = os.Remove(legacyNetfilterHook)
 	}
-	script := RenderNetfilterHookAll(rules, hubRules, lockFile)
+	script := RenderNetfilterHookComplete(rules, hubRules, routingPlan, lockFile)
 	if err := config.WriteFileAtomicIfChanged(hookPath, []byte(script), 0o755); err != nil {
 		return err
 	}
@@ -506,7 +520,19 @@ flush_prefix filter INPUT
 flush_prefix filter FORWARD
 flush_prefix nat PREROUTING
 flush_prefix nat POSTROUTING
+flush_prefix mangle INPUT
+flush_prefix mangle PREROUTING
 flush_prefix mangle FORWARD
+for tbl_ch in 'nat KL_ROUTE_DNS' 'nat KL_ROUTE_TCP' 'mangle KL_ROUTE_UDP' 'mangle KL_ROUTE_LOOP' 'filter KL_ROUTE_FWD'; do
+    set -- $tbl_ch
+    iptables -w 5 -t "$1" -F "$2" 2>/dev/null || true
+    iptables -w 5 -t "$1" -X "$2" 2>/dev/null || true
+done
+for setname in KL_DENY_MAC KL_BYPASS_NET KL_ROUTE_NET; do
+    ipset destroy "$setname" 2>/dev/null || true
+done
+ip -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true
+ip -4 route flush table 118 2>/dev/null || true
 `
 	_ = exec.Command("/bin/sh", "-c", script).Run()
 }

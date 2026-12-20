@@ -1,0 +1,915 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import {
+		api,
+		type RoutingConnection,
+		type RoutingRule,
+		type RoutingSubscription
+	} from '$lib/api';
+	import { app } from '$lib/app.svelte';
+	import { routingStore } from '$lib/routing.svelte';
+	import { ui } from '$lib/ui.svelte';
+	import ComponentGuard from '$lib/components/ComponentGuard.svelte';
+	import PageHeader from '$lib/components/layout/PageHeader.svelte';
+	import FormField from '$lib/components/patterns/FormField.svelte';
+	import FormSection from '$lib/components/patterns/FormSection.svelte';
+	import ListState from '$lib/components/patterns/ListState.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import LiveLogModal from '$lib/components/ui/LiveLogModal.svelte';
+	import MoreMenu from '$lib/components/ui/MoreMenu.svelte';
+	import StatusBadge from '$lib/components/ui/StatusBadge.svelte';
+	import ConnectionFormModal from '$lib/features/routing/ConnectionFormModal.svelte';
+	import RuleFormModal from '$lib/features/routing/RuleFormModal.svelte';
+	import SubscriptionFormModal from '$lib/features/routing/SubscriptionFormModal.svelte';
+	import {
+		DNS_MODE_HINT,
+		formatSubQuota,
+		matchLabel,
+		ruleAppliesToDevice,
+		scopeLabel,
+		targetLabel
+	} from '$lib/features/routing/helpers';
+	import { createVisibleRefresh } from '$lib/utils/async';
+	import { getErrorMessage } from '$lib/utils/errors';
+
+	type RoutingTab = 'rules' | 'connections' | 'settings';
+
+	let activeTab = $state<RoutingTab>('rules');
+	let tabButtons = $state<(HTMLButtonElement | null)[]>([]);
+	let busy = $state(false);
+	let refreshingLists = $state(false);
+	let refreshingSubId = $state<string | null>(null);
+	let filterDeviceMac = $state('');
+
+	let ruleModalOpen = $state(false);
+	let editingRule = $state<RoutingRule | null>(null);
+
+	let connModalOpen = $state(false);
+	let editingConn = $state<RoutingConnection | null>(null);
+
+	let subModalOpen = $state(false);
+	let editingSub = $state<RoutingSubscription | null>(null);
+
+	let logOpen = $state(false);
+
+	// Локальные поля вкладки «Настройки»
+	let dnsMode = $state<'router' | 'custom'>('router');
+	let customDns = $state('');
+	let corePref = $state<'auto' | 'sing-box' | 'sing-box-lite'>('auto');
+	let activeSegments = $state<string[]>(['Bridge0']);
+	let includeServerTunnels = $state(false);
+	let dropAaaa = $state(true);
+	let blockIpv6Leaks = $state(false);
+	let excludeNtp = $state(true);
+	let fullSni = $state(false);
+	let memoryLimitMib = $state(0);
+	let settingsSynced = $state(false);
+
+	const data = $derived(routingStore.data);
+	const status = $derived(data?.status ?? null);
+	const config = $derived(data?.config ?? null);
+	const presets = $derived(data?.presets ?? []);
+	const devices = $derived(data?.snapshot.devices ?? []);
+	const policies = $derived(data?.snapshot.policies ?? []);
+	const segments = $derived(data?.snapshot.segments ?? []);
+	const interfaces = $derived(data?.snapshot.interfaces ?? []);
+	const initialLoading = $derived(!routingStore.loaded);
+
+	const tabs = $derived<{ id: RoutingTab; label: string; count: number | null }[]>([
+		{ id: 'rules', label: 'Правила', count: config ? config.rules.length : null },
+		{
+			id: 'connections',
+			label: 'Подключения',
+			count: config ? config.subscriptions.length + config.connections.length : null
+		},
+		{ id: 'settings', label: 'Настройки', count: null }
+	]);
+
+	const filteredRules = $derived.by(() => {
+		const list = config?.rules ?? [];
+		if (!filterDeviceMac) return list;
+		const dev = devices.find((d) => d.mac === filterDeviceMac);
+		if (!dev) return list;
+		return list.filter((r) => ruleAppliesToDevice(r, dev));
+	});
+
+	$effect(() => {
+		if (config && !settingsSynced) {
+			syncSettingsFromConfig(config);
+		}
+	});
+
+	function syncSettingsFromConfig(cfg: NonNullable<typeof config>) {
+		dnsMode = cfg.settings.dnsMode === 'custom' ? 'custom' : 'router';
+		customDns = cfg.settings.customDns ?? '';
+		corePref = cfg.corePreference ?? 'auto';
+		activeSegments = [...(cfg.settings.segments ?? ['Bridge0'])];
+		includeServerTunnels = Boolean(cfg.settings.includeServerTunnels);
+		dropAaaa = cfg.settings.dropAaaa !== false;
+		blockIpv6Leaks = Boolean(cfg.settings.blockIpv6Leaks);
+		excludeNtp = cfg.settings.excludeNtp !== false;
+		fullSni = Boolean(cfg.settings.fullSni);
+		memoryLimitMib = cfg.settings.memoryLimitMib ?? 0;
+		settingsSynced = true;
+	}
+
+	async function refreshAll() {
+		try {
+			await routingStore.refresh();
+			if (routingStore.data?.config) {
+				syncSettingsFromConfig(routingStore.data.config);
+			}
+		} catch (err) {
+			app.notifyError(getErrorMessage(err));
+		}
+	}
+
+	onMount(() => {
+		void routingStore
+			.ensureLoaded()
+			.then(() => {
+				if (routingStore.data?.config) syncSettingsFromConfig(routingStore.data.config);
+			})
+			.catch((err) => app.notifyError(getErrorMessage(err)));
+
+		const events = createVisibleRefresh(refreshAll);
+		const off = app.onSSE('routing.state', events.schedule);
+		return () => {
+			off();
+			events.cancel();
+		};
+	});
+
+	function selectTab(id: RoutingTab, shouldFocus = false) {
+		activeTab = id;
+		const idx = tabs.findIndex((t) => t.id === id);
+		if (shouldFocus) tabButtons[idx]?.focus();
+	}
+
+	function onTabKeydown(e: KeyboardEvent, idx: number) {
+		let next: number | null = null;
+		if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+		else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+		else if (e.key === 'Home') next = 0;
+		else if (e.key === 'End') next = tabs.length - 1;
+		if (next !== null) {
+			e.preventDefault();
+			selectTab(tabs[next].id, true);
+		}
+	}
+
+	function statusBadgeProps(): { text: string; variant: 'ok' | 'err' | 'warn' | 'neutral' } {
+		if (!status) return { text: 'Загрузка', variant: 'neutral' };
+		if (status.state === 'running') {
+			return {
+				text: status.captureMode === 'redirect' ? 'Активна (Redirect)' : 'Активна (Hybrid)',
+				variant: 'ok'
+			};
+		}
+		if (status.state === 'no_core') return { text: 'Нет ядра', variant: 'warn' };
+		if (status.state === 'error') return { text: 'Ошибка', variant: 'err' };
+		return { text: 'Выключена', variant: 'neutral' };
+	}
+
+	async function runBusy(fn: () => Promise<void>) {
+		if (busy) return;
+		busy = true;
+		try {
+			await fn();
+		} catch (err) {
+			app.notifyError(getErrorMessage(err));
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleToggleEnabled(next: boolean) {
+		await runBusy(async () => {
+			const res = await api.routingToggle(next);
+			routingStore.patchState(res);
+			app.notifySuccess(next ? 'Маршрутизация включена' : 'Маршрутизация выключена');
+		});
+	}
+
+	async function handleToggleRule(r: RoutingRule) {
+		await runBusy(async () => {
+			const { id, ...rest } = r;
+			const res = await api.routingUpdateRule(id, { ...rest, enabled: !r.enabled });
+			routingStore.patchState(res);
+		});
+	}
+
+	async function handleMoveRule(idx: number, delta: -1 | 1) {
+		if (!config) return;
+		const nextIdx = idx + delta;
+		if (nextIdx < 0 || nextIdx >= config.rules.length) return;
+		const ids = config.rules.map((r) => r.id);
+		[ids[idx], ids[nextIdx]] = [ids[nextIdx], ids[idx]];
+		await runBusy(async () => {
+			const res = await api.routingReorderRules(ids);
+			routingStore.patchState(res);
+			app.notifySuccess('Приоритет правил обновлён');
+		});
+	}
+
+	async function handleDeleteRule(r: RoutingRule) {
+		const ok = await ui.confirm({
+			title: `Удалить правило «${r.name}»?`,
+			message: 'Трафик этого правила вернётся к правилам ниже по списку или пойдёт напрямую.',
+			confirmLabel: 'Удалить',
+			danger: true
+		});
+		if (!ok) return;
+		await runBusy(async () => {
+			const res = await api.routingDeleteRule(r.id);
+			routingStore.patchState(res);
+			app.notifySuccess('Правило удалено');
+		});
+	}
+
+	async function handleDeleteConnection(c: RoutingConnection) {
+		const ok = await ui.confirm({
+			title: `Удалить подключение «${c.name}»?`,
+			message: 'Если это подключение используется в правилах, сначала выберите для них другой выход.',
+			confirmLabel: 'Удалить',
+			danger: true
+		});
+		if (!ok) return;
+		await runBusy(async () => {
+			const res = await api.routingDeleteConnection(c.id);
+			routingStore.patchState(res);
+			app.notifySuccess('Подключение удалено');
+		});
+	}
+
+	async function handleDeleteSubscription(s: RoutingSubscription) {
+		const ok = await ui.confirm({
+			title: `Удалить подписку «${s.name}»?`,
+			message: 'Список серверов подписки будет удалён. Если подписка указана в правилах, сначала переназначьте их.',
+			confirmLabel: 'Удалить',
+			danger: true
+		});
+		if (!ok) return;
+		await runBusy(async () => {
+			const res = await api.routingDeleteSubscription(s.id);
+			routingStore.patchState(res);
+			app.notifySuccess('Подписка удалена');
+		});
+	}
+
+	async function handleRefreshSub(s: RoutingSubscription) {
+		if (refreshingSubId) return;
+		refreshingSubId = s.id;
+		try {
+			const res = await api.routingRefreshSubscription(s.id);
+			routingStore.patchState(res);
+			app.notifySuccess(`Подписка «${s.name}» обновлена (серверов: ${res.subscription.servers.length})`);
+		} catch (err) {
+			app.notifyError(getErrorMessage(err, 'Не удалось обновить подписку'));
+		} finally {
+			refreshingSubId = null;
+		}
+	}
+
+	async function handleSelectSubServer(subId: string, serverId: string) {
+		await runBusy(async () => {
+			const res = await api.routingSelectSubServer(subId, serverId);
+			routingStore.patchState(res);
+			app.notifySuccess('Активный сервер переключён');
+		});
+	}
+
+	async function handleRefreshLists() {
+		if (refreshingLists) return;
+		refreshingLists = true;
+		try {
+			const res = await api.routingRefreshLists();
+			routingStore.patchState({ status: res.status });
+			if (res.errors && res.errors.length > 0) {
+				app.notifyError(`Обновлено списков: ${res.updated}. Ошибки: ${res.errors.join('; ')}`);
+			} else {
+				app.notifySuccess(`Списки сервисов обновлены (${res.updated})`);
+			}
+		} catch (err) {
+			app.notifyError(getErrorMessage(err, 'Не удалось обновить списки'));
+		} finally {
+			refreshingLists = false;
+		}
+	}
+
+	async function handleSaveSettings(e: SubmitEvent) {
+		e.preventDefault();
+		if (!config) return;
+		await runBusy(async () => {
+			const res = await api.routingUpdateSettings({
+				corePreference: corePref,
+				settings: {
+					...config.settings,
+					dnsMode,
+					customDns: dnsMode === 'custom' ? customDns.trim() : '',
+					segments: activeSegments.length > 0 ? activeSegments : ['Bridge0'],
+					includeServerTunnels,
+					dropAaaa,
+					blockIpv6Leaks,
+					excludeNtp,
+					fullSni,
+					memoryLimitMib: Number(memoryLimitMib) || 0
+				}
+			});
+			routingStore.patchState(res);
+			app.notifySuccess('Настройки маршрутизации применены');
+		});
+	}
+
+	function toggleSegment(id: string) {
+		if (activeSegments.includes(id)) {
+			if (activeSegments.length === 1) return;
+			activeSegments = activeSegments.filter((x) => x !== id);
+		} else {
+			activeSegments = [...activeSegments, id];
+		}
+	}
+</script>
+
+<ComponentGuard id="routing" name="Маршрутизация">
+	{@const badge = statusBadgeProps()}
+	<div class="flex items-start justify-between gap-4 flex-wrap">
+		<PageHeader
+			title="Маршрутизация"
+			badge={status?.activeCore ? status.activeCore : 'sing-box-lx'}
+			subtitle="Направляйте выбранные сайты, сервисы, устройства или политики Keenetic через VPN-подписки и туннели Keenloom. Прямой трафик идёт на полной скорости роутера."
+		/>
+		<div class="flex items-center gap-3 flex-wrap pt-1">
+			<StatusBadge text={badge.text} variant={badge.variant} dot />
+			{#if config}
+				<label class="flex items-center gap-2 text-[13px] font-medium cursor-pointer">
+					<input
+						type="checkbox"
+						switch
+						checked={config.enabled}
+						disabled={busy}
+						onchange={(e) => handleToggleEnabled(e.currentTarget.checked)}
+					/>
+					<span>{config.enabled ? 'Включена' : 'Выключена'}</span>
+				</label>
+			{/if}
+			<button type="button" class="kl-btn kl-btn-sm" onclick={() => (logOpen = true)}>
+				<Icon name="terminal" size={14} />
+				<span>Журнал</span>
+			</button>
+		</div>
+	</div>
+
+	{#if status?.state === 'no_core'}
+		<div class="kl-alert kl-alert-warn mb-4 flex items-center justify-between gap-3 flex-wrap" role="status">
+			<span>
+				Для запуска маршрутизации установите ядро <strong>{status.recommendedCore}</strong>
+				{status.routerMemMb ? ` (рекомендовано для ${status.routerMemMb} МБ RAM)` : ''}.
+			</span>
+			<a href="/settings?tab=components" class="kl-btn kl-btn-sm kl-btn-primary">Открыть Компоненты</a>
+		</div>
+	{/if}
+
+	{#if status?.conflicts && status.conflicts.length > 0}
+		<div class="kl-alert kl-alert-warn mb-4" role="alert">
+			Обнаружена другая система маршрутизации на роутере: <strong>{status.conflicts.join(', ')}</strong>.
+			Отключите её, чтобы избежать конфликтов перехвата DNS и трафика.
+		</div>
+	{/if}
+
+	{#if status?.lastError && status.state === 'error'}
+		<div class="kl-alert kl-alert-err mb-4" role="alert">{status.lastError}</div>
+	{/if}
+
+	<div class="kl-tablist" role="tablist" aria-label="Разделы маршрутизации">
+		{#each tabs as t, i (t.id)}
+			{@const selected = activeTab === t.id}
+			<button
+				bind:this={tabButtons[i]}
+				type="button"
+				role="tab"
+				id="route-tab-{t.id}"
+				aria-controls="route-panel-{t.id}"
+				class="kl-tab"
+				aria-selected={selected}
+				tabindex={selected ? 0 : -1}
+				onclick={() => selectTab(t.id)}
+				onkeydown={(e) => onTabKeydown(e, i)}
+			>
+				<span>{t.label}</span>
+				{#if t.count !== null}
+					<span class="kl-tab-count tabular">{t.count}</span>
+				{/if}
+			</button>
+		{/each}
+	</div>
+
+	{#if initialLoading}
+		<ListState loading={true}>Загрузка…</ListState>
+	{:else if config}
+		{#if activeTab === 'rules'}
+			<div id="route-panel-rules" role="tabpanel" aria-labelledby="route-tab-rules" class="flex flex-col gap-4">
+				<div class="kl-toolbar-c">
+					<div class="flex items-center gap-2 flex-wrap">
+						<select
+							class="kl-select text-[13px]"
+							aria-label="Фильтр правил по устройству"
+							bind:value={filterDeviceMac}
+						>
+							<option value="">Все устройства (общий список)</option>
+							{#each devices as dev (dev.mac)}
+								<option value={dev.mac}>Правила для: {dev.name}</option>
+							{/each}
+						</select>
+						<span class="text-[12px] text-muted">Правила срабатывают сверху вниз — верхние важнее</span>
+					</div>
+					<div class="flex items-center gap-2">
+						<button
+							type="button"
+							class="kl-btn kl-btn-sm"
+							disabled={refreshingLists}
+							onclick={handleRefreshLists}
+						>
+							<Icon name="refresh" size={14} />
+							<span>{refreshingLists ? 'Обновляю…' : 'Обновить списки'}</span>
+						</button>
+						<button
+							type="button"
+							class="kl-btn kl-btn-primary kl-btn-sm"
+							onclick={() => {
+								editingRule = null;
+								ruleModalOpen = true;
+							}}
+						>
+							<Icon name="plus" size={14} />
+							<span>Добавить правило</span>
+						</button>
+					</div>
+				</div>
+
+				{#if filteredRules.length === 0}
+					<ListState loading={false}>
+						{#if filterDeviceMac}
+							Для выбранного устройства сейчас нет активных правил — весь его трафик идёт напрямую.
+						{:else}
+							Правил пока нет. Сначала добавьте VPN-подписку или подключение на вкладке «Подключения», затем нажмите «Добавить правило».
+						{/if}
+					</ListState>
+				{:else}
+					<div class="kl-card divide-y divide-border">
+						{#each filteredRules as r, idx (r.id)}
+							{@const globalIdx = config.rules.findIndex((x) => x.id === r.id)}
+							<div class="kl-entity-row p-4 flex items-center justify-between gap-3 flex-wrap">
+								<div class="flex items-start gap-3 min-w-0 flex-1">
+									<span class="text-[12px] font-medium text-muted tabular pt-1 w-6 shrink-0">
+										#{globalIdx + 1}
+									</span>
+									<div class="min-w-0 flex-1">
+										<div class="flex items-center gap-2 flex-wrap">
+											<span class="font-medium text-[14px]">{r.name}</span>
+											{#if !r.enabled}
+												<StatusBadge text="Выключено" variant="neutral" />
+											{:else if r.target === 'direct'}
+												<StatusBadge text="Напрямую" variant="teal" />
+											{:else if r.target === 'block'}
+												<StatusBadge text="Блок" variant="err" />
+											{:else}
+												<StatusBadge text={targetLabel(r.target, config, interfaces)} variant="blue" />
+											{/if}
+										</div>
+										<div class="text-[13px] text-muted mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+											<span><strong>Для кого:</strong> {scopeLabel(r, devices, policies, segments)}</span>
+											<span><strong>Что:</strong> {matchLabel(r, presets)}</span>
+										</div>
+									</div>
+								</div>
+
+								<div class="flex items-center gap-2 shrink-0">
+									{#if !filterDeviceMac && config.rules.length > 1}
+										<button
+											type="button"
+											class="kl-icon-btn"
+											title="Выше по приоритету"
+											aria-label={`Поднять правило ${r.name} выше`}
+											disabled={busy || idx === 0}
+											onclick={() => handleMoveRule(globalIdx, -1)}
+										>
+											↑
+										</button>
+										<button
+											type="button"
+											class="kl-icon-btn"
+											title="Ниже по приоритету"
+											aria-label={`Опустить правило ${r.name} ниже`}
+											disabled={busy || idx === filteredRules.length - 1}
+											onclick={() => handleMoveRule(globalIdx, 1)}
+										>
+											↓
+										</button>
+									{/if}
+									<input
+										type="checkbox"
+										switch
+										aria-label={`Включить правило ${r.name}`}
+										checked={r.enabled}
+										disabled={busy}
+										onchange={() => handleToggleRule(r)}
+									/>
+									<MoreMenu label={`Ещё действия для правила ${r.name}`}>
+										{#snippet children(close)}
+											<button
+												type="button"
+												class="kl-more-menu-item"
+												onclick={() => {
+													close();
+													editingRule = r;
+													ruleModalOpen = true;
+												}}
+											>
+												<Icon name="edit" size={14} />
+												<span>Изменить</span>
+											</button>
+											<button
+												type="button"
+												class="kl-more-menu-item is-danger"
+												onclick={() => {
+													close();
+													void handleDeleteRule(r);
+												}}
+											>
+												<Icon name="trash" size={14} />
+												<span>Удалить</span>
+											</button>
+										{/snippet}
+									</MoreMenu>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		{:else if activeTab === 'connections'}
+			<div id="route-panel-connections" role="tabpanel" aria-labelledby="route-tab-connections" class="flex flex-col gap-5">
+				<div class="flex flex-col gap-3">
+					<div class="kl-toolbar-c">
+						<h2 class="text-[15px] font-semibold">Подписки VPN</h2>
+						<button
+							type="button"
+							class="kl-btn kl-btn-primary kl-btn-sm"
+							onclick={() => {
+								editingSub = null;
+								subModalOpen = true;
+							}}
+						>
+							<Icon name="plus" size={14} />
+							<span>Добавить подписку</span>
+						</button>
+					</div>
+
+					{#if config.subscriptions.length === 0}
+						<ListState loading={false}>
+							Подписок пока нет. Добавьте URL-ссылку подписки от вашего VPN-провайдера.
+						</ListState>
+					{:else}
+						<div class="flex flex-col gap-3">
+							{#each config.subscriptions as sub (sub.id)}
+								{@const quota = formatSubQuota(sub.userInfo)}
+								<div class="kl-card p-4 flex flex-col gap-3">
+									<div class="flex items-start justify-between gap-3 flex-wrap">
+										<div class="min-w-0">
+											<div class="flex items-center gap-2 flex-wrap">
+												<span class="font-semibold text-[14px]">{sub.name}</span>
+												<StatusBadge
+													text={sub.mode === 'urltest' ? 'Автовыбор' : sub.mode === 'failover' ? 'Резерв' : 'Вручную'}
+													variant="blue"
+												/>
+												<span class="text-[12px] text-muted tabular">
+													Серверов: {sub.servers.length}
+												</span>
+											</div>
+											{#if quota}
+												<div class="text-[12px] text-muted mt-1">{quota}</div>
+											{/if}
+											{#if sub.lastError}
+												<div class="text-[12px] text-err mt-1">{sub.lastError}</div>
+											{/if}
+										</div>
+										<div class="flex items-center gap-2">
+											<button
+												type="button"
+												class="kl-btn kl-btn-sm"
+												disabled={refreshingSubId === sub.id}
+												onclick={() => handleRefreshSub(sub)}
+											>
+												<Icon name="refresh" size={14} />
+												<span>{refreshingSubId === sub.id ? 'Обновляю…' : 'Обновить'}</span>
+											</button>
+											<MoreMenu label={`Ещё действия для подписки ${sub.name}`}>
+												{#snippet children(close)}
+													<button
+														type="button"
+														class="kl-more-menu-item"
+														onclick={() => {
+															close();
+															editingSub = sub;
+															subModalOpen = true;
+														}}
+													>
+														<Icon name="edit" size={14} />
+														<span>Настройки</span>
+													</button>
+													<button
+														type="button"
+														class="kl-more-menu-item is-danger"
+														onclick={() => {
+															close();
+															void handleDeleteSubscription(sub);
+														}}
+													>
+														<Icon name="trash" size={14} />
+														<span>Удалить</span>
+													</button>
+												{/snippet}
+											</MoreMenu>
+										</div>
+									</div>
+
+									{#if sub.mode === 'manual' && sub.servers.length > 0}
+										<FormField for={`sub-srv-${sub.id}`} label="Активный сервер (переключается мгновенно)">
+											<select
+												id={`sub-srv-${sub.id}`}
+												class="kl-select"
+												value={sub.activeServerId || sub.servers[0].id}
+												disabled={busy}
+												onchange={(e) => handleSelectSubServer(sub.id, e.currentTarget.value)}
+											>
+												{#each sub.servers as srv (srv.id)}
+													<option value={srv.id}>
+														{srv.name} ({srv.protocol.toUpperCase()})
+													</option>
+												{/each}
+											</select>
+										</FormField>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
+				<div class="flex flex-col gap-3">
+					<div class="kl-toolbar-c">
+						<h2 class="text-[15px] font-semibold">Отдельные VPN-подключения</h2>
+						<button
+							type="button"
+							class="kl-btn kl-btn-sm"
+							onclick={() => {
+								editingConn = null;
+								connModalOpen = true;
+							}}
+						>
+							<Icon name="plus" size={14} />
+							<span>Добавить подключение</span>
+						</button>
+					</div>
+
+					{#if config.connections.length === 0}
+						<ListState loading={false}>
+							Отдельных подключений нет. Можно добавить ссылки VLESS, Hysteria2, Trojan, Shadowsocks, AmneziaWG (.conf / vpn://) и другие.
+						</ListState>
+					{:else}
+						<div class="kl-card divide-y divide-border">
+							{#each config.connections as conn (conn.id)}
+								<div class="p-4 flex items-center justify-between gap-3 flex-wrap">
+									<div class="min-w-0">
+										<div class="flex items-center gap-2 flex-wrap">
+											<span class="font-medium text-[14px]">{conn.name}</span>
+											{#if conn.protocol}
+												<StatusBadge text={conn.protocol.toUpperCase()} variant="neutral" />
+											{/if}
+										</div>
+										{#if conn.server}
+											<div class="text-[12px] text-muted tabular mt-0.5">
+												{conn.server}{conn.serverPort ? `:${conn.serverPort}` : ''}
+											</div>
+										{/if}
+									</div>
+									<MoreMenu label={`Ещё действия для подключения ${conn.name}`}>
+										{#snippet children(close)}
+											<button
+												type="button"
+												class="kl-more-menu-item"
+												onclick={() => {
+													close();
+													editingConn = conn;
+													connModalOpen = true;
+												}}
+											>
+												<Icon name="edit" size={14} />
+												<span>Изменить</span>
+											</button>
+											<button
+												type="button"
+												class="kl-more-menu-item is-danger"
+												onclick={() => {
+													close();
+													void handleDeleteConnection(conn);
+												}}
+											>
+												<Icon name="trash" size={14} />
+												<span>Удалить</span>
+											</button>
+										{/snippet}
+									</MoreMenu>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
+				<div class="flex flex-col gap-3">
+					<h2 class="text-[15px] font-semibold">Выходы Keenloom и интерфейсы роутера</h2>
+					{#if interfaces.length === 0}
+						<ListState loading={false}>Активные выходы Keenloom и VPN-интерфейсы Keenetic не найдены.</ListState>
+					{:else}
+						<div class="kl-card divide-y divide-border">
+							{#each interfaces as it (it.id)}
+								<div class="p-3.5 flex items-center justify-between gap-3">
+									<div class="min-w-0">
+										<div class="font-medium text-[14px]">{it.name}</div>
+										<div class="text-[12px] text-muted tabular">
+											{it.ndmsIface || it.kernelIface} ({it.kernelIface})
+										</div>
+									</div>
+									<StatusBadge
+										text={it.available ? 'Доступен' : 'Неактивен'}
+										variant={it.available ? 'ok' : 'neutral'}
+										dot
+									/>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			</div>
+		{:else if activeTab === 'settings'}
+			<div id="route-panel-settings" role="tabpanel" aria-labelledby="route-tab-settings">
+				<form class="flex flex-col gap-4" onsubmit={handleSaveSettings}>
+				{#if status}
+					<div class="kl-kpi-grid">
+						<div class="kl-card p-4">
+							<div class="text-[12px] text-muted">Ядро маршрутизации</div>
+							<div class="text-[15px] font-semibold mt-1">
+								{status.activeCore || 'Не установлено'}
+							</div>
+							<div class="text-[12px] text-muted mt-0.5">
+								Рекомендовано: {status.recommendedCore}
+							</div>
+						</div>
+						<div class="kl-card p-4">
+							<div class="text-[12px] text-muted">Перехват трафика</div>
+							<div class="text-[15px] font-semibold mt-1">
+								{status.captureMode === 'redirect' ? 'Redirect (TCP)' : 'Hybrid (TCP + UDP)'}
+							</div>
+							<div class="text-[12px] text-muted mt-0.5">Прямой трафик в обход ядра</div>
+						</div>
+						<div class="kl-card p-4">
+							<div class="text-[12px] text-muted">Прозрачный DNS</div>
+							<div class="text-[15px] font-semibold mt-1">
+								{status.dnsActive ? 'Активен' : 'Выключен'}
+							</div>
+							<div class="text-[12px] text-muted mt-0.5">Без ручной настройки клиентов</div>
+						</div>
+					</div>
+				{/if}
+
+				<FormSection title="DNS и защита от утечек">
+					<FormField for="routeDnsMode" label="DNS для обычных сайтов" hint={DNS_MODE_HINT}>
+						<select id="routeDnsMode" class="kl-select" bind:value={dnsMode}>
+							<option value="router">Системный DNS роутера Keenetic (рекомендуется)</option>
+							<option value="custom">Свой DNS-сервер (DoH / DoT / IP)</option>
+						</select>
+					</FormField>
+
+					{#if dnsMode === 'custom'}
+						<FormField for="routeCustomDns" label="Адрес DNS-сервера">
+							<input
+								id="routeCustomDns"
+								class="kl-input"
+								type="text"
+								placeholder="https://1.1.1.1/dns-query или 8.8.8.8"
+								bind:value={customDns}
+							/>
+						</FormField>
+					{/if}
+
+					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+						<input type="checkbox" switch bind:checked={dropAaaa} />
+						<span>Защита от утечек IPv6 (отдавать IPv4 для сайтов из правил)</span>
+					</label>
+
+					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+						<input type="checkbox" switch bind:checked={excludeNtp} />
+						<span>Не направлять синхронизацию времени (NTP) через VPN</span>
+					</label>
+				</FormSection>
+
+				<FormSection title="Сегменты домашней сети">
+					<div class="flex flex-col gap-2">
+						{#each segments as seg (seg.id)}
+							<label class="flex items-center justify-between gap-2 text-[13px] cursor-pointer">
+								<span class="flex items-center gap-2">
+									<input
+										type="checkbox"
+										checked={activeSegments.includes(seg.id)}
+										onchange={() => toggleSegment(seg.id)}
+									/>
+									<span>{seg.description} ({seg.id})</span>
+								</span>
+								<span class="text-[12px] text-muted tabular">{seg.cidr || seg.kernelIface}</span>
+							</label>
+						{/each}
+					</div>
+					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer mt-2">
+						<input type="checkbox" switch bind:checked={includeServerTunnels} />
+						<span>Применять правила для клиентов серверных туннелей Keenloom (VK TURN сервер)</span>
+					</label>
+				</FormSection>
+
+				<details class="kl-card p-4">
+					<summary class="text-[14px] font-medium cursor-pointer">Расширенные параметры</summary>
+					<div class="flex flex-col gap-3 mt-4">
+						<FormField
+							for="routeCorePref"
+							label="Предпочитаемое ядро"
+							hint="Авто — выбирает стандартное ядро на роутерах от 256 МБ RAM и облегчённое на 128 МБ."
+						>
+							<select id="routeCorePref" class="kl-select" bind:value={corePref}>
+								<option value="auto">Авто (рекомендуется)</option>
+								<option value="sing-box">Стандартное (sing-box)</option>
+								<option value="sing-box-lite">Облегчённое для 128 МБ (sing-box-lite)</option>
+							</select>
+						</FormField>
+
+						<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+							<input type="checkbox" switch bind:checked={fullSni} />
+							<span>Анализировать весь трафик по SNI (помогает, если на устройстве нельзя отключить DoH; повышает нагрузку на CPU)</span>
+						</label>
+
+						<FormField
+							for="routeMemLimit"
+							label="Лимит памяти ядра (МиБ, 0 = авто)"
+							hint="Задаёт мягкий потолок памяти Go (GOMEMLIMIT) для стабильной работы на роутерах с небольшим объёмом RAM."
+						>
+							<input
+								id="routeMemLimit"
+								class="kl-input"
+								type="number"
+								min="0"
+								max="512"
+								bind:value={memoryLimitMib}
+							/>
+						</FormField>
+					</div>
+				</details>
+
+				<div class="flex justify-end">
+					<button type="submit" class="kl-btn kl-btn-primary" disabled={busy}>
+						{busy ? 'Применяю…' : 'Сохранить настройки'}
+					</button>
+				</div>
+				</form>
+			</div>
+		{/if}
+	{/if}
+
+	{#if config}
+		<RuleFormModal
+			bind:open={ruleModalOpen}
+			rule={editingRule}
+			{config}
+			{presets}
+			{devices}
+			{policies}
+			{segments}
+			{interfaces}
+			onSaved={refreshAll}
+		/>
+		<ConnectionFormModal
+			bind:open={connModalOpen}
+			connection={editingConn}
+			{interfaces}
+			onSaved={refreshAll}
+		/>
+		<SubscriptionFormModal bind:open={subModalOpen} subscription={editingSub} onSaved={refreshAll} />
+	{/if}
+
+	<LiveLogModal
+		bind:open={logOpen}
+		title="Журнал ядра маршрутизации"
+		fetchLogs={async () => (await api.routingLogs(200)).lines}
+		clearLogs={async () => {
+			await api.routingClearLogs();
+		}}
+	/>
+</ComponentGuard>

@@ -25,6 +25,7 @@ import (
 	"github.com/nikpsov/keenloom/internal/exitreg"
 	"github.com/nikpsov/keenloom/internal/integrations/awgmanager"
 	"github.com/nikpsov/keenloom/internal/modules/hub"
+	"github.com/nikpsov/keenloom/internal/modules/routing"
 	"github.com/nikpsov/keenloom/internal/modules/vkturn"
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/netctrl"
@@ -147,6 +148,7 @@ func main() {
 		PublishEvent: sseHub.Publish,
 	})
 	compMgr.Register(vkturn.NewModule())
+	compMgr.Register(routing.NewModule())
 	compMgr.Register(hub.NewModule())
 	compMgr.Bootstrap(rootCtx)
 

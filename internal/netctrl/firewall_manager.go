@@ -8,13 +8,15 @@ import (
 // FirewallManager координирует правила netfilter.d/85-keenloom.sh между независимыми модулями.
 // Каждый модуль регистрирует свой набор правил под уникальным ownerID (например "vk-turn", "hub").
 type FirewallManager struct {
-	mu         sync.Mutex
-	hookPath   string
-	lockFile   string
-	owners     map[string][]ServerFirewallRule
-	hubOwners  map[string][]HubFirewallRule
-	applyFn    func(hookPath, lockFile string, rules []ServerFirewallRule) error
-	applyAllFn func(hookPath, lockFile string, rules []ServerFirewallRule, hubRules []HubFirewallRule) error
+	mu              sync.Mutex
+	hookPath        string
+	lockFile        string
+	owners          map[string][]ServerFirewallRule
+	hubOwners       map[string][]HubFirewallRule
+	routingPlan     *RoutingFirewallPlan
+	applyFn         func(hookPath, lockFile string, rules []ServerFirewallRule) error
+	applyAllFn      func(hookPath, lockFile string, rules []ServerFirewallRule, hubRules []HubFirewallRule) error
+	applyCompleteFn func(hookPath, lockFile string, rules []ServerFirewallRule, hubRules []HubFirewallRule, routingPlan *RoutingFirewallPlan) error
 }
 
 func NewFirewallManager(hookPath, lockFile string) *FirewallManager {
@@ -25,11 +27,11 @@ func NewFirewallManager(hookPath, lockFile string) *FirewallManager {
 		lockFile = DefaultNetfilterLock
 	}
 	return &FirewallManager{
-		hookPath:   hookPath,
-		lockFile:   lockFile,
-		owners:     make(map[string][]ServerFirewallRule),
-		hubOwners:  make(map[string][]HubFirewallRule),
-		applyAllFn: ApplyNetfilterHookAll,
+		hookPath:        hookPath,
+		lockFile:        lockFile,
+		owners:          make(map[string][]ServerFirewallRule),
+		hubOwners:       make(map[string][]HubFirewallRule),
+		applyCompleteFn: ApplyNetfilterHookComplete,
 	}
 }
 
@@ -61,12 +63,28 @@ func (fm *FirewallManager) SetHubRules(ownerID string, rules []HubFirewallRule) 
 	return fm.applyLocked()
 }
 
+// SetRoutingPlan устанавливает или очищает правила модуля маршрутизации и пересобирает 85-keenloom.sh.
+func (fm *FirewallManager) SetRoutingPlan(plan *RoutingFirewallPlan) error {
+	fm.mu.Lock()
+	defer fm.mu.Unlock()
+	if plan == nil {
+		fm.routingPlan = nil
+	} else {
+		cp := *plan
+		fm.routingPlan = &cp
+	}
+	return fm.applyLocked()
+}
+
 // ClearOwner удаляет все правила указанного модуля (вызывается при остановке/удалении компонента).
 func (fm *FirewallManager) ClearOwner(ownerID string) error {
 	fm.mu.Lock()
 	defer fm.mu.Unlock()
 	delete(fm.owners, ownerID)
 	delete(fm.hubOwners, ownerID)
+	if ownerID == "routing" {
+		fm.routingPlan = nil
+	}
 	return fm.applyLocked()
 }
 
@@ -101,8 +119,11 @@ func (fm *FirewallManager) applyLocked() error {
 	if fm.applyFn != nil {
 		return fm.applyFn(fm.hookPath, fm.lockFile, flattenMap(fm.owners))
 	}
-	if fm.applyAllFn == nil {
+	if fm.applyAllFn != nil {
+		return fm.applyAllFn(fm.hookPath, fm.lockFile, flattenMap(fm.owners), flattenMap(fm.hubOwners))
+	}
+	if fm.applyCompleteFn == nil {
 		return nil
 	}
-	return fm.applyAllFn(fm.hookPath, fm.lockFile, flattenMap(fm.owners), flattenMap(fm.hubOwners))
+	return fm.applyCompleteFn(fm.hookPath, fm.lockFile, flattenMap(fm.owners), flattenMap(fm.hubOwners), fm.routingPlan)
 }

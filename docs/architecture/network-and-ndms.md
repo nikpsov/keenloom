@@ -44,6 +44,12 @@
 - **Правила модуля «Хаб» (`KEENLOOM_HUB_<ID>`):**
   - Нативные интерфейсы `WireguardN` (`internal/ndms/wireguard.go`) настраиваются через NDMS CLI `parse` (`wireguard asc` из 9 параметров AWG 1.0, `wireguard peer <key> !<name>`, удаление через `no wireguard peer <key>`).
   - При совпадении локальных подсетей (`192.168.1.0/24`) в `nat` включается симметричный ядерный `1:1 NETMAP` (`xt_NETMAP.ko`): на Хабе `PREROUTING 10.100.1.0/24 -> LAN` (+ `MASQUERADE` к виртуальным подсетям узлов), на Узле `PREROUTING + POSTROUTING 10.100.N.0/24 <-> LAN`.
+- **Правила модуля «Маршрутизация» (`KEENLOOM_ROUTE`, `internal/netctrl/routing_firewall.go`):**
+  - Перед установкой перехвата хук проверяет живость ядра по `/proc/net/tcp` (state `0A` LISTEN); при недоступности ядра перехват DNS и трафика снимается (fail-open для LAN).
+  - Модули `xt_TPROXY.ko`, `xt_socket.ko`, `xt_mac.ko`, `xt_set.ko` ищутся в `/lib/modules/<kver>` и `/lib/system-modules/<kver>` (с фоллбэком на `busybox insmod`). По умолчанию работает режим **Hybrid** (`TCP → nat REDIRECT` на пул портов, `UDP → mangle TPROXY` с `fwmark 0x00400000/0x00400000`, `table 118`, `pref 95` — выше системного правила Keenetic `104`); при отсутствии `xt_TPROXY` включается автоматический откат на `REDIRECT + filter FORWARD UDP/443 REJECT`.
+  - `mangle` восстанавливается раньше `nat` со сбросом только помеченных UDP-потоков из PPE (`conntrack -D -f ipv4 -p udp -m 0x400000`).
+  - Списки `KL_DENY_MAC` (родительский контроль Keenetic `access == "deny"`), `KL_BYPASS_NET` (Kernel Bypass Promotion для исключений «Напрямую») и `KL_ROUTE_NET` обновляются двухфазным атомарным `ipset swap`. Прозрачный перехват `:53` (`KL_ROUTE_DNS`) стоит на позиции 1 в `nat PREROUTING`; утечки FakeIP (`198.18.0.0/15`) режутся в `filter FORWARD`.
+  - Для L3-выходов (`OpkgTun`, `WireguardN`, интерфейсы Keenetic) создаются выделенные правила `ip rule` (`pref 90+`, `mark 0x00410000+`, `table 120+`), чтобы `bind_interface + routing_mark` работал независимо от политик NDMS.
 
 ## Восстановление связи узла с хабом
 

@@ -85,10 +85,16 @@
 			return;
 		}
 		const sel: Record<string, boolean> = {};
+		const lowMem = (app.systemInfo?.memTotalMB ?? 0) > 0 && (app.systemInfo?.memTotalMB ?? 0) < 200;
 		for (const core of comp.cores) {
 			if (core.roles) {
 				for (const r of core.roles) sel[core.engine + ':' + r.role] = !core.requiresKeenloomUpdate;
-			} else sel[core.engine] = !core.requiresKeenloomUpdate;
+			} else if (comp.id === 'routing') {
+				const recommended = lowMem ? 'sing-box-lite' : 'sing-box';
+				sel[core.engine] = core.engine === recommended && !core.requiresKeenloomUpdate;
+			} else {
+				sel[core.engine] = !core.requiresKeenloomUpdate;
+			}
 		}
 		selectedArtifacts = sel;
 		installWizardId = comp.id;

@@ -46,6 +46,12 @@ flowchart LR
 
 Отдельный Control API внутри туннеля хаба использует TLS с проверкой SPKI. Маршруты `POST /hub/checkin` и `POST /hub/goodbye` не имеют префикса `/api/modules/hub`.
 
+### Маршруты модуля `routing` (`/api/modules/routing/...`)
+- **Состояние и настройки:** `GET /state` (статус, конфиг, пресеты, снимок устройств/политик/сегментов/интерфейсов Keenetic), `POST /toggle`, `PATCH /settings`, `POST /lists/refresh`, `POST /probe`, `GET|DELETE /logs`.
+- **Подключения, подписки и группы:** `POST /connections/parse`, `POST /connections`, `PATCH|DELETE /connections/{id}`, `POST /subscriptions`, `PATCH|DELETE /subscriptions/{id}`, `POST /subscriptions/{id}/{refresh,select}`, `POST /groups`, `PATCH|DELETE /groups/{id}`.
+- **Единый список правил:** `POST /rules`, `PATCH|DELETE /rules/{id}`, `POST /rules/reorder`. Сохранение применяет конфиг с предварительной проверкой `sing-box check` и авто-откатом при ошибке; переключение сервера в ручной подписке выполняется мгновенно через loopback Clash API.
+- **Экран панели:** `frontend/src/routes/routing/+page.svelte` + `lib/features/routing/` (`RuleFormModal`, `ConnectionFormModal`, `SubscriptionFormModal`, `helpers.ts`) с 3 вкладками («Правила», «Подключения», «Настройки»). В `ComponentsTab` для компонента `routing` мастер установки автоматически предвыбирает `sing-box-lite` при `memTotalMB < 200` и `sing-box` при `>= 200`.
+
 ## Страницы и состояние
 
 В списках VK TURN и Хаба раскладку определяет ширина содержимого `.kl-container` после вычета боковой панели и полей. Именованный CSS-контейнер `panel` переключает строки в компактный режим ниже 1060 px. Порог рассчитан по самой широкой сетке узлов. В браузерах без поддержки контейнеров используется компактный режим. В списках клиентов, серверов и пользователей оба представления MoreMenu получают один snippet действий на объект. Состояния загрузки и пустого списка клиентов и серверов оформляет ListState.

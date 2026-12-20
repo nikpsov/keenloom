@@ -1,0 +1,1006 @@
+package routing
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/nikpsov/keenloom/internal/netctrl"
+)
+
+type CompileInput struct {
+	Config       Config
+	Snapshot     RouterSnapshot
+	ActiveCore   string // CoreFull | CoreLite
+	RunDir       string // /var/run/keenloom/routing
+	ListCache    *ListCache
+	DNSPort      int
+	TProxyPort   int
+	RedirBase    int
+	RedirCount   int
+	ClashPort    int
+	MixedPort    int
+}
+
+type CompiledPlan struct {
+	SingBoxConfig map[string]any
+	RuleSetFiles  map[string][]byte // имя файла в RunDir/rulesets -> содержимое JSON
+	Firewall      netctrl.RoutingFirewallPlan
+	Warnings      []string
+}
+
+// Compile — чистая детерминированная функция компиляции пользовательских правил маршрутизации
+// в конфиг sing-box-lx + динамические rule_set в tmpfs + план фаервола с Kernel Bypass Promotion.
+func Compile(in CompileInput) (CompiledPlan, error) {
+	cfg := cloneConfig(in.Config)
+	normalizeConfig(&cfg)
+
+	dnsPort := in.DNSPort
+	if dnsPort <= 0 {
+		dnsPort = DefaultDNSPort
+	}
+	tproxyPort := in.TProxyPort
+	if tproxyPort <= 0 {
+		tproxyPort = DefaultTProxyPort
+	}
+	redirBase := in.RedirBase
+	if redirBase <= 0 {
+		redirBase = DefaultRedirBase
+	}
+	redirCount := in.RedirCount
+	if redirCount <= 0 {
+		redirCount = DefaultRedirCount
+	}
+	clashPort := in.ClashPort
+	if clashPort <= 0 {
+		clashPort = DefaultClashPort
+	}
+	mixedPort := in.MixedPort
+	if mixedPort <= 0 {
+		mixedPort = DefaultMixedPort
+	}
+	runDir := in.RunDir
+	if runDir == "" {
+		runDir = "/var/run/keenloom/routing"
+	}
+	rsDir := filepath.Join(runDir, "rulesets")
+
+	plan := CompiledPlan{
+		RuleSetFiles: make(map[string][]byte),
+	}
+
+	// Индексы устройств, политик, сегментов и интерфейсов
+	devByMAC := make(map[string]DeviceInfo, len(in.Snapshot.Devices))
+	devsByPolicy := make(map[string][]DeviceInfo)
+	for _, d := range in.Snapshot.Devices {
+		devByMAC[d.MAC] = d
+		if d.PolicyID != "" {
+			devsByPolicy[d.PolicyID] = append(devsByPolicy[d.PolicyID], d)
+		}
+	}
+	polByID := make(map[string]PolicyInfo, len(in.Snapshot.Policies))
+	for _, p := range in.Snapshot.Policies {
+		polByID[p.ID] = p
+	}
+	segByID := make(map[string]SegmentInfo, len(in.Snapshot.Segments))
+	for _, s := range in.Snapshot.Segments {
+		segByID[s.ID] = s
+	}
+	ifaceByID := make(map[string]InterfaceTarget, len(in.Snapshot.Interfaces))
+	for _, it := range in.Snapshot.Interfaces {
+		ifaceByID[it.ID] = it
+	}
+
+	// 1. Активные LAN-интерфейсы для перехвата
+	lanIfaces := make([]string, 0, len(cfg.Settings.Segments)+len(in.Snapshot.ServerTuns))
+	seenLAN := map[string]bool{}
+	for _, segID := range cfg.Settings.Segments {
+		kif := "br0"
+		if s, ok := segByID[segID]; ok && s.KernelIface != "" {
+			kif = s.KernelIface
+		} else if strings.HasPrefix(segID, "Bridge") {
+			kif = "br" + strings.TrimPrefix(segID, "Bridge")
+		}
+		if !seenLAN[kif] {
+			seenLAN[kif] = true
+			lanIfaces = append(lanIfaces, kif)
+		}
+	}
+	if cfg.Settings.IncludeServerTunnels {
+		for _, tun := range in.Snapshot.ServerTuns {
+			if !seenLAN[tun] {
+				seenLAN[tun] = true
+				lanIfaces = append(lanIfaces, tun)
+			}
+		}
+	}
+
+	// 2. Сборка DNS-серверов (router-dns, bootstrap-dns, fakeip + per-L3-exit DNS)
+	routerDNS := buildUpstreamDNSServer("router-dns", cfg.Settings)
+	bootstrapDNS := map[string]any{
+		"tag":    "bootstrap-dns",
+		"type":   "udp",
+		"server": "127.0.0.1",
+		"server_port": 53,
+	}
+	fakeipDNS := map[string]any{
+		"tag":        "fakeip",
+		"type":       "fakeip",
+		"inet4_range": cfg.Settings.FakeIPRange,
+	}
+	dnsServers := []any{routerDNS, bootstrapDNS, fakeipDNS}
+	addedDNS := map[string]bool{"router-dns": true, "bootstrap-dns": true, "fakeip": true}
+
+	// 3. Сборка outbounds и endpoints (sing-box-lx)
+	outbounds := []any{
+		map[string]any{"type": "direct", "tag": "direct"},
+	}
+	var endpoints []any
+	targetToTag := map[string]string{
+		TargetDirect: "direct",
+		TargetBlock:  "block",
+	}
+	excludeServerIPs := map[string]bool{}
+	var exitRoutes []netctrl.RoutingExitRoute
+	nextExitSlot := 0
+
+	addServerIP := func(host string) {
+		if ip := net.ParseIP(strings.TrimSpace(host)).To4(); ip != nil && !ip.IsPrivate() && !ip.IsLoopback() {
+			excludeServerIPs[ip.String()] = true
+		}
+	}
+	addL3DNS := func(exitTag string) string {
+		dnsTag := "dns-" + exitTag
+		if !addedDNS[dnsTag] {
+			addedDNS[dnsTag] = true
+			dnsServers = append(dnsServers, map[string]any{
+				"tag":         dnsTag,
+				"type":        "udp",
+				"server":      "1.1.1.1",
+				"server_port": 53,
+				"detour":      exitTag,
+			})
+		}
+		return dnsTag
+	}
+
+	// Выходы Keenloom (exitreg) и интерфейсы роутера (direct + bind_interface + routing_mark + свой domain_resolver)
+	ensureInterfaceOutbound := func(targetID string) (string, bool) {
+		if tag, ok := targetToTag[targetID]; ok {
+			return tag, true
+		}
+		it, ok := ifaceByID[targetID]
+		if !ok || it.KernelIface == "" {
+			return "", false
+		}
+		tag := "iface-" + sanitizeTag(it.KernelIface)
+		mark := uint32(ExitMarkBase + (nextExitSlot << 16))
+		table := ExitTableBase + nextExitSlot
+		prio := ExitPrioBase + nextExitSlot
+		nextExitSlot++
+
+		exitRoutes = append(exitRoutes, netctrl.RoutingExitRoute{
+			KernelIface: it.KernelIface,
+			Mark:        mark,
+			Mask:        ExitMarkMask,
+			Table:       table,
+			Priority:    prio,
+		})
+		dnsTag := addL3DNS(tag)
+		outbounds = append(outbounds, map[string]any{
+			"type":            "direct",
+			"tag":             tag,
+			"bind_interface":  it.KernelIface,
+			"routing_mark":    mark,
+			"domain_resolver": dnsTag,
+		})
+		targetToTag[targetID] = tag
+		return tag, true
+	}
+
+	// Одиночные подключения
+	hasWG := false
+	for _, c := range cfg.Connections {
+		if c.Outbound == nil {
+			continue
+		}
+		tag := "conn-" + sanitizeTag(c.ID)
+		ob := cloneMap(c.Outbound)
+		ob["tag"] = tag
+		typ, _ := ob["type"].(string)
+
+		if in.ActiveCore == CoreLite && isQUICProtocol(typ) {
+			plan.Warnings = append(plan.Warnings, fmt.Sprintf("Подключение «%s» (%s) требует стандартного ядра sing-box (в lite вырезан QUIC).", c.Name, typ))
+		}
+		if c.Server != "" {
+			addServerIP(c.Server)
+		}
+		if c.Detour != "" {
+			if dt, ok := ensureInterfaceOutbound(c.Detour); ok {
+				ob["detour"] = dt
+			} else if dt, ok := targetToTag[c.Detour]; ok && dt != "direct" && dt != "block" {
+				ob["detour"] = dt
+			}
+		}
+
+		if typ == "wireguard" {
+			hasWG = true
+			dnsTag := addL3DNS(tag)
+			ob["domain_resolver"] = dnsTag
+			// Для пиров с доменным адресом используем bootstrap-dns, чтобы не было deadlock на FakeIP
+			ob["lx"] = map[string]any{
+				"wg": map[string]any{
+					"buffers": map[string]any{"read_datagram_count": 32},
+				},
+			}
+			endpoints = append(endpoints, ob)
+		} else {
+			if c.Server != "" && net.ParseIP(c.Server) == nil {
+				ob["domain_resolver"] = "bootstrap-dns"
+			}
+			outbounds = append(outbounds, ob)
+		}
+		targetToTag["conn:"+c.ID] = tag
+	}
+	_ = hasWG
+
+	// Подписки
+	for _, sub := range cfg.Subscriptions {
+		subTag := "sub-" + sanitizeTag(sub.ID)
+		var memberTags []string
+		activeTag := ""
+
+		for _, srv := range sub.Servers {
+			if srv.Excluded || srv.Outbound == nil {
+				continue
+			}
+			srvTag := subTag + "-" + sanitizeTag(srv.ID)
+			ob := cloneMap(srv.Outbound)
+			ob["tag"] = srvTag
+			typ, _ := ob["type"].(string)
+
+			if in.ActiveCore == CoreLite && isQUICProtocol(typ) {
+				// В lite-ядре пропускаем несовместимые QUIC-узлы, чтобы не падал запуск ядра
+				continue
+			}
+			if srv.Server != "" {
+				addServerIP(srv.Server)
+				if net.ParseIP(srv.Server) == nil {
+					ob["domain_resolver"] = "bootstrap-dns"
+				}
+			}
+			if typ == "wireguard" {
+				dnsTag := addL3DNS(srvTag)
+				ob["domain_resolver"] = dnsTag
+				endpoints = append(endpoints, ob)
+			} else {
+				outbounds = append(outbounds, ob)
+			}
+			memberTags = append(memberTags, srvTag)
+			if srv.ID == sub.ActiveServerID {
+				activeTag = srvTag
+			}
+		}
+
+		if len(memberTags) == 0 {
+			if sub.FallbackDirect {
+				targetToTag["sub:"+sub.ID] = "direct"
+			} else {
+				// Fail-closed: нет живых серверов в подписке -> не сливаем в WAN
+				targetToTag["sub:"+sub.ID] = "block"
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Подписка «%s» не содержит доступных серверов (трафик правил заблокирован до обновления).", sub.Name))
+			}
+			continue
+		}
+		if sub.FallbackDirect {
+			memberTags = append(memberTags, "direct")
+		}
+
+		switch sub.Mode {
+		case "urltest":
+			outbounds = append(outbounds, map[string]any{
+				"type":                        "urltest",
+				"tag":                         subTag,
+				"outbounds":                   memberTags,
+				"url":                         "https://www.gstatic.com/generate_204",
+				"interval":                    "3m",
+				"tolerance":                   50,
+				"idle_timeout":                "30m",
+				"interrupt_exist_connections": false,
+			})
+		case "failover":
+			outbounds = append(outbounds, map[string]any{
+				"type":                        "urltest",
+				"tag":                         subTag,
+				"outbounds":                   memberTags,
+				"url":                         "https://www.gstatic.com/generate_204",
+				"interval":                    "1m",
+				"tolerance":                   10000,
+				"idle_timeout":                "30m",
+				"interrupt_exist_connections": true,
+			})
+		default: // manual selector
+			sel := map[string]any{
+				"type":                        "selector",
+				"tag":                         subTag,
+				"outbounds":                   memberTags,
+				"interrupt_exist_connections": true,
+			}
+			if activeTag != "" {
+				sel["default"] = activeTag
+			}
+			outbounds = append(outbounds, sel)
+		}
+		targetToTag["sub:"+sub.ID] = subTag
+	}
+
+	// Пользовательские группы резервирования и цепочки Multi-hop
+	for _, g := range cfg.Groups {
+		gTag := "grp-" + sanitizeTag(g.ID)
+		var members []string
+		for _, mRef := range g.Members {
+			if mRef == TargetDirect {
+				members = append(members, "direct")
+				continue
+			}
+			if strings.HasPrefix(mRef, "exit:") || strings.HasPrefix(mRef, "iface:") {
+				if t, ok := ensureInterfaceOutbound(mRef); ok {
+					members = append(members, t)
+				}
+				continue
+			}
+			if t, ok := targetToTag[mRef]; ok && t != "block" {
+				members = append(members, t)
+			}
+		}
+		if len(members) == 0 {
+			continue
+		}
+		if g.Mode == "chain" && len(members) >= 2 {
+			// sing-box-lx chain (with_lx_chain)
+			outbounds = append(outbounds, map[string]any{
+				"type":      "chain",
+				"tag":       gTag,
+				"outbounds": members,
+			})
+		} else if g.Mode == "urltest" || g.Mode == "failover" {
+			if g.FallbackDirect {
+				members = append(members, "direct")
+			}
+			outbounds = append(outbounds, map[string]any{
+				"type":                        "urltest",
+				"tag":                         gTag,
+				"outbounds":                   members,
+				"url":                         "https://www.gstatic.com/generate_204",
+				"interval":                    "2m",
+				"tolerance":                   50,
+				"idle_timeout":                "30m",
+				"interrupt_exist_connections": g.Mode == "failover",
+			})
+		} else {
+			if g.FallbackDirect {
+				members = append(members, "direct")
+			}
+			sel := map[string]any{
+				"type":                        "selector",
+				"tag":                         gTag,
+				"outbounds":                   members,
+				"interrupt_exist_connections": true,
+			}
+			if g.ActiveMember != "" {
+				if t, ok := targetToTag[g.ActiveMember]; ok {
+					sel["default"] = t
+				}
+			}
+			outbounds = append(outbounds, sel)
+		}
+		targetToTag["group:"+g.ID] = gTag
+	}
+
+	// 4. Компиляция единого упорядоченного списка правил (сверху вниз = приоритет!)
+	// + Kernel Bypass Promotion для максимальной скорости прямого трафика.
+	var ruleSets []any
+	addedRS := map[string]bool{}
+
+	var dnsRules []any
+	var routeRules []any
+
+	// Защитные правила DNS: блокируем Firefox DoH canary (use-application-dns.net)
+	dnsRules = append(dnsRules, map[string]any{
+		"domain_suffix": []string{"use-application-dns.net"},
+		"action":        "reject",
+	})
+
+	// Стартовые правила route: hijack DNS, приватные IP напрямую, защита от петель
+	redirPorts := make([]int, 0, redirCount+2)
+	redirPorts = append(redirPorts, dnsPort, tproxyPort)
+	for i := 0; i < redirCount; i++ {
+		redirPorts = append(redirPorts, redirBase+i)
+	}
+	routeRules = append(routeRules,
+		map[string]any{"inbound": []string{"dns-in"}, "action": "hijack-dns"},
+		map[string]any{"ip_is_private": true, "outbound": "direct"},
+		map[string]any{"inbound": []string{"tproxy-in"}, "port": redirPorts, "action": "reject"},
+		map[string]any{"action": "sniff"},
+	)
+
+	// Множества для плана фаервола
+	bypassSrcMACs := map[string]bool{}
+	bypassPolicyMarks := map[uint32]bool{}
+	bypassDstCIDRs := map[string]bool{}
+	routeDstCIDRs := map[string]bool{}
+	fullSrcMACs := map[string]bool{}
+	fullPolicyMarks := map[uint32]bool{}
+	fullAll := false
+	seenAnyNonDirectCapture := false
+	seenFullVPNRule := false
+
+	// Сначала проверяем, есть ли вообще ниже правило «Весь трафик → VPN/block»
+	for _, r := range cfg.Rules {
+		if r.Enabled && r.Match.Kind == "all" && r.Target != TargetDirect {
+			seenFullVPNRule = true
+			break
+		}
+	}
+
+	addInlineRuleSet := func(tag string, rule map[string]any) {
+		if addedRS[tag] {
+			return
+		}
+		addedRS[tag] = true
+		fname := tag + ".json"
+		doc := map[string]any{
+			"version": 2,
+			"rules":   []any{rule},
+		}
+		raw, _ := json.Marshal(doc)
+		plan.RuleSetFiles[fname] = raw
+		ruleSets = append(ruleSets, map[string]any{
+			"tag":    tag,
+			"type":   "local",
+			"format": "source",
+			"path":   filepath.Join(rsDir, fname),
+		})
+	}
+
+	addLocalSRS := func(tag, path string) {
+		if addedRS[tag] {
+			return
+		}
+		addedRS[tag] = true
+		ruleSets = append(ruleSets, map[string]any{
+			"tag":    tag,
+			"type":   "local",
+			"format": "binary",
+			"path":   path,
+		})
+	}
+
+	for idx, r := range cfg.Rules {
+		if !r.Enabled {
+			continue
+		}
+
+		// Определяем целевой outbound
+		outTag := ""
+		isDirect := r.Target == TargetDirect
+		isBlock := r.Target == TargetBlock
+		if !isDirect && !isBlock {
+			if strings.HasPrefix(r.Target, "exit:") || strings.HasPrefix(r.Target, "iface:") {
+				if t, ok := ensureInterfaceOutbound(r.Target); ok {
+					outTag = t
+				} else {
+					plan.Warnings = append(plan.Warnings, fmt.Sprintf("Правило «%s»: выход %s не найден (пропущено).", r.Name, r.Target))
+					continue
+				}
+			} else if t, ok := targetToTag[r.Target]; ok {
+				outTag = t
+				if outTag == "block" {
+					isBlock = true
+				} else if outTag == "direct" {
+					isDirect = true
+				}
+			} else {
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Правило «%s»: подключение %s не найдено (пропущено).", r.Name, r.Target))
+				continue
+			}
+		}
+
+		// Разбираем Scope (Для кого) -> source_ip_cidr (через watched rule_set для горячего обновления без рестарта!)
+		scopeRSTag := ""
+		var scopeIPs []string
+		switch r.Scope.Kind {
+		case "devices":
+			for _, mac := range r.Scope.DeviceMACs {
+				m := normalizeMAC(mac)
+				if d, ok := devByMAC[m]; ok && d.IP != "" {
+					scopeIPs = append(scopeIPs, d.IP+"/32")
+				}
+			}
+		case "policies":
+			for _, pid := range r.Scope.PolicyIDs {
+				for _, d := range devsByPolicy[pid] {
+					if d.IP != "" {
+						scopeIPs = append(scopeIPs, d.IP+"/32")
+					}
+				}
+			}
+		case "segments":
+			for _, sid := range r.Scope.Segments {
+				if s, ok := segByID[sid]; ok && s.CIDR != "" {
+					scopeIPs = append(scopeIPs, s.CIDR)
+				}
+			}
+		}
+		if r.Scope.Kind != "all" {
+			sort.Strings(scopeIPs)
+			scopeRSTag = fmt.Sprintf("scope-%02d-%s", idx, sanitizeTag(r.ID))
+			if len(scopeIPs) > 0 {
+				addInlineRuleSet(scopeRSTag, map[string]any{"source_ip_cidr": scopeIPs})
+			} else {
+				// Пустой список устройств сейчас (оффлайн) — правило существует, но не матчится,
+				// пока устройство не появится в ARP/hotspot (fswatch подхватит без перезапуска).
+				addInlineRuleSet(scopeRSTag, map[string]any{"source_ip_cidr": []string{"240.0.0.1/32"}})
+			}
+		}
+
+		// KERNEL BYPASS PROMOTION #1:
+		// Если в самом верху (до любых перехватывающих правил) стоит «Устройство/Политика · Весь трафик → Напрямую»,
+		// выносим его прямо в iptables RETURN (0% прохождения через sing-box, полный HWNAT!).
+		if isDirect && r.Match.Kind == "all" && !seenAnyNonDirectCapture {
+			switch r.Scope.Kind {
+			case "devices":
+				for _, m := range r.Scope.DeviceMACs {
+					bypassSrcMACs[normalizeMAC(m)] = true
+				}
+			case "policies":
+				for _, pid := range r.Scope.PolicyIDs {
+					if p, ok := polByID[pid]; ok && p.Mark != 0 {
+						bypassPolicyMarks[p.Mark] = true
+					}
+				}
+			}
+		}
+
+		// Собираем доменные и IP rule-sets для правила
+		var domRSTags []string
+		var ipRSTags []string
+		var ruleCIDRs []string
+
+		if r.Match.Kind == "list" {
+			// 1) Пресеты
+			var fallbackDoms []string
+			for _, pid := range r.Match.Presets {
+				preset, ok := PresetByID(pid)
+				if !ok {
+					continue
+				}
+				if in.ListCache != nil && preset.DomainSRSURL != "" {
+					p := in.ListCache.PresetDomainSRSPath(preset.ID)
+					if in.ListCache.HasFile(p) {
+						t := "preset-dom-" + preset.ID
+						addLocalSRS(t, p)
+						domRSTags = append(domRSTags, t)
+					} else {
+						fallbackDoms = append(fallbackDoms, preset.FallbackDomains...)
+					}
+				} else {
+					fallbackDoms = append(fallbackDoms, preset.FallbackDomains...)
+				}
+				if in.ListCache != nil && preset.IPSRSURL != "" {
+					p := in.ListCache.PresetIPSRSPath(preset.ID)
+					if in.ListCache.HasFile(p) {
+						t := "preset-ip-" + preset.ID
+						addLocalSRS(t, p)
+						ipRSTags = append(ipRSTags, t)
+					}
+				}
+				ruleCIDRs = append(ruleCIDRs, preset.FallbackCIDRs...)
+			}
+
+			// 2) Пользовательские записи (смешанные домены + IP) + fallback пресетов
+			combinedEntries := make([]string, 0, len(r.Match.Entries)+len(fallbackDoms))
+			combinedEntries = append(combinedEntries, r.Match.Entries...)
+			combinedEntries = append(combinedEntries, fallbackDoms...)
+
+			// 3) Кэшированные текстовые удалённые списки
+			for _, rl := range r.Match.RemoteLists {
+				if in.ListCache == nil || strings.TrimSpace(rl.URL) == "" {
+					continue
+				}
+				p := in.ListCache.RemoteListPath(rl.URL)
+				if !in.ListCache.HasFile(p) {
+					continue
+				}
+				if strings.HasSuffix(p, ".srs") {
+					t := "remote-" + sanitizeTag(filepath.Base(p))
+					addLocalSRS(t, p)
+					domRSTags = append(domRSTags, t)
+				}
+			}
+
+			parsed := SplitEntries(combinedEntries)
+			if parsed.HasDomains() {
+				dRule := map[string]any{}
+				if len(parsed.Domains) > 0 {
+					dRule["domain"] = parsed.Domains
+				}
+				if len(parsed.DomainSuffixes) > 0 {
+					dRule["domain_suffix"] = parsed.DomainSuffixes
+				}
+				if len(parsed.DomainKeywords) > 0 {
+					dRule["domain_keyword"] = parsed.DomainKeywords
+				}
+				t := fmt.Sprintf("rule-dom-%02d-%s", idx, sanitizeTag(r.ID))
+				addInlineRuleSet(t, dRule)
+				domRSTags = append(domRSTags, t)
+			}
+			if parsed.HasCIDRs() {
+				ruleCIDRs = append(ruleCIDRs, parsed.CIDRs...)
+			}
+			if len(ruleCIDRs) > 0 {
+				t := fmt.Sprintf("rule-ip-%02d-%s", idx, sanitizeTag(r.ID))
+				addInlineRuleSet(t, map[string]any{"ip_cidr": uniqueSorted(ruleCIDRs)})
+				ipRSTags = append(ipRSTags, t)
+			}
+
+			if len(domRSTags) == 0 && len(ipRSTags) == 0 {
+				continue
+			}
+		}
+
+		// KERNEL BYPASS PROMOTION #2:
+		// CIDR-исключения «Напрямую» выше «Весь трафик → VPN» уходят в KL_BYPASS_NET (0% через sing-box!)
+		if isDirect && seenFullVPNRule && r.Scope.Kind == "all" && len(ruleCIDRs) > 0 {
+			for _, c := range ruleCIDRs {
+				bypassDstCIDRs[c] = true
+			}
+		}
+		// CIDR маршрутизируемых правил уходят в KL_ROUTE_NET для перехвата в PREROUTING
+		if !isDirect && len(ruleCIDRs) > 0 {
+			for _, c := range ruleCIDRs {
+				routeDstCIDRs[c] = true
+			}
+		}
+		// Устройства/политики/все с правилом «Весь трафик → VPN/block»
+		if !isDirect && r.Match.Kind == "all" {
+			seenAnyNonDirectCapture = true
+			switch r.Scope.Kind {
+			case "all":
+				fullAll = true
+			case "devices":
+				for _, m := range r.Scope.DeviceMACs {
+					fullSrcMACs[normalizeMAC(m)] = true
+				}
+			case "policies":
+				for _, pid := range r.Scope.PolicyIDs {
+					if p, ok := polByID[pid]; ok && p.Mark != 0 {
+						fullPolicyMarks[p.Mark] = true
+					}
+				}
+			case "segments":
+				fullAll = true
+			}
+		} else if !isDirect {
+			seenAnyNonDirectCapture = true
+		}
+
+		// --- Генерация DNS-правил ---
+		makeDNSRule := func(extra map[string]any) map[string]any {
+			m := cloneMap(extra)
+			var rs []string
+			if scopeRSTag != "" {
+				rs = append(rs, scopeRSTag)
+			}
+			if existing, ok := m["rule_set"].([]string); ok {
+				rs = append(rs, existing...)
+			}
+			if len(rs) > 0 {
+				if scopeRSTag != "" && len(domRSTags) > 0 {
+					// Для пересечения (Scope AND Domains) используем logical AND!
+					delete(m, "rule_set")
+					return map[string]any{
+						"type": "logical",
+						"mode": "and",
+						"rules": []any{
+							map[string]any{"rule_set": []string{scopeRSTag}},
+							map[string]any{"rule_set": domRSTags},
+						},
+						"action": m["action"],
+						"server": m["server"],
+					}
+				}
+				m["rule_set"] = rs
+			}
+			return m
+		}
+
+		if r.Match.Kind == "all" || len(domRSTags) > 0 {
+			baseMatch := map[string]any{}
+			if len(domRSTags) > 0 {
+				baseMatch["rule_set"] = domRSTags
+			}
+			switch {
+			case isDirect:
+				// Домены «Напрямую» идут на router-dns (реальный IP -> 0% через sing-box!)
+				dr := makeDNSRule(baseMatch)
+				dr["server"] = "router-dns"
+				delete(dr, "action")
+				dnsRules = append(dnsRules, dr)
+			case isBlock:
+				dr := makeDNSRule(baseMatch)
+				dr["action"] = "reject"
+				delete(dr, "server")
+				dnsRules = append(dnsRules, dr)
+			default:
+				// 1) Подавляем HTTPS RR (ECH / ipv4hint) для маршрутизируемых доменов
+				httpsRule := makeDNSRule(baseMatch)
+				httpsRule["query_type"] = []string{"HTTPS"}
+				httpsRule["action"] = "reject"
+				delete(httpsRule, "server")
+				dnsRules = append(dnsRules, httpsRule)
+
+				// 2) IPv4-first: DropAAAA (пустой ответ AAAA для предотвращения утечки IPv6)
+				if cfg.Settings.DropAAAAEnabled() {
+					aaaaRule := makeDNSRule(baseMatch)
+					aaaaRule["query_type"] = []string{"AAAA"}
+					aaaaRule["action"] = "predefined"
+					aaaaRule["rcode"] = "NOERROR"
+					delete(aaaaRule, "server")
+					dnsRules = append(dnsRules, aaaaRule)
+				}
+
+				// 3) Выдаём FakeIP
+				fakeRule := makeDNSRule(baseMatch)
+				fakeRule["server"] = "fakeip"
+				delete(fakeRule, "action")
+				dnsRules = append(dnsRules, fakeRule)
+			}
+		}
+
+		// --- Генерация Route-правил ---
+		allMatchRS := append(append([]string(nil), domRSTags...), ipRSTags...)
+		rr := map[string]any{}
+		if scopeRSTag != "" && len(allMatchRS) > 0 {
+			rr["type"] = "logical"
+			rr["mode"] = "and"
+			rr["rules"] = []any{
+				map[string]any{"rule_set": []string{scopeRSTag}},
+				map[string]any{"rule_set": allMatchRS},
+			}
+		} else if scopeRSTag != "" {
+			rr["rule_set"] = []string{scopeRSTag}
+		} else if len(allMatchRS) > 0 {
+			rr["rule_set"] = allMatchRS
+		}
+
+		if isBlock {
+			rr["action"] = "reject"
+		} else if isDirect {
+			rr["outbound"] = "direct"
+		} else {
+			rr["outbound"] = outTag
+		}
+		routeRules = append(routeRules, rr)
+	}
+
+	// 5. Inbounds (DNS + пул TCP REDIRECT + UDP TPROXY + локальный mixed для обновлений/списков)
+	inbounds := []any{
+		map[string]any{
+			"type":        "direct",
+			"tag":         "dns-in",
+			"listen":      "0.0.0.0",
+			"listen_port": dnsPort,
+		},
+		map[string]any{
+			"type":        "tproxy",
+			"tag":         "tproxy-in",
+			"listen":      "0.0.0.0",
+			"listen_port": tproxyPort,
+			"network":     "udp",
+		},
+		map[string]any{
+			"type":        "mixed",
+			"tag":         "mixed-in",
+			"listen":      "127.0.0.1",
+			"listen_port": mixedPort,
+		},
+	}
+	for i := 0; i < redirCount; i++ {
+		inbounds = append(inbounds, map[string]any{
+			"type":        "redirect",
+			"tag":         fmt.Sprintf("redir-in-%d", i),
+			"listen":      "0.0.0.0",
+			"listen_port": redirBase + i,
+		})
+	}
+
+	sbCfg := map[string]any{
+		"log": map[string]any{
+			"level":     "warn",
+			"timestamp": true,
+		},
+		"dns": map[string]any{
+			"servers": dnsServers,
+			"rules":   dnsRules,
+			"final":   "router-dns",
+			"strategy": "ipv4_only",
+		},
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+		"route": map[string]any{
+			"rules":    routeRules,
+			"rule_set": ruleSets,
+			"final":    "direct",
+			"default_domain_resolver": map[string]any{
+				"server": "bootstrap-dns",
+			},
+		},
+		"experimental": map[string]any{
+			"cache_file": map[string]any{
+				"enabled":      true,
+				"path":         filepath.Join(runDir, "cache.db"),
+				"store_fakeip": true,
+			},
+			"clash_api": map[string]any{
+				"external_controller": fmt.Sprintf("127.0.0.1:%d", clashPort),
+			},
+		},
+	}
+	if len(endpoints) > 0 {
+		sbCfg["endpoints"] = endpoints
+	}
+
+	plan.SingBoxConfig = sbCfg
+	plan.Firewall = netctrl.RoutingFirewallPlan{
+		Enabled:           cfg.Enabled && len(lanIfaces) > 0,
+		LANIfaces:         lanIfaces,
+		DNSPort:           dnsPort,
+		TProxyPort:        tproxyPort,
+		RedirBasePort:     redirBase,
+		RedirCount:        redirCount,
+		FakeIPRange:       cfg.Settings.FakeIPRange,
+		TProxyMark:        RoutingTProxyMark,
+		TProxyMask:        RoutingTProxyMask,
+		TProxyTable:       RoutingTProxyTbl,
+		TProxyPriority:    RoutingTProxyPrio,
+		FullSNI:           cfg.Settings.FullSNI,
+		ExcludeNTP:        cfg.Settings.ExcludeNTPEnabled(),
+		BlockIPv6Leaks:    cfg.Settings.BlockIPv6Leaks,
+		DenyMACs:          in.Snapshot.DenyMACs,
+		RouterIPs:         in.Snapshot.RouterIPs,
+		WANIPs:            in.Snapshot.WANIPs,
+		ExcludeServerIPs:  mapKeysSorted(excludeServerIPs),
+		BypassSrcMACs:     mapKeysSorted(bypassSrcMACs),
+		BypassPolicyMarks: mapUintKeysSorted(bypassPolicyMarks),
+		BypassDstCIDRs:    mapKeysSorted(bypassDstCIDRs),
+		RouteDstCIDRs:     mapKeysSorted(routeDstCIDRs),
+		FullAll:           fullAll,
+		FullSrcMACs:       mapKeysSorted(fullSrcMACs),
+		FullPolicyMarks:   mapUintKeysSorted(fullPolicyMarks),
+		ExitRoutes:        exitRoutes,
+	}
+
+	return plan, nil
+}
+
+func buildUpstreamDNSServer(tag string, s RoutingSettings) map[string]any {
+	if s.DNSMode == "custom" && strings.TrimSpace(s.CustomDNS) != "" {
+		raw := strings.TrimSpace(s.CustomDNS)
+		switch {
+		case strings.HasPrefix(raw, "https://"):
+			return map[string]any{
+				"tag":             tag,
+				"type":            "https",
+				"server":          extractHost(raw),
+				"path":            extractPath(raw, "/dns-query"),
+				"domain_resolver": "bootstrap-dns",
+			}
+		case strings.HasPrefix(raw, "tls://"):
+			return map[string]any{
+				"tag":             tag,
+				"type":            "tls",
+				"server":          extractHost(raw),
+				"domain_resolver": "bootstrap-dns",
+			}
+		default:
+			host := raw
+			port := 53
+			if h, p, err := net.SplitHostPort(raw); err == nil {
+				host = h
+				port = parseAnyInt(p, 53)
+			}
+			return map[string]any{
+				"tag":         tag,
+				"type":        "udp",
+				"server":      host,
+				"server_port": port,
+			}
+		}
+	}
+	return map[string]any{
+		"tag":         tag,
+		"type":        "udp",
+		"server":      "127.0.0.1",
+		"server_port": 53,
+	}
+}
+
+func extractHost(rawURL string) string {
+	s := rawURL
+	if idx := strings.Index(s, "://"); idx >= 0 {
+		s = s[idx+3:]
+	}
+	if idx := strings.IndexAny(s, "/?"); idx >= 0 {
+		s = s[:idx]
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		return h
+	}
+	return s
+}
+
+func extractPath(rawURL, def string) string {
+	s := rawURL
+	if idx := strings.Index(s, "://"); idx >= 0 {
+		s = s[idx+3:]
+	}
+	if idx := strings.Index(s, "/"); idx >= 0 {
+		return s[idx:]
+	}
+	return def
+}
+
+func isQUICProtocol(typ string) bool {
+	return typ == "hysteria2" || typ == "tuic" || typ == "masque"
+}
+
+func sanitizeTag(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "x"
+	}
+	return out
+}
+
+func mapKeysSorted(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func mapUintKeysSorted(m map[uint32]bool) []uint32 {
+	out := make([]uint32, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+func uniqueSorted(items []string) []string {
+	seen := make(map[string]bool, len(items))
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if it != "" && !seen[it] {
+			seen[it] = true
+			out = append(out, it)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

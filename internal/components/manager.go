@@ -64,7 +64,15 @@ func (m *Manager) Register(mod Module) {
 		if guard, ok := mod.(interface {
 			CheckCoreRemoval(PlatformContext, string, string) error
 		}); ok {
-			m.pctx.Cores.CheckRemoval = func(engine, role string) error { return guard.CheckCoreRemoval(m.pctx, engine, role) }
+			prev := m.pctx.Cores.CheckRemoval
+			m.pctx.Cores.CheckRemoval = func(engine, role string) error {
+				if prev != nil {
+					if err := prev(engine, role); err != nil {
+						return err
+					}
+				}
+				return guard.CheckCoreRemoval(m.pctx, engine, role)
+			}
 		}
 	}
 }

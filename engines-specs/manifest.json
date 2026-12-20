@@ -32,6 +32,42 @@
       "go_client/"
     ]
   },
+  "sing-box": {
+    "repo": "Leadaxe/sing-box-lx",
+    "branch": "lx",
+    "revision": "5d70288193c7756775f48aec71a36e9df2b8ad8f",
+    "version": "1.14.4-lx.37-kl1",
+    "binaries": [
+      "sing-box"
+    ],
+    "watchPaths": [
+      "go.mod",
+      "cmd/sing-box/",
+      "protocol/",
+      "route/",
+      "dns/",
+      "transport/",
+      "option/"
+    ]
+  },
+  "sing-box-lite": {
+    "repo": "Leadaxe/sing-box-lx",
+    "branch": "lx",
+    "revision": "5d70288193c7756775f48aec71a36e9df2b8ad8f",
+    "version": "1.14.4-lx.37-kl1",
+    "binaries": [
+      "sing-box"
+    ],
+    "watchPaths": [
+      "go.mod",
+      "cmd/sing-box/",
+      "protocol/",
+      "route/",
+      "dns/",
+      "transport/",
+      "option/"
+    ]
+  },
   "extension_ref": {
     "repo": "ttrroyy/wdtt-panel",
     "branch": "main",

@@ -1,0 +1,842 @@
+package routing
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/nikpsov/keenloom/internal/components"
+	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/netctrl"
+	klruntime "github.com/nikpsov/keenloom/internal/runtime"
+)
+
+type Manager struct {
+	pctx      components.PlatformContext
+	store     *Store
+	ndms      *NDMSReader
+	listCache *ListCache
+	clash     *ClashClient
+	ringLog   *klruntime.RingLog
+
+	runDir    string
+	cfgPath   string
+	rsDir     string
+
+	opMu    sync.Mutex // сериализует Apply / Start / Stop
+	stateMu sync.RWMutex
+
+	cmd            *exec.Cmd
+	pid            int
+	state          string // "stopped" | "starting" | "running" | "error" | "no_core"
+	captureMode    string
+	activeCore     string
+	activeCoreVer  string
+	lastError      string
+	warnings       []string
+	conflicts      []string
+	startedAt      *time.Time
+	lastSnap       RouterSnapshot
+	lastPlanHash   string
+	bgCancel       context.CancelFunc
+}
+
+func NewManager(p components.PlatformContext, store *Store, listDir string) *Manager {
+	runDir := filepath.Join(p.Paths.RunDir, "routing")
+	logPath := filepath.Join(p.Paths.LogsDir(), "routing-sing-box.log")
+	return &Manager{
+		pctx:      p,
+		store:     store,
+		ndms:      NewNDMSReader(p.NDMS, p.OpkgTun, p.Exits),
+		listCache: NewListCache(listDir),
+		clash:     NewClashClient(DefaultClashPort),
+		ringLog:   klruntime.NewRingLog(logPath, klruntime.DefaultRingLogCap, nil),
+		runDir:    runDir,
+		cfgPath:   filepath.Join(runDir, "config.json"),
+		rsDir:     filepath.Join(runDir, "rulesets"),
+		state:     "stopped",
+	}
+}
+
+func (m *Manager) Store() *Store { return m.store }
+
+func (m *Manager) Start(ctx context.Context) error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
+	bgCtx, cancel := context.WithCancel(context.Background())
+	m.stateMu.Lock()
+	if m.bgCancel != nil {
+		m.bgCancel()
+	}
+	m.bgCancel = cancel
+	m.stateMu.Unlock()
+
+	go m.hotSyncLoop(bgCtx)
+
+	cfg := m.store.Get()
+	if !cfg.Enabled {
+		m.setStateLocked("stopped", "", nil)
+		return nil
+	}
+	return m.applyLocked(ctx, cfg)
+}
+
+func (m *Manager) Stop(ctx context.Context) error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
+	m.stateMu.Lock()
+	if m.bgCancel != nil {
+		m.bgCancel()
+		m.bgCancel = nil
+	}
+	m.stateMu.Unlock()
+
+	m.stopProcessLocked()
+	if m.pctx.Firewall != nil {
+		_ = m.pctx.Firewall.SetRoutingPlan(nil)
+	}
+	m.setStateLocked("stopped", "", nil)
+	return nil
+}
+
+func (m *Manager) PurgeAll(ctx context.Context) {
+	_ = m.Stop(ctx)
+	_ = os.RemoveAll(m.runDir)
+}
+
+// ApplyConfig сохраняет новое состояние конфига и немедленно применяет его с проверкой `sing-box check`
+// и автоматическим откатом на предыдущую рабочую конфигурацию при ошибке.
+func (m *Manager) ApplyConfig(ctx context.Context, mutate func(*Config) error) (Config, error) {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
+	prev, next, err := m.store.Update(mutate)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := m.applyLocked(ctx, next); err != nil {
+		// Автоматический откат конфига и рабочего процесса при ошибке применения
+		_, _ = m.store.Replace(prev)
+		if prev.Enabled {
+			_ = m.applyLocked(ctx, prev)
+		} else {
+			m.stopProcessLocked()
+			if m.pctx.Firewall != nil {
+				_ = m.pctx.Firewall.SetRoutingPlan(nil)
+			}
+		}
+		return Config{}, err
+	}
+	m.publishUpdate()
+	return next, nil
+}
+
+func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
+	if !cfg.Enabled {
+		m.stopProcessLocked()
+		if m.pctx.Firewall != nil {
+			_ = m.pctx.Firewall.SetRoutingPlan(nil)
+		}
+		m.setStateLocked("stopped", "", nil)
+		return nil
+	}
+
+	coreID, binPath, coreVer, err := m.resolveInstalledCore(cfg.CorePreference)
+	if err != nil {
+		m.stopProcessLocked()
+		if m.pctx.Firewall != nil {
+			_ = m.pctx.Firewall.SetRoutingPlan(nil)
+		}
+		m.stateMu.Lock()
+		m.state = "no_core"
+		m.lastError = err.Error()
+		m.stateMu.Unlock()
+		return err
+	}
+
+	snap := m.ndms.Snapshot(ctx)
+	conflicts := netctrl.DetectForeignRoutingChains()
+
+	plan, err := Compile(CompileInput{
+		Config:     cfg,
+		Snapshot:   snap,
+		ActiveCore: coreID,
+		RunDir:     m.runDir,
+		ListCache:  m.listCache,
+		DNSPort:    DefaultDNSPort,
+		TProxyPort: DefaultTProxyPort,
+		RedirBase:  DefaultRedirBase,
+		RedirCount: DefaultRedirCount,
+		ClashPort:  DefaultClashPort,
+		MixedPort:  DefaultMixedPort,
+	})
+	if err != nil {
+		return fmt.Errorf("ошибка компиляции правил: %w", err)
+	}
+
+	// Записываем rule-sets и временный конфиг в tmpfs (/var/run/keenloom/routing/)
+	if err := os.MkdirAll(m.rsDir, 0o700); err != nil {
+		return fmt.Errorf("mkdir rulesets: %w", err)
+	}
+	for name, data := range plan.RuleSetFiles {
+		if err := config.WriteFileAtomicIfChanged(filepath.Join(m.rsDir, name), data, 0o600); err != nil {
+			return fmt.Errorf("write ruleset %s: %w", name, err)
+		}
+	}
+
+	cfgBytes, err := json.MarshalIndent(plan.SingBoxConfig, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal sing-box config: %w", err)
+	}
+	stagingCfg := m.cfgPath + ".check.json"
+	if err := os.WriteFile(stagingCfg, cfgBytes, 0o600); err != nil {
+		return fmt.Errorf("write staging config: %w", err)
+	}
+	defer os.Remove(stagingCfg)
+
+	// Предварительная проверка конфигурации самим ядром (`sing-box check`) до остановки текущего процесса
+	if runtime.GOOS == "linux" {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		checkCmd := exec.CommandContext(checkCtx, binPath, "check", "-c", stagingCfg)
+		checkOut, checkErr := checkCmd.CombinedOutput()
+		cancel()
+		if checkErr != nil {
+			msg := strings.TrimSpace(string(checkOut))
+			if msg == "" {
+				msg = checkErr.Error()
+			}
+			return fmt.Errorf("проверка конфигурации ядра не пройдена: %s", msg)
+		}
+	}
+
+	if err := config.WriteFileAtomicIfChanged(m.cfgPath, cfgBytes, 0o600); err != nil {
+		return fmt.Errorf("write sing-box config: %w", err)
+	}
+
+	// Перезапускаем ядро и дожидаемся готовности слушателя
+	m.stopProcessLocked()
+	if runtime.GOOS == "linux" {
+		if err := m.startProcessLocked(binPath, cfg.Settings.MemoryLimitMiB); err != nil {
+			m.setStateLocked("error", err.Error(), plan.Warnings)
+			return err
+		}
+		if err := waitPortListening(ctx, DefaultRedirBase, 5*time.Second); err != nil {
+			m.stopProcessLocked()
+			m.setStateLocked("error", err.Error(), plan.Warnings)
+			return err
+		}
+		if m.pctx.Firewall != nil {
+			if err := m.pctx.Firewall.SetRoutingPlan(&plan.Firewall); err != nil {
+				m.stopProcessLocked()
+				_ = m.pctx.Firewall.SetRoutingPlan(nil)
+				m.setStateLocked("error", err.Error(), plan.Warnings)
+				return fmt.Errorf("применение правил фаервола: %w", err)
+			}
+		}
+	}
+
+	now := time.Now()
+	m.stateMu.Lock()
+	m.state = "running"
+	m.activeCore = coreID
+	m.activeCoreVer = coreVer
+	m.captureMode = detectCaptureMode()
+	m.lastError = ""
+	m.warnings = plan.Warnings
+	m.conflicts = conflicts
+	m.startedAt = &now
+	m.lastSnap = snap
+	m.stateMu.Unlock()
+	return nil
+}
+
+func (m *Manager) startProcessLocked(binPath string, customMemMiB int) error {
+	cmd := exec.Command(binPath, "run", "-c", m.cfgPath)
+	memLimit := computeGoMemLimitMiB(customMemMiB)
+	cmd.Env = append(os.Environ(),
+		fmt.Sprintf("GOMEMLIMIT=%dMiB", memLimit),
+		"GOGC=75",
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("запуск ядра маршрутизации: %w", err)
+	}
+
+	m.stateMu.Lock()
+	m.cmd = cmd
+	m.pid = cmd.Process.Pid
+	m.stateMu.Unlock()
+
+	m.ringLog.Append(fmt.Sprintf("started %s (pid=%d, GOMEMLIMIT=%dMiB)", filepath.Base(binPath), cmd.Process.Pid, memLimit))
+
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			m.ringLog.Append(sc.Text())
+		}
+	}()
+	go func() {
+		sc := bufio.NewScanner(stderr)
+		for sc.Scan() {
+			m.ringLog.Append(sc.Text())
+		}
+	}()
+	go func(c *exec.Cmd, pid int) {
+		err := c.Wait()
+		m.stateMu.Lock()
+		isCurrent := m.pid == pid
+		if isCurrent {
+			m.pid = 0
+			m.cmd = nil
+			if m.state == "running" {
+				m.state = "error"
+				if err != nil {
+					m.lastError = fmt.Sprintf("ядро остановилось: %v", err)
+				} else {
+					m.lastError = "ядро завершило работу неожиданно"
+				}
+			}
+		}
+		m.stateMu.Unlock()
+		if isCurrent {
+			m.ringLog.Append(fmt.Sprintf("exited pid=%d err=%v", pid, err))
+			if m.pctx.Firewall != nil {
+				// Запускаем 85-keenloom.sh, который по /proc/net/tcp снимет перехват (fail-open для LAN)
+				_ = m.pctx.Firewall.SetRoutingPlan(nil)
+			}
+			m.publishUpdate()
+		}
+	}(cmd, cmd.Process.Pid)
+
+	return nil
+}
+
+func (m *Manager) stopProcessLocked() {
+	m.stateMu.Lock()
+	cmd := m.cmd
+	pid := m.pid
+	m.cmd = nil
+	m.pid = 0
+	m.stateMu.Unlock()
+
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = cmd.Process.Kill()
+	m.ringLog.Append(fmt.Sprintf("stopped pid=%d", pid))
+}
+
+// hotSyncLoop обновляет локальные scope-*.json в tmpfs при смене IP устройств/политик (fswatch без перезапуска ядра).
+func (m *Manager) hotSyncLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.syncDevicesHot(ctx)
+		}
+	}
+}
+
+func (m *Manager) syncDevicesHot(ctx context.Context) {
+	cfg := m.store.Get()
+	if !cfg.Enabled {
+		return
+	}
+	m.stateMu.RLock()
+	running := m.state == "running"
+	activeCore := m.activeCore
+	m.stateMu.RUnlock()
+	if !running {
+		return
+	}
+
+	snap := m.ndms.Snapshot(ctx)
+	plan, err := Compile(CompileInput{
+		Config:     cfg,
+		Snapshot:   snap,
+		ActiveCore: activeCore,
+		RunDir:     m.runDir,
+		ListCache:  m.listCache,
+		DNSPort:    DefaultDNSPort,
+		TProxyPort: DefaultTProxyPort,
+		RedirBase:  DefaultRedirBase,
+		RedirCount: DefaultRedirCount,
+		ClashPort:  DefaultClashPort,
+		MixedPort:  DefaultMixedPort,
+	})
+	if err != nil {
+		return
+	}
+
+	for name, data := range plan.RuleSetFiles {
+		if strings.HasPrefix(name, "scope-") {
+			_ = config.WriteFileAtomicIfChanged(filepath.Join(m.rsDir, name), data, 0o600)
+		}
+	}
+
+	m.stateMu.Lock()
+	m.lastSnap = snap
+	m.stateMu.Unlock()
+}
+
+// SelectSubscriptionServer мгновенно переключает активный сервер в ручной подписке через Clash API.
+func (m *Manager) SelectSubscriptionServer(ctx context.Context, subID, serverID string) (Config, error) {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
+	var subTag, srvTag string
+	_, next, err := m.store.Update(func(c *Config) error {
+		for i := range c.Subscriptions {
+			if c.Subscriptions[i].ID == subID {
+				found := false
+				for _, s := range c.Subscriptions[i].Servers {
+					if s.ID == serverID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return errors.New("сервер не найден в подписке")
+				}
+				c.Subscriptions[i].ActiveServerID = serverID
+				subTag = "sub-" + sanitizeTag(subID)
+				srvTag = subTag + "-" + sanitizeTag(serverID)
+				return nil
+			}
+		}
+		return errors.New("подписка не найдена")
+	})
+	if err != nil {
+		return Config{}, err
+	}
+
+	m.stateMu.RLock()
+	running := m.state == "running"
+	m.stateMu.RUnlock()
+	if running && runtime.GOOS == "linux" && subTag != "" && srvTag != "" {
+		if err := m.clash.SelectProxy(ctx, subTag, srvTag); err != nil {
+			log.Printf("[routing] clash select %s -> %s failed, falling back to apply: %v", subTag, srvTag, err)
+			_ = m.applyLocked(ctx, next)
+		}
+	}
+	m.publishUpdate()
+	return next, nil
+}
+
+// RefreshSubscription обновляет серверы подписки по URL (с фоллбэком через локальный прокси ядра).
+func (m *Manager) RefreshSubscription(ctx context.Context, subID string) (Subscription, error) {
+	cfg := m.store.Get()
+	var target *Subscription
+	for i := range cfg.Subscriptions {
+		if cfg.Subscriptions[i].ID == subID {
+			cp := cfg.Subscriptions[i]
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return Subscription{}, errors.New("подписка не найдена")
+	}
+
+	res, err := FetchSubscription(ctx, m.outboundHTTPClient(false), *target)
+	if err != nil && m.isRunning() {
+		// Повторная попытка через локальный mixed-in прокси ядра (если домен подписки заблокирован)
+		if res2, err2 := FetchSubscription(ctx, m.outboundHTTPClient(true), *target); err2 == nil {
+			res, err = res2, nil
+		}
+	}
+
+	now := time.Now()
+	if err != nil {
+		_, _, _ = m.store.Update(func(c *Config) error {
+			for i := range c.Subscriptions {
+				if c.Subscriptions[i].ID == subID {
+					c.Subscriptions[i].LastError = err.Error()
+				}
+			}
+			return nil
+		})
+		return Subscription{}, err
+	}
+
+	synced, err := SyncSubscriptionServers(target.Servers, res.Servers, target.FilterInclude, target.FilterExclude)
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	var updated Subscription
+	_, err = m.ApplyConfig(ctx, func(c *Config) error {
+		for i := range c.Subscriptions {
+			if c.Subscriptions[i].ID == subID {
+				c.Subscriptions[i].Servers = synced
+				c.Subscriptions[i].UserInfo = res.UserInfo
+				c.Subscriptions[i].LastUpdated = &now
+				c.Subscriptions[i].LastError = ""
+				// Если выбранный ранее сервер исчез — выбираем первый доступный
+				keep := false
+				for _, s := range synced {
+					if s.ID == c.Subscriptions[i].ActiveServerID && !s.Excluded {
+						keep = true
+						break
+					}
+				}
+				if !keep && len(synced) > 0 {
+					c.Subscriptions[i].ActiveServerID = synced[0].ID
+				}
+				updated = c.Subscriptions[i]
+				return nil
+			}
+		}
+		return errors.New("подписка не найдена")
+	})
+	return updated, err
+}
+
+// RefreshLists скачивает актуальные .srs-пресеты и удалённые списки, используемые в активных правилах.
+func (m *Manager) RefreshLists(ctx context.Context) (int, []string) {
+	cfg := m.store.Get()
+	usedPresets := map[string]bool{}
+	usedRemotes := map[string]bool{}
+	for _, r := range cfg.Rules {
+		if !r.Enabled {
+			continue
+		}
+		for _, pid := range r.Match.Presets {
+			usedPresets[pid] = true
+		}
+		for _, rl := range r.Match.RemoteLists {
+			if strings.TrimSpace(rl.URL) != "" {
+				usedRemotes[strings.TrimSpace(rl.URL)] = true
+			}
+		}
+	}
+
+	download := func(rawURL, dst string) error {
+		_, err := m.listCache.DownloadToCache(ctx, m.outboundHTTPClient(false), rawURL, dst)
+		if err != nil && m.isRunning() {
+			_, err = m.listCache.DownloadToCache(ctx, m.outboundHTTPClient(true), rawURL, dst)
+		}
+		return err
+	}
+
+	updatedCount := 0
+	var errs []string
+	for pid := range usedPresets {
+		p, ok := PresetByID(pid)
+		if !ok {
+			continue
+		}
+		if p.DomainSRSURL != "" {
+			if err := download(p.DomainSRSURL, m.listCache.PresetDomainSRSPath(pid)); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", p.Name, err))
+			} else {
+				updatedCount++
+			}
+		}
+		if p.IPSRSURL != "" {
+			if err := download(p.IPSRSURL, m.listCache.PresetIPSRSPath(pid)); err != nil {
+				errs = append(errs, fmt.Sprintf("%s (IP): %v", p.Name, err))
+			} else {
+				updatedCount++
+			}
+		}
+	}
+	for u := range usedRemotes {
+		if err := download(u, m.listCache.RemoteListPath(u)); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", u, err))
+		} else {
+			updatedCount++
+		}
+	}
+
+	if updatedCount > 0 && cfg.Enabled {
+		m.opMu.Lock()
+		_ = m.applyLocked(ctx, cfg)
+		m.opMu.Unlock()
+	}
+	return updatedCount, errs
+}
+
+func (m *Manager) ProbeTargetDelay(ctx context.Context, targetTag string) (int, error) {
+	if !m.isRunning() {
+		return 0, errors.New("маршрутизация не запущена")
+	}
+	return m.clash.ProbeDelay(ctx, targetTag)
+}
+
+func (m *Manager) Snapshot(ctx context.Context) RouterSnapshot {
+	snap := m.ndms.Snapshot(ctx)
+	m.stateMu.Lock()
+	m.lastSnap = snap
+	m.stateMu.Unlock()
+	return snap
+}
+
+func (m *Manager) Status() RuntimeStatus {
+	cfg := m.store.Get()
+	memMB := readTotalMemMB()
+	recCore := RecommendedCoreForRAM(memMB)
+
+	m.stateMu.RLock()
+	st := RuntimeStatus{
+		Enabled:         cfg.Enabled,
+		State:           m.state,
+		CaptureMode:     m.captureMode,
+		ActiveCore:      m.activeCore,
+		ActiveCoreVer:   m.activeCoreVer,
+		RecommendedCore: recCore,
+		RouterMemMB:     memMB,
+		PID:             m.pid,
+		DNSActive:       m.state == "running",
+		FirewallActive:  m.state == "running",
+		Conflicts:       append([]string(nil), m.conflicts...),
+		Warnings:        append([]string(nil), m.warnings...),
+		LastError:       m.lastError,
+		StartedAt:       m.startedAt,
+	}
+	m.stateMu.RUnlock()
+
+	if st.ActiveCore == "" {
+		if cid, _, ver, err := m.resolveInstalledCore(cfg.CorePreference); err == nil {
+			st.ActiveCore = cid
+			st.ActiveCoreVer = ver
+		} else if cfg.Enabled {
+			st.State = "no_core"
+		}
+	}
+	return st
+}
+
+func (m *Manager) Summary() components.RuntimeSummary {
+	cfg := m.store.Get()
+	st := m.Status()
+	activeRules := 0
+	for _, r := range cfg.Rules {
+		if r.Enabled {
+			activeRules++
+		}
+	}
+	health := "idle"
+	if st.State == "error" || st.State == "no_core" {
+		health = "error"
+	} else if st.State == "running" {
+		health = "ok"
+	}
+	badge := ""
+	if st.State == "running" {
+		badge = fmt.Sprintf("%d правил", activeRules)
+	}
+	return components.RuntimeSummary{
+		BadgeText:   badge,
+		ActiveCount: activeRules,
+		TotalCount:  len(cfg.Rules),
+		Health:      health,
+		Counts: map[string]int{
+			"rules":         len(cfg.Rules),
+			"activeRules":   activeRules,
+			"connections":   len(cfg.Connections),
+			"subscriptions": len(cfg.Subscriptions),
+		},
+	}
+}
+
+func (m *Manager) RunningProcesses() []components.ProcessRef {
+	m.stateMu.RLock()
+	pid := m.pid
+	coreName := m.activeCore
+	m.stateMu.RUnlock()
+	if pid <= 0 {
+		return nil
+	}
+	if coreName == "" {
+		coreName = CoreFull
+	}
+	return []components.ProcessRef{{
+		PID:       pid,
+		Component: ModuleID,
+		Role:      "router",
+		Name:      coreName,
+	}}
+}
+
+func (m *Manager) TailLogs(lines int) []string {
+	if lines <= 0 {
+		lines = 200
+	}
+	return m.ringLog.Tail(lines)
+}
+
+func (m *Manager) ClearLogs() error {
+	return m.ringLog.Clear()
+}
+
+func (m *Manager) resolveInstalledCore(pref string) (coreID, binPath, version string, err error) {
+	if m.pctx.Cores == nil {
+		return "", "", "", errors.New("менеджер ядер не инициализирован")
+	}
+	order := []string{CoreFull, CoreLite}
+	if pref == CoreLite {
+		order = []string{CoreLite, CoreFull}
+	}
+	for _, id := range order {
+		if m.pctx.Cores.HasBinary(id, "sing-box") {
+			ver := ""
+			for _, st := range m.pctx.Cores.ListStatusFor([]string{id}) {
+				if st.Engine == id {
+					ver = st.Version
+				}
+			}
+			return id, m.pctx.Cores.BinaryPath(id, "sing-box"), ver, nil
+		}
+	}
+	return "", "", "", errors.New("не установлено ядро маршрутизации (установите sing-box или sing-box-lite в Настройках → Компоненты)")
+}
+
+func (m *Manager) isRunning() bool {
+	m.stateMu.RLock()
+	defer m.stateMu.RUnlock()
+	return m.state == "running"
+}
+
+func (m *Manager) setStateLocked(state, lastErr string, warnings []string) {
+	m.stateMu.Lock()
+	m.state = state
+	m.lastError = lastErr
+	m.warnings = warnings
+	if state != "running" {
+		m.startedAt = nil
+	}
+	m.stateMu.Unlock()
+}
+
+func (m *Manager) publishUpdate() {
+	if m.pctx.PublishEvent != nil {
+		m.pctx.PublishEvent("routing.state", m.Status())
+	}
+}
+
+func (m *Manager) outboundHTTPClient(viaLocalProxy bool) *http.Client {
+	if viaLocalProxy {
+		proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", DefaultMixedPort))
+		return &http.Client{
+			Timeout:   25 * time.Second,
+			Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+		}
+	}
+	return &http.Client{Timeout: 20 * time.Second}
+}
+
+func RecommendedCoreForRAM(memMB int) string {
+	if memMB > 0 && memMB < 200 {
+		return CoreLite
+	}
+	return CoreFull
+}
+
+func computeGoMemLimitMiB(custom int) int {
+	if custom >= 32 {
+		return custom
+	}
+	memMB := readTotalMemMB()
+	if memMB <= 0 {
+		return 96
+	}
+	if memMB < 200 {
+		return 48
+	}
+	limit := memMB * 45 / 100
+	if limit < 64 {
+		limit = 64
+	}
+	if limit > 256 {
+		limit = 256
+	}
+	return limit
+}
+
+func readTotalMemMB() int {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "MemTotal:") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				if kb, err := strconv.Atoi(fields[1]); err == nil && kb > 0 {
+					return kb / 1024
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func detectCaptureMode() string {
+	if runtime.GOOS != "linux" {
+		return "hybrid"
+	}
+	raw, err := os.ReadFile("/proc/modules")
+	if err != nil {
+		return "redirect"
+	}
+	txt := string(raw)
+	if strings.Contains(txt, "xt_TPROXY ") && strings.Contains(txt, "xt_socket ") {
+		return "hybrid"
+	}
+	return "redirect"
+}
+
+func waitPortListening(ctx context.Context, port int, timeout time.Duration) error {
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		conn, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return fmt.Errorf("ядро не открыло порт %d за %s", port, timeout)
+}

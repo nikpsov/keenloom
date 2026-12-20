@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Собирает ядра (mrtt, qwdtt) из зафиксированных коммитов engines-specs/manifest.json
+# Собирает ядра (mrtt, qwdtt, sing-box, sing-box-lite) из зафиксированных коммитов engines-specs/manifest.json
 # для 3 архитектур Entware (aarch64-3.10, mipsel-3.4, mips-3.4).
-# Usage: build-cores.sh <engine: mrtt|qwdtt|all> [release_base_url]
+# Usage: build-cores.sh <engine: mrtt|qwdtt|sing-box|sing-box-lite|all> [release_base_url]
 
 TARGET="${1:-all}"
 BASE_URL="${2:-https://github.com/nikpsov/keenloom/releases/latest/download}"
@@ -152,15 +152,59 @@ build_qwdtt() {
     done
 }
 
+build_singbox() {
+    local engine="$1"
+    local repo branch rev ver dir tags
+    repo="$(spec_field "$engine" repo)"
+    branch="$(spec_field "$engine" branch)"
+    rev="$(spec_field "$engine" revision)"
+    ver="$(spec_field "$engine" version)"
+    dir="$WORK_DIR/$engine"
+
+    if [ "$engine" = "sing-box-lite" ]; then
+        tags="with_gvisor,with_wireguard,with_utls,with_clash_api,http2legacy,with_xhttp,with_awg,with_lx_chain,with_trusttunnel"
+    else
+        tags="with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,http2legacy,with_xhttp,with_awg,with_lx_chain,with_trusttunnel"
+    fi
+
+    echo "=== Building ${engine} (${repo}@${rev}, tags=${tags}) ==="
+    clone_pinned "$repo" "$branch" "$rev" "$dir"
+    apply_patches "$dir" "$ROOT_DIR/engines-specs/${engine}/patches"
+
+    for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
+        local stage="$WORK_DIR/stage-${engine}-${ARCH}"
+        mkdir -p "$stage"
+        local go_env=(CGO_ENABLED=0 GOOS=linux)
+        case "$ARCH" in
+            aarch64-3.10) go_env+=(GOARCH=arm64) ;;
+            mipsel-3.4)   go_env+=(GOARCH=mipsle GOMIPS=softfloat) ;;
+            mips-3.4)     go_env+=(GOARCH=mips GOMIPS=softfloat) ;;
+            *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
+        esac
+        (cd "$dir" && env "${go_env[@]}" go build \
+            -trimpath \
+            -tags "$tags" \
+            -ldflags="-s -w -buildid= -X 'github.com/sagernet/sing-box/constant.Version=${ver}'" \
+            -o "$stage/sing-box" \
+            ./cmd/sing-box)
+        local prefix="$OUT_DIR/keenloom-core-${engine}-${ARCH}"
+        tar --format=ustar --numeric-owner --owner=0 --group=0 -C "$stage" -czf "${prefix}.tar.gz" "sing-box"
+    done
+}
+
 case "$TARGET" in
-    mrtt)  build_mrtt ;;
-    qwdtt) build_qwdtt ;;
+    mrtt)          build_mrtt ;;
+    qwdtt)         build_qwdtt ;;
+    sing-box)      build_singbox sing-box ;;
+    sing-box-lite) build_singbox sing-box-lite ;;
     all)
         build_mrtt
         build_qwdtt
+        build_singbox sing-box
+        build_singbox sing-box-lite
         ;;
     *)
-        echo "Unsupported target: $TARGET (expected mrtt|qwdtt|all)" >&2
+        echo "Unsupported target: $TARGET (expected mrtt|qwdtt|sing-box|sing-box-lite|all)" >&2
         exit 1
         ;;
 esac
