@@ -355,6 +355,9 @@ test('Маршрутизация: вкладки, модалки, диагнос
 		}
 	}));
 
+	await page.route('**/api/modules/routing/requests', route => route.fulfill({
+		contentType: 'text/event-stream', body: 'data: "dns: exchanged A review.example"\n\n'
+	}));
 	let submitted;
 	await page.route('**/api/modules/routing/rules', route => {
 		submitted = route.request().postDataJSON();
@@ -425,6 +428,13 @@ test('Маршрутизация: вкладки, модалки, диагнос
 		await page.locator('summary').filter({hasText: 'Диагностика'}).click();
 		await page.getByRole('button', { name: 'Активные соединения' }).click();
 		await expect(page.getByText('youtube.com:443')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await page.locator('summary[aria-label="Действия маршрутизации"]').click();
+		await page.getByRole('button', { name: 'Журнал запросов' }).click();
+		await expect(page.getByText(/review.example/)).toBeVisible();
+		await page.getByRole('button', { name: 'Пауза' }).click();
+		await page.getByRole('button', { name: 'Очистить список' }).click();
+		await expect(page.getByText(/review.example/)).toHaveCount(0);
 		await page.keyboard.press('Escape');
 	}
 });

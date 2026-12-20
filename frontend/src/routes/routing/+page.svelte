@@ -23,6 +23,7 @@
 	import ConnectionFormModal from '$lib/features/routing/ConnectionFormModal.svelte';
 	import GroupFormModal from '$lib/features/routing/GroupFormModal.svelte';
 	import LiveConnectionsModal from '$lib/features/routing/LiveConnectionsModal.svelte';
+	import RequestLogModal from '$lib/features/routing/RequestLogModal.svelte';
 	import RuleFormModal from '$lib/features/routing/RuleFormModal.svelte';
 	import SubscriptionFormModal from '$lib/features/routing/SubscriptionFormModal.svelte';
 	import {
@@ -61,6 +62,7 @@
 	let refreshingGeo = $state(false);
 	let uploadingGeo = $state(false);
 
+	let requestsOpen = $state(false);
 	let logOpen = $state(false);
 	let liveConnsOpen = $state(false);
 
@@ -485,7 +487,8 @@
 				{#snippet children(close)}
 					<button type="button" class="kl-more-menu-item" onclick={() => { close(); openDiagnosis(); }}>Проверить сайт</button>
 					<button type="button" class="kl-more-menu-item" onclick={() => { close(); liveConnsOpen = true; }}>Активные соединения</button>
-					<button type="button" class="kl-more-menu-item" onclick={() => { close(); logOpen = true; }}>Журнал</button>
+					<button type="button" class="kl-more-menu-item" disabled={status?.state !== 'running'} onclick={() => { close(); requestsOpen = true; }}>Журнал запросов</button>
+					<button type="button" class="kl-more-menu-item" onclick={() => { close(); logOpen = true; }}>Журнал ядра</button>
 					<button type="button" class="kl-more-menu-item" disabled={refreshingLists} onclick={() => { close(); void handleRefreshLists(); }}>Обновить списки</button>
 				{/snippet}
 			</MoreMenu>
@@ -1268,6 +1271,7 @@
 		/>
 	{/if}
 
+	<RequestLogModal bind:open={requestsOpen} />
 	<LiveLogModal
 		bind:open={logOpen}
 		title="Журнал ядра маршрутизации"
