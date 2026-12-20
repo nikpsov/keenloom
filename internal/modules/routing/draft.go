@@ -16,7 +16,7 @@ func (m *Module) PurgeData(context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.invalidateLocked()
-	for _, path := range []string{m.path, m.path + ".key"} {
+	for _, path := range []string{m.path + ".active", m.path + ".pool", m.path, m.path + ".key"} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

@@ -4,8 +4,8 @@ package routing
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -17,8 +17,15 @@ import (
 
 const ModuleID = "routing"
 const CoreID = "sing-box-lx"
+const bundledCore = "/opt/lib/keenloom/bundled/sing-box-lx"
+
+func hasBundle() bool {
+	info, err := os.Stat(bundledCore)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0
+}
 
 type Module struct {
+	router
 	mu         sync.Mutex
 	pending    *staged
 	expiry     *time.Timer
@@ -30,10 +37,14 @@ type Module struct {
 func NewModule() *Module { return &Module{} }
 
 func (*Module) Descriptor() components.Descriptor {
+	artifacts := []string{CoreID}
+	if hasBundle() {
+		artifacts = nil
+	}
 	return components.Descriptor{
 		ID: ModuleID, Name: "Маршрутизация", Category: components.CategoryRouting, Status: "experimental",
-		Description: "Проверьте установку ядра и попробуйте настройку правил без изменения сети.",
-		ArtifactIDs: []string{CoreID},
+		Description: "Направляйте сайты через VPN на выбранном устройстве домашней сети.",
+		ArtifactIDs: artifacts,
 		Nav:         &components.NavItem{Group: components.CategoryRouting, Order: 10, Label: "Правила и VPN", Href: "/routing", Icon: "network", MatchPrefixes: []string{"/routing"}},
 	}
 }
@@ -42,16 +53,17 @@ func (m *Module) Init(_ context.Context, p components.PlatformContext) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.path = filepath.Join(p.Paths.DataDir, "routing-draft.json")
+	m.dir = filepath.Join(p.Paths.RunDir, "routing")
 	m.manager.Store(p.Cores)
 	return nil
 }
 
-func (*Module) Start(context.Context) error { return nil }
 func (m *Module) Stop(context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.invalidateLocked()
-	return nil
+	m.enabled = false
+	return m.shutdown()
 }
 func (m *Module) invalidateLocked() {
 	m.generation++
@@ -61,8 +73,25 @@ func (m *Module) invalidateLocked() {
 		m.expiry = nil
 	}
 }
-func (*Module) RunningProcesses() []components.ProcessRef { return nil }
-func (*Module) Summary() components.RuntimeSummary        { return components.RuntimeSummary{Health: "idle"} }
+func (m *Module) RunningProcesses() []components.ProcessRef {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.active.running() {
+		return nil
+	}
+	return []components.ProcessRef{{PID: m.active.cmd.Process.Pid, Component: ModuleID, Name: CoreID, Role: "client"}}
+}
+func (m *Module) Summary() components.RuntimeSummary {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active.running() {
+		return components.RuntimeSummary{Health: "ok", ActiveCount: 1, TotalCount: 1}
+	}
+	if m.warning != "" {
+		return components.RuntimeSummary{Health: "error"}
+	}
+	return components.RuntimeSummary{Health: "idle"}
+}
 
 func (m *Module) MountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /lists/preview", m.prepareList)
@@ -72,14 +101,6 @@ func (m *Module) MountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /draft", m.draft)
 	mux.HandleFunc("PUT /draft", m.draft)
 	mux.HandleFunc("POST /preview", m.preview)
-	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
-		manager := m.manager.Load()
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(struct {
-			Core        string `json:"core"`
-			Installed   bool   `json:"installed"`
-			PreviewOnly bool   `json:"previewOnly"`
-		}{CoreID, manager != nil && manager.HasBinary(CoreID, CoreID), true})
-	})
+	mux.HandleFunc("GET /runtime", m.runtime)
+	mux.HandleFunc("POST /runtime", m.runtime)
 }
