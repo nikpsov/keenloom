@@ -166,3 +166,7 @@ CGO_ENABLED=0 go test ./server -run '^TestKeenloom(Disconnect|Checkpoints) amd64
 3. Подготовьте раздел `[cores-YYYYMMDD] — YYYY-MM-DD` в [журнале ядер](engines-specs/CHANGELOG.md) и оставьте пустой `[Unreleased]`. После слияния в `main` отправьте тег `cores-YYYYMMDD`.
 
 Для настройки подписи выполните `go run ./cmd/sign-manifest -keygen`. Закрытый ключ храните в секрете GitHub Actions `CORES_ED25519_PRIVATE_KEY`, публичный задайте в `config.DefaultCoresPublicKey`. Без секрета workflow публикует неподписанный манифест.
+
+## Сборка с маршрутизацией
+
+В Linux с Go 1.26.x выполните `bash scripts/build-cores.sh sing-box-lx`. Для автономного пакета укажите в KEENLOOM_BUNDLE_LX путь к распакованному бинарнику нужной архитектуры перед вызовом scripts/build-ipk.sh. Скрипт проверяет архитектуру и помещает файл в отдельный каталог пакета.

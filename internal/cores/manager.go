@@ -405,6 +405,9 @@ func (m *Manager) unpack(engine, ver, upstreamSHA, archiveSHA string, r io.Reade
 			continue
 		}
 		base := filepath.Base(hdr.Name)
+		if engine == "sing-box-lx" && hdr.Name != engine {
+			return InstalledMeta{}, fmt.Errorf("в архиве ожидается только файл %s", engine)
+		}
 		if !isSafeName(base) || strings.HasPrefix(base, ".") {
 			return InstalledMeta{}, fmt.Errorf("недопустимое имя файла в архиве: %q", hdr.Name)
 		}

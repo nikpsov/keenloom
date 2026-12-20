@@ -66,6 +66,10 @@ cp "$ROOT_DIR/entware/CONTROL/prerm"     "$WORK/CONTROL/prerm"
 chmod 755 "$WORK/CONTROL/postinst" "$WORK/CONTROL/prerm"
 
 cp "$BIN_PATH" "$WORK/data/opt/bin/keenloom"
+if [ -n "${KEENLOOM_BUNDLE_LX:-}" ]; then
+    verify_elf "$KEENLOOM_BUNDLE_LX" "$ARCH"
+    install -Dm755 "$KEENLOOM_BUNDLE_LX" "$WORK/data/opt/lib/keenloom/bundled/sing-box-lx"
+fi
 cp "$ROOT_DIR/entware/files/opt/etc/init.d/S99keenloom" "$WORK/data/opt/etc/init.d/S99keenloom"
 chmod 755 "$WORK/data/opt/bin/keenloom" "$WORK/data/opt/etc/init.d/S99keenloom"
 

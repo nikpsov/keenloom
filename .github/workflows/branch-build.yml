@@ -208,7 +208,7 @@ jobs:
           )
 
           changed_engines = []
-          for eng in ("mrtt", "qwdtt"):
+          for eng in ("mrtt", "qwdtt", "sing-box-lx"):
               keys = ("repo", "branch", "revision", "version", "binaries", "minKeenloomVersion")
               cur_e = {k: head_spec.get(eng, {}).get(k) for k in keys}
               main_e = {k: main_spec.get(eng, {}).get(k) for k in keys}
@@ -244,8 +244,8 @@ jobs:
               cached_hash = (tmp / "cores-specs.sha256").read_text(encoding="utf-8").strip() if dl.returncode == 0 else ""
               all_tarballs_present = all(
                   f"keenloom-core-{eng}-{arch}{suffix}.tar.gz" in asset_names
-                  for suffix in ("", "-server", "-client")
                   for eng in changed_engines
+                  for suffix in (("",) if eng == "sing-box-lx" else ("", "-server", "-client"))
                   for arch in ("aarch64-3.10", "mipsel-3.4", "mips-3.4")
               )
               if cached_hash == specs_hash and "cores-manifest.json" in asset_names and all_tarballs_present:
@@ -267,7 +267,7 @@ jobs:
               print(f"WARN: unable to fetch cores-latest manifest ({e}); will build all engines")
 
           build_engines = list(changed_engines)
-          for eng in ("mrtt", "qwdtt"):
+          for eng in ("mrtt", "qwdtt", "sing-box-lx"):
               if eng not in build_engines and eng not in latest_engines:
                   build_engines.append(eng)
 
@@ -317,13 +317,13 @@ jobs:
               "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "engines": {},
           }
-          for eng in ("mrtt", "qwdtt"):
+          for eng in ("mrtt", "qwdtt", "sing-box-lx"):
               arts = {}
               for arch in ("aarch64-3.10", "mipsel-3.4", "mips-3.4"):
                   prefix = f"keenloom-core-{eng}-{arch}"
                   if not (out / f"{prefix}.tar.gz").exists():
                       continue
-                  for role in ("", "server", "client"):
+                  for role in (("",) if eng == "sing-box-lx" else ("", "server", "client")):
                       p = out / (prefix + (f"-{role}" if role else "") + ".tar.gz")
                       data = p.read_bytes()
                       arts[f"{arch}/{role}" if role else arch] = {

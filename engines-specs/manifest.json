@@ -32,6 +32,19 @@
       "go_client/"
     ]
   },
+  "sing-box-lx": {
+    "repo": "Leadaxe/sing-box-lx",
+    "branch": "lx",
+    "revision": "27e4946732df7fe056927de6e1da8caed23aeeb0",
+    "version": "0.1.0-kl1",
+    "binaries": ["sing-box-lx"],
+    "watchPaths": [
+      ".gitmodules", "go.mod", "go.sum", "go.version", "submodules/",
+      "adapter/", "cmd/sing-box/", "common/", "constant/", "dns/", "experimental/",
+      "include/", "log/", "option/", "protocol/", "route/", "service/", "transport/",
+      "box.go", "box_"
+    ]
+  },
   "extension_ref": {
     "repo": "ttrroyy/wdtt-panel",
     "branch": "main",

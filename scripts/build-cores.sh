@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Собирает ядра (mrtt, qwdtt) из зафиксированных коммитов engines-specs/manifest.json
+# Собирает ядра из зафиксированных коммитов engines-specs/manifest.json
 # для 3 архитектур Entware (aarch64-3.10, mipsel-3.4, mips-3.4).
-# Usage: build-cores.sh <engine: mrtt|qwdtt|all> [release_base_url]
+# Usage: build-cores.sh <engine: mrtt|qwdtt|sing-box-lx|all> [release_base_url]
 
 TARGET="${1:-all}"
 BASE_URL="${2:-https://github.com/nikpsov/keenloom/releases/latest/download}"
@@ -63,7 +63,31 @@ build_go_bin() {
         mips-3.4)     go_env+=(GOARCH=mips GOMIPS=softfloat) ;;
         *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
     esac
-    (cd "$src_dir" && env "${go_env[@]}" go build -trimpath -ldflags="-s -w -buildid=" -o "$out_file" "$pkg")
+    local ldflags="-s -w -buildid="
+    if [ -n "${5:-}" ]; then ldflags+=" $5"; fi
+    (cd "$src_dir" && env "${go_env[@]}" go build -trimpath -ldflags="$ldflags" "${@:6}" -o "$out_file" "$pkg")
+}
+
+build_lx() {
+    local engine=sing-box-lx dir="$WORK_DIR/sing-box-lx" arch stage version
+    version="$(spec_field "$engine" version)"
+    clone_pinned "$(spec_field "$engine" repo)" "$(spec_field "$engine" branch)" "$(spec_field "$engine" revision)" "$dir"
+    # gitlinks фиксируют версии четырёх зависимостей. Клиенты для других ОС не нужны.
+    git -C "$dir" submodule update --init --depth 1 -- submodules
+    apply_patches "$dir" "$ROOT_DIR/engines-specs/$engine/patches"
+    local tags=with_utls,with_xhttp,with_quic
+    local GOTOOLCHAIN=local GOWORK=off
+    export GOTOOLCHAIN GOWORK
+    [[ "$(go env GOVERSION)" == go1.26.* ]] || { echo "LX requires Go 1.26.x" >&2; return 1; }
+    for arch in aarch64-3.10 mipsel-3.4 mips-3.4; do
+        stage="$WORK_DIR/stage-$engine-$arch"
+        mkdir -p "$stage"
+        build_go_bin "$dir" ./cmd/sing-box "$arch" "$stage/$engine" \
+            "-X github.com/sagernet/sing-box/constant.Version=$version" -mod=readonly -tags "$tags"
+        test "$(wc -c < "$stage/$engine")" -le 67108864
+        tar --format=ustar --numeric-owner --owner=0 --group=0 -C "$stage" \
+            -czf "$OUT_DIR/keenloom-core-$engine-$arch.tar.gz" "$engine"
+    done
 }
 
 package_core() {
@@ -155,12 +179,14 @@ build_qwdtt() {
 case "$TARGET" in
     mrtt)  build_mrtt ;;
     qwdtt) build_qwdtt ;;
+    sing-box-lx) build_lx ;;
     all)
         build_mrtt
         build_qwdtt
+        build_lx
         ;;
     *)
-        echo "Unsupported target: $TARGET (expected mrtt|qwdtt|all)" >&2
+        echo "Unsupported target: $TARGET (expected mrtt|qwdtt|sing-box-lx|all)" >&2
         exit 1
         ;;
 esac
