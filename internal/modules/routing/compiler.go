@@ -414,16 +414,19 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		"action":        "reject",
 	})
 
-	// Стартовые правила route: hijack DNS, приватные IP напрямую, защита от петель
+	// Стартовые правила route: hijack DNS, защита от петель (ВЫШЕ ip_is_private!), приватные IP напрямую
 	redirPorts := make([]int, 0, redirCount+2)
 	redirPorts = append(redirPorts, dnsPort, tproxyPort)
+	captureInbounds := make([]string, 0, redirCount+1)
+	captureInbounds = append(captureInbounds, "tproxy-in")
 	for i := 0; i < redirCount; i++ {
 		redirPorts = append(redirPorts, redirBase+i)
+		captureInbounds = append(captureInbounds, fmt.Sprintf("redir-in-%d", i))
 	}
 	routeRules = append(routeRules,
 		map[string]any{"inbound": []string{"dns-in"}, "action": "hijack-dns"},
+		map[string]any{"inbound": captureInbounds, "port": redirPorts, "action": "reject"},
 		map[string]any{"ip_is_private": true, "outbound": "direct"},
-		map[string]any{"inbound": []string{"tproxy-in"}, "port": redirPorts, "action": "reject"},
 		map[string]any{"action": "sniff"},
 	)
 
@@ -786,9 +789,10 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 					dnsRules = append(dnsRules, aaaaRule)
 				}
 
-				// 3) Выдаём FakeIP
+				// 3) Выдаём FakeIP с коротким TTL 60s (чтобы клиенты не кэшировали FakeIP на часы)
 				fakeRule := makeDNSRule(baseMatch)
 				fakeRule["server"] = "fakeip"
+				fakeRule["rewrite_ttl"] = 60
 				delete(fakeRule, "action")
 				dnsRules = append(dnsRules, fakeRule)
 			}

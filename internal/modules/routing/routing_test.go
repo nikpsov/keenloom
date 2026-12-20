@@ -297,6 +297,15 @@ func TestCompileKernelBypassAndL3DNSIsolation(t *testing.T) {
 			t.Fatalf("generated 85-keenloom.sh missing %q", needle)
 		}
 	}
+	// Проверяем, что при отсутствии серверных правил и Хаба в apply_all() НЕТ раннего `return 0` перед KEENLOOM_ROUTE!
+	applyIdx := strings.Index(script, "apply_all() {")
+	routeIdx := strings.Index(script, "# --- Routing module (KEENLOOM_ROUTE) ---")
+	if applyIdx < 0 || routeIdx < 0 || routeIdx <= applyIdx {
+		t.Fatalf("missing apply_all or KEENLOOM_ROUTE section")
+	}
+	if strings.Contains(script[applyIdx:routeIdx], "return 0") {
+		t.Fatalf("apply_all() has early return 0 before KEENLOOM_ROUTE, which skips all routing rules!")
+	}
 	// Проверяем, что mangle восстанавливается раньше nat
 	mangleIdx := strings.Index(script, `"$table" = "mangle"`)
 	natIdx := strings.Index(script, `"$table" = "nat"`)

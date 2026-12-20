@@ -185,9 +185,9 @@ func RenderNetfilterHookComplete(rules []ServerFirewallRule, hubRules []HubFirew
 	b.WriteString("}\n\n")
 
 	b.WriteString("apply_all() {\n")
-	if len(rules) == 0 && len(hubRules) == 0 {
+	if len(rules) == 0 && len(hubRules) == 0 && routingPlan == nil {
 		b.WriteString("    return 0\n")
-	} else {
+	} else if len(rules) > 0 || len(hubRules) > 0 {
 		b.WriteString("    echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true\n")
 		b.WriteString("    if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
 		for _, r := range rules {

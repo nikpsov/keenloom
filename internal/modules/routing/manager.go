@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -238,7 +237,7 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 			m.setStateLocked("error", err.Error(), plan.Warnings)
 			return err
 		}
-		if err := waitPortListening(ctx, DefaultRedirBase, 5*time.Second); err != nil {
+		if err := waitCoreReady(ctx, DefaultClashPort, 6*time.Second); err != nil {
 			m.stopProcessLocked()
 			m.setStateLocked("error", err.Error(), plan.Warnings)
 			return err
@@ -977,8 +976,11 @@ func detectCaptureMode() string {
 	return "redirect"
 }
 
-func waitPortListening(ctx context.Context, port int, timeout time.Duration) error {
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
+// waitCoreReady ждёт готовности ядра через loopback Clash API (GET /version),
+// не делая TCP-подключение к redirect-инбаунду (чтобы не вызывать самопетлю SO_ORIGINAL_DST).
+func waitCoreReady(ctx context.Context, clashPort int, timeout time.Duration) error {
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/version", clashPort)
+	client := &http.Client{Timeout: 300 * time.Millisecond}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		select {
@@ -986,12 +988,17 @@ func waitPortListening(ctx context.Context, port int, timeout time.Duration) err
 			return ctx.Err()
 		default:
 		}
-		conn, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err == nil {
-			_ = conn.Close()
-			return nil
+			resp, err := client.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 500 {
+					return nil
+				}
+			}
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	return fmt.Errorf("ядро не открыло порт %d за %s", port, timeout)
+	return fmt.Errorf("ядро не ответило на Clash API (порт %d) за %s", clashPort, timeout)
 }

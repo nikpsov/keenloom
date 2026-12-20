@@ -75,6 +75,7 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("}\n\n")
 
 	b.WriteString("kl_route_cleanup() {\n")
+	b.WriteString("    flush_tag_chain filter INPUT KEENLOOM_ROUTE\n")
 	b.WriteString("    for tbl_ch in 'nat PREROUTING KL_ROUTE_DNS' 'nat PREROUTING KL_ROUTE_TCP' 'mangle PREROUTING KL_ROUTE_UDP' 'mangle INPUT KL_ROUTE_LOOP' 'filter FORWARD KL_ROUTE_FWD'; do\n")
 	b.WriteString("        set -- $tbl_ch\n")
 	b.WriteString("        t=\"$1\"; c=\"$2\"; sub=\"$3\"\n")
@@ -193,8 +194,16 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	}
 	b.WriteString("fi\n\n")
 
-	// 3) FILTER FORWARD: защита от утечки FakeIP наружу + UDP/443 REJECT в fallback-режиме без TPROXY
+	// 3) FILTER INPUT + FORWARD: разрешаем локальные порты перехвата для активных сегментов,
+	// защищаем от утечки FakeIP наружу + UDP/443 REJECT в fallback-режиме без TPROXY
 	b.WriteString("if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
+	b.WriteString("    flush_tag_chain filter INPUT KEENLOOM_ROUTE\n")
+	for _, lanIf := range rp.LANIfaces {
+		fmt.Fprintf(b, "    ensure_top_rule filter INPUT -i %s -p udp --dport %d -m comment --comment KEENLOOM_ROUTE -j ACCEPT\n", lanIf, rp.DNSPort)
+		fmt.Fprintf(b, "    ensure_top_rule filter INPUT -i %s -p tcp --dport %d -m comment --comment KEENLOOM_ROUTE -j ACCEPT\n", lanIf, rp.DNSPort)
+		fmt.Fprintf(b, "    ensure_top_rule filter INPUT -i %s -p tcp --dport %s -m comment --comment KEENLOOM_ROUTE -j ACCEPT\n", lanIf, redirMatchRange)
+		fmt.Fprintf(b, "    ensure_top_rule filter INPUT -i %s -p udp --dport %d -m comment --comment KEENLOOM_ROUTE -j ACCEPT\n", lanIf, rp.TProxyPort)
+	}
 	b.WriteString("    ipt -t filter -N KL_ROUTE_FWD || true\n")
 	b.WriteString("    ipt -t filter -F KL_ROUTE_FWD || true\n")
 	if rp.FakeIPRange != "" {
