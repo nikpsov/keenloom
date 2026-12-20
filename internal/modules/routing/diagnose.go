@@ -162,13 +162,13 @@ func EvaluateHost(cfg Config, snap RouterSnapshot, lc *ListCache, rawHost string
 			// Проверяем, обходит ли правило sing-box целиком в ядре Linux
 			if r.Match.Kind == "all" && !seenNonDirect {
 				res.BypassKernel = true
-				res.Explanation = "Сработало верхнее правило-исключение: трафик полностью обходит ядро sing-box (HWNAT / полная скорость)."
-			} else if !seenFullVPNBelow || res.IsIP {
+				res.Explanation = "Сработало исключение. Трафик идёт напрямую."
+			} else if !seenNonDirect && (!seenFullVPNBelow || (res.IsIP && r.Scope.Kind == "all")) {
 				res.BypassKernel = true
-				res.Explanation = "Сработало правило «Напрямую»: трафик идёт в обход VPN на скорости ядра роутера (HWNAT)."
+				res.Explanation = "Трафик идёт напрямую."
 			} else {
 				res.BypassKernel = false
-				res.Explanation = "Сработало доменное исключение «Напрямую» поверх правила «Весь трафик» — обрабатывается через direct-выход ядра."
+				res.Explanation = "Трафик пойдёт напрямую. Соединение может пройти через ядро маршрутизации."
 			}
 		case TargetBlock:
 			res.BypassKernel = false
@@ -230,17 +230,17 @@ func matchHostAgainstRule(r Rule, host string, ip net.IP, lc *ListCache) (string
 	}
 
 	// 1. Пользовательские записи (домены, суффиксы, ключевые слова, IP/CIDR)
-	parsed := SplitEntries(r.Match.Entries)
+	parsed := collectEntries(r, lc)
 	if ip != nil {
 		for _, c := range parsed.CIDRs {
 			if cidrContainsIP(c, ip) {
-				return fmt.Sprintf("совпал со своим IP/подсетью %s", c), true
+				return fmt.Sprintf("совпал с указанным IP/подсетью %s", c), true
 			}
 		}
 	} else if host != "" {
 		for _, d := range parsed.Domains {
 			if host == d {
-				return fmt.Sprintf("совпал с точным доменом %s", d), true
+				return fmt.Sprintf("совпал с доменом списка %s", d), true
 			}
 		}
 		for _, s := range parsed.DomainSuffixes {
@@ -251,27 +251,6 @@ func matchHostAgainstRule(r Rule, host string, ip net.IP, lc *ListCache) (string
 		for _, kw := range parsed.DomainKeywords {
 			if strings.Contains(host, kw) {
 				return fmt.Sprintf("совпал с ключевым словом %q", kw), true
-			}
-		}
-	}
-
-	// 2. Пресеты сервисов (по встроенным доменам и подсетям)
-	for _, pid := range r.Match.Presets {
-		preset, ok := PresetByID(pid)
-		if !ok {
-			continue
-		}
-		if ip != nil {
-			for _, c := range preset.FallbackCIDRs {
-				if cidrContainsIP(c, ip) {
-					return fmt.Sprintf("совпал с пресетом «%s» (%s)", preset.Name, c), true
-				}
-			}
-		} else if host != "" {
-			for _, s := range preset.FallbackDomains {
-				if domainMatchesSuffix(host, s) {
-					return fmt.Sprintf("совпал с пресетом «%s» (%s)", preset.Name, s), true
-				}
 			}
 		}
 	}

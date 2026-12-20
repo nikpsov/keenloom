@@ -41,6 +41,7 @@ type Manager struct {
 	cfgPath string
 	rsDir   string
 
+	listMu  sync.Mutex
 	opMu    sync.Mutex // сериализует Apply / Start / Stop
 	stateMu sync.RWMutex
 
@@ -58,6 +59,7 @@ type Manager struct {
 	targets        map[string]string
 	updateTag      string
 	lastFWHash     string
+	runtimeHash    [32]byte
 	dnsActive      bool
 	firewallActive bool
 	bgCancel       context.CancelFunc
@@ -203,9 +205,36 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 		}
 	}
 
+	if runtime.GOOS == "linux" {
+		if err := compileLargeLists(ctx, binPath, plan); err != nil {
+			return err
+		}
+	}
 	cfgBytes, err := json.Marshal(plan.SingBoxConfig)
 	if err != nil {
 		return fmt.Errorf("marshal sing-box config: %w", err)
+	}
+	// Содержимое локальных наборов sing-box перечитывает без перезапуска.
+	runtimeHash := sha256.Sum256(append(cfgBytes[:len(cfgBytes):len(cfgBytes)], fmt.Sprintf("/%s/%s/%d", coreID, coreVer, cfg.Settings.MemoryLimitMiB)...))
+	fwHash := hashFirewallPlan(plan.Firewall)
+	m.stateMu.RLock()
+	hot := m.state == "running" && runtimeHash == m.runtimeHash
+	sameFW := fwHash == m.lastFWHash
+	m.stateMu.RUnlock()
+	if hot {
+		if !sameFW && m.pctx.Firewall != nil {
+			if err := m.pctx.Firewall.SetRoutingPlan(&plan.Firewall); err != nil {
+				return err
+			}
+		}
+		m.stateMu.Lock()
+		m.lastSnap = snap
+		m.lastFWHash = fwHash
+		m.warnings = plan.Warnings
+		m.targets = plan.Targets
+		m.updateTag = plan.UpdateTag
+		m.stateMu.Unlock()
+		return nil
 	}
 	stagingCfg := m.cfgPath + ".check.json"
 	if err := os.WriteFile(stagingCfg, cfgBytes, 0o600); err != nil {
@@ -234,7 +263,6 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 
 	dnsActive := runtime.GOOS != "linux"
 	fwActive := runtime.GOOS != "linux"
-	fwHash := hashFirewallPlan(plan.Firewall)
 
 	// Перезапускаем ядро и дожидаемся готовности слушателя
 	m.stopProcessLocked()
@@ -278,6 +306,7 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 	m.captureMode = detectCaptureMode()
 	m.dnsActive = dnsActive
 	m.firewallActive = fwActive
+	m.runtimeHash = runtimeHash
 	m.lastFWHash = fwHash
 	m.lastError = ""
 	m.warnings = plan.Warnings
@@ -524,6 +553,9 @@ func (m *Manager) SelectSubscriptionServer(ctx context.Context, subID, serverID 
 	if running && runtime.GOOS == "linux" && subTag != "" && srvTag != "" {
 		if err := m.clash.SelectProxy(ctx, subTag, srvTag); err != nil {
 			log.Printf("[routing] clash select %s -> %s failed, falling back to apply: %v", subTag, srvTag, err)
+			m.stateMu.Lock()
+			m.runtimeHash = [32]byte{}
+			m.stateMu.Unlock()
 			if applyErr := m.applyLocked(ctx, next); applyErr != nil {
 				_, saveErr := m.store.Replace(prev)
 				return Config{}, errors.Join(applyErr, saveErr, m.applyLocked(context.WithoutCancel(ctx), prev))
@@ -608,6 +640,8 @@ func (m *Manager) RefreshSubscription(ctx context.Context, subID string) (Subscr
 
 // RefreshLists скачивает актуальные .srs-пресеты и удалённые списки, используемые в активных правилах.
 func (m *Manager) RefreshLists(ctx context.Context) (int, []string) {
+	m.listMu.Lock()
+	defer m.listMu.Unlock()
 	cfg := m.store.Get()
 	usedPresets := map[string]bool{}
 	usedRemotes := map[string]bool{}
@@ -625,14 +659,12 @@ func (m *Manager) RefreshLists(ctx context.Context) (int, []string) {
 		}
 	}
 
-	download := func(rawURL, dst string) error {
-		_, err := m.listCache.DownloadToCache(ctx, m.outboundHTTPClient(false), rawURL, dst)
-		if err != nil && m.isRunning() {
-			_, err = m.listCache.DownloadToCache(ctx, m.outboundHTTPClient(true), rawURL, dst)
-		}
+	changed := false
+	download := func(u, p string) error {
+		updated, err := m.importList(ctx, u, p)
+		changed = changed || updated
 		return err
 	}
-
 	updatedCount := 0
 	var errs []string
 	for pid := range usedPresets {
@@ -663,7 +695,7 @@ func (m *Manager) RefreshLists(ctx context.Context) (int, []string) {
 		}
 	}
 
-	if updatedCount > 0 {
+	if changed {
 		if err := m.reapplyLatest(ctx); err != nil {
 			errs = append(errs, err.Error())
 		}
@@ -746,6 +778,8 @@ func (m *Manager) RefreshGeoData(ctx context.Context, kind string, extraTags []s
 
 // ProcessGeoDatFile потоково индексирует и нарезает выбранные теги из локального файла .dat.
 func (m *Manager) ProcessGeoDatFile(ctx context.Context, kind, datPath string, extraTags []string) ([]GeoTagInfo, int, error) {
+	m.listMu.Lock()
+	defer m.listMu.Unlock()
 	if kind != "geosite" && kind != "geoip" {
 		return nil, 0, errors.New("укажите kind: geosite или geoip")
 	}
@@ -781,10 +815,19 @@ func (m *Manager) ProcessGeoDatFile(ctx context.Context, kind, datPath string, e
 
 	sliced := 0
 	if len(wanted) > 0 {
+		if len(wanted) > maxCap {
+			return tags, 0, errors.New("слишком много категорий")
+		}
+		maxCap /= len(wanted)
 		if kind == "geosite" {
 			extracted, err := ExtractGeoSiteTags(datPath, wanted, maxCap)
 			if err != nil {
 				return tags, 0, err
+			}
+			for _, ext := range extracted {
+				if ext.Truncated {
+					return tags, 0, fmt.Errorf("категория %s превышает лимит памяти, уменьшите число категорий", ext.Tag)
+				}
 			}
 			for _, ext := range extracted {
 				if err := m.listCache.SaveGeoSiteTag(ext); err != nil {
@@ -796,6 +839,11 @@ func (m *Manager) ProcessGeoDatFile(ctx context.Context, kind, datPath string, e
 			extracted, err := ExtractGeoIPTags(datPath, wanted, maxCap)
 			if err != nil {
 				return tags, 0, err
+			}
+			for _, ext := range extracted {
+				if ext.Truncated {
+					return tags, 0, fmt.Errorf("категория %s превышает лимит памяти, уменьшите число категорий", ext.Tag)
+				}
 			}
 			for _, ext := range extracted {
 				if err := m.listCache.SaveGeoIPTag(ext); err != nil {

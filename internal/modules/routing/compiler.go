@@ -451,19 +451,6 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		})
 	}
 
-	addLocalSRS := func(tag, path string) {
-		if addedRS[tag] {
-			return
-		}
-		addedRS[tag] = true
-		ruleSets = append(ruleSets, map[string]any{
-			"tag":    tag,
-			"type":   "local",
-			"format": "binary",
-			"path":   path,
-		})
-	}
-
 	for idx, r := range cfg.Rules {
 		if !r.Enabled {
 			continue
@@ -571,41 +558,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		var ruleCIDRs []string
 
 		if r.Match.Kind == "list" {
-			// 1) Пресеты
-			var fallbackDoms []string
-			for _, pid := range r.Match.Presets {
-				preset, ok := PresetByID(pid)
-				if !ok {
-					continue
-				}
-				if in.ListCache != nil && preset.DomainSRSURL != "" {
-					p := in.ListCache.PresetDomainSRSPath(preset.ID)
-					if in.ListCache.HasFile(p) {
-						t := "preset-dom-" + preset.ID
-						addLocalSRS(t, p)
-						domRSTags = append(domRSTags, t)
-					} else {
-						fallbackDoms = append(fallbackDoms, preset.FallbackDomains...)
-					}
-				} else {
-					fallbackDoms = append(fallbackDoms, preset.FallbackDomains...)
-				}
-				if in.ListCache != nil && preset.IPSRSURL != "" {
-					p := in.ListCache.PresetIPSRSPath(preset.ID)
-					if in.ListCache.HasFile(p) {
-						t := "preset-ip-" + preset.ID
-						addLocalSRS(t, p)
-						ipRSTags = append(ipRSTags, t)
-					}
-				}
-				ruleCIDRs = append(ruleCIDRs, preset.FallbackCIDRs...)
-			}
-
-			// 2) Пользовательские записи (смешанные домены + IP) + fallback пресетов
-			combinedEntries := make([]string, 0, len(r.Match.Entries)+len(fallbackDoms))
-			combinedEntries = append(combinedEntries, r.Match.Entries...)
-			combinedEntries = append(combinedEntries, fallbackDoms...)
-
+			parsed := collectEntries(r, in.ListCache)
 			// 3) Кэшированные теги из geosite.dat / geoip.dat (потоково нарезанные)
 			for _, gt := range r.Match.GeoTags {
 				if in.ListCache == nil || strings.TrimSpace(gt.Tag) == "" {
@@ -639,23 +592,6 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 				}
 			}
 
-			// 4) Кэшированные текстовые / .srs удалённые списки
-			for _, rl := range r.Match.RemoteLists {
-				if in.ListCache == nil || strings.TrimSpace(rl.URL) == "" {
-					continue
-				}
-				p := in.ListCache.RemoteListPath(rl.URL)
-				if !in.ListCache.HasFile(p) {
-					continue
-				}
-				if strings.HasSuffix(p, ".srs") {
-					t := "remote-" + sanitizeTag(filepath.Base(p))
-					addLocalSRS(t, p)
-					domRSTags = append(domRSTags, t)
-				}
-			}
-
-			parsed := SplitEntries(combinedEntries)
 			if parsed.HasDomains() {
 				dRule := map[string]any{}
 				if len(parsed.Domains) > 0 {
@@ -681,6 +617,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			}
 
 			if len(domRSTags) == 0 && len(ipRSTags) == 0 {
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Правило «%s» пустое. Обновите списки или базы.", r.Name))
 				continue
 			}
 		}

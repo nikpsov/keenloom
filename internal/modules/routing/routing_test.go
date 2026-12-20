@@ -3,6 +3,7 @@ package routing
 import (
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -598,5 +599,35 @@ func TestOrderedPoolAndServiceRoutes(t *testing.T) {
 	now := time.Now()
 	if refreshDue(time.Time{}, 0, now) || refreshDue(now, 1, now) || !refreshDue(now.Add(-time.Hour), 1, now) {
 		t.Fatal("schedule")
+	}
+}
+
+func TestImportedListSplit(t *testing.T) {
+	p, err := decodeList([]byte(`{"rules":[{"domain_suffix":"example.org","ip_cidr":["8.8.8.0/24","::1/128"]}]}`))
+	if err != nil || len(p.CIDRs) != 1 || !p.HasDomains() {
+		t.Fatal(p, err)
+	}
+	if _, err := decodeList([]byte(`{"rules":[{"invert":true,"domain":"example.org"}]}`)); err == nil {
+		t.Fatal("unsupported condition accepted")
+	}
+	lc := NewListCache(t.TempDir())
+	data, _ := json.Marshal(p)
+	path := lc.PresetDomainSRSPath("youtube") + ".index"
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.Rules = []Rule{{Enabled: true, Target: TargetBlock, Scope: RuleScope{Kind: "all"}, Match: RuleMatch{Kind: "list", Presets: []string{"youtube"}}}}
+	plan, err := Compile(CompileInput{Config: cfg, ListCache: lc})
+	if err != nil || len(plan.Firewall.RouteDstCIDRs) == 0 {
+		t.Fatal(err, plan.Firewall)
+	}
+	if EvaluateHost(cfg, RouterSnapshot{}, lc, "a.example.org", nil).Target != TargetBlock {
+		t.Fatal("missing cached domain")
+	}
+	for name, data := range plan.RuleSetFiles {
+		if strings.HasPrefix(name, "rule-dom") && strings.Contains(string(data), "ip_cidr") {
+			t.Fatal("mixed DNS list")
+		}
 	}
 }
