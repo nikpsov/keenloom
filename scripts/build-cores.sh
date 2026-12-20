@@ -170,7 +170,12 @@ build_singbox() {
     echo "=== Building ${engine} (${repo}@${rev}, tags=${tags}) ==="
     clone_pinned "$repo" "$branch" "$rev" "$dir"
     git -C "$dir" submodule update --init --depth 1 -- submodules
-    apply_patches "$dir" "$ROOT_DIR/engines-specs/${engine}/patches"
+    # Оба варианта собираются из одного исходника с общей проверкой загрузки.
+    apply_patches "$dir" "$ROOT_DIR/engines-specs/sing-box/patches"
+    if [ "$engine" = "sing-box-lite" ]; then
+        apply_patches "$dir" "$ROOT_DIR/engines-specs/sing-box-lite/patches"
+    fi
+    (cd "$dir/common/urltest" && CGO_ENABLED=0 go test -count=1 keenloom_probe.go keenloom_probe_test.go)
 
     for ARCH in aarch64-3.10 mipsel-3.4 mips-3.4; do
         local stage="$WORK_DIR/stage-${engine}-${ARCH}"

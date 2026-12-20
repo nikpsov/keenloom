@@ -48,3 +48,5 @@
 | `cores.yml` | Тег `cores-YYYYMMDD` (и reusable `dry-run`) | Проверка буферов клиента и серверных тестов `TestKeenloom` после применения патчей. Кросс-сборка ядер на Go `1.26.x`, подпись `cores-manifest.json` при наличии ключа (`CORES_ED25519_PRIVATE_KEY`), публикация `cores-latest` (текст из `engines-specs/CHANGELOG.md`) |
 
 [Локальная сборка и выпуск релизов](../../DEVELOPMENT.md)
+
+Для sing-box и sing-box-lite общий патч проверки загрузки находится в engines-specs/sing-box/patches. Специфические патчи lite применяются после общих. Обе версии публикуются с одинаковой ревизией.

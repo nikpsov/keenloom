@@ -631,3 +631,21 @@ func TestImportedListSplit(t *testing.T) {
 		}
 	}
 }
+
+func TestFastestNeverRacesDirect(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Subscriptions = []Subscription{{ID: "a", Mode: "urltest", FallbackDirect: true, Servers: []SubServer{{ID: "x", Outbound: map[string]any{"type": "trojan"}}}}}
+	p, e := Compile(CompileInput{Config: cfg})
+	if e != nil {
+		t.Fatal(e)
+	}
+	out := p.SingBoxConfig["outbounds"].([]any)
+	fastest := out[len(out)-2].(map[string]any)
+	if fastest["url"] != "https://speed.cloudflare.com/__down?bytes=65536" || len(fastest["outbounds"].([]string)) != 1 {
+		t.Fatal(fastest)
+	}
+	fallback := out[len(out)-1].(map[string]any)
+	if fallback["mode"] != "failover" || fallback["outbounds"].([]string)[1] != "direct" {
+		t.Fatal(fallback)
+	}
+}

@@ -275,6 +275,8 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 					pool["outbounds"] = append(members, TargetDirect)
 				}
 			} else {
+				pool["url"] = "https://speed.cloudflare.com/__down?bytes=65536"
+				pool["interval"] = "15m"
 				pool["interrupt_exist_connections"] = false
 			}
 		default:

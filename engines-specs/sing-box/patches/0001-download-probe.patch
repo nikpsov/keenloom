@@ -1,0 +1,76 @@
+diff --git a/common/urltest/urltest.go b/common/urltest/urltest.go
+index f511464..854613d 100644
+--- a/common/urltest/urltest.go
++++ b/common/urltest/urltest.go
+@@ -135,5 +135,9 @@ func urlTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err e
+ 		start = time.Now()
+ 	}
+-	req, err := http.NewRequest(http.MethodHead, link, nil)
++	method := http.MethodHead
++	if link == keenloomProbeURL {
++		method = http.MethodGet
++	}
++	req, err := http.NewRequest(method, link, nil)
+ 	if err != nil {
+ 		return
+@@ -159,5 +163,10 @@ func urlTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err e
+ 		return
+ 	}
+-	resp.Body.Close()
++	defer resp.Body.Close()
++	if link == keenloomProbeURL {
++		if err = keenloomCheckBody(resp); err != nil {
++			return
++		}
++	}
+ 	t = uint16(time.Since(start) / time.Millisecond)
+ 	return
+diff --git a/common/urltest/keenloom_probe.go b/common/urltest/keenloom_probe.go
+new file mode 100644
+index 0000000..2d75595
+--- /dev/null
++++ b/common/urltest/keenloom_probe.go
+@@ -0,0 +1,17 @@
++package urltest
++
++import (
++	"fmt"
++	"io"
++	"net/http"
++)
++
++const keenloomProbeURL = "https://speed.cloudflare.com/__down?bytes=65536"
++
++func keenloomCheckBody(resp *http.Response) error {
++	if resp.StatusCode != http.StatusOK {
++		return fmt.Errorf("download probe: HTTP %d", resp.StatusCode)
++	}
++	_, err := io.CopyN(io.Discard, resp.Body, 64<<10)
++	return err
++}
+diff --git a/common/urltest/keenloom_probe_test.go b/common/urltest/keenloom_probe_test.go
+new file mode 100644
+index 0000000..8cf4dea
+--- /dev/null
++++ b/common/urltest/keenloom_probe_test.go
+@@ -0,0 +1,20 @@
++package urltest
++
++import (
++	"io"
++	"net/http"
++	"strings"
++	"testing"
++)
++
++func TestKeenloomDownload(t *testing.T) {
++	for _, tc := range []struct {
++		code, size int
++		ok         bool
++	}{{200, 65536, true}, {200, 65535, false}, {403, 65536, false}} {
++		resp := &http.Response{StatusCode: tc.code, Body: io.NopCloser(strings.NewReader(strings.Repeat("x", tc.size)))}
++		if (keenloomCheckBody(resp) == nil) != tc.ok {
++			t.Fatal(tc)
++		}
++	}
++}

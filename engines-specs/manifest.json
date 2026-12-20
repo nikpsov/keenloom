@@ -36,13 +36,14 @@
     "repo": "Leadaxe/sing-box-lx",
     "branch": "lx",
     "revision": "5d70288193c7756775f48aec71a36e9df2b8ad8f",
-    "version": "1.14.4-lx.37-kl1",
+    "version": "1.14.4-lx.37-kl2",
     "binaries": [
       "sing-box"
     ],
     "watchPaths": [
       "go.mod",
       "cmd/sing-box/",
+      "common/urltest/",
       "protocol/",
       "route/",
       "dns/",
@@ -54,13 +55,14 @@
     "repo": "Leadaxe/sing-box-lx",
     "branch": "lx",
     "revision": "5d70288193c7756775f48aec71a36e9df2b8ad8f",
-    "version": "1.14.4-lx.37-kl1",
+    "version": "1.14.4-lx.37-kl2",
     "binaries": [
       "sing-box"
     ],
     "watchPaths": [
       "go.mod",
       "cmd/sing-box/",
+      "common/urltest/",
       "protocol/",
       "route/",
       "dns/",
