@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,6 +27,8 @@ type CompileInput struct {
 }
 
 type CompiledPlan struct {
+	UpdateTag     string
+	Targets       map[string]string
 	SingBoxConfig map[string]any
 	RuleSetFiles  map[string][]byte // имя файла в RunDir/rulesets -> содержимое JSON
 	Firewall      netctrl.RoutingFirewallPlan
@@ -245,6 +248,45 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		targetToTag["conn:"+c.ID] = tag
 	}
 
+	// Прямой выход никогда не участвует в сравнении задержки с VPN.
+	appendPool := func(tag, mode, active string, members []string, fallback bool) {
+		if slices.Contains(members, TargetDirect) {
+			fallback = true
+			members = slices.DeleteFunc(members, func(t string) bool { return t == TargetDirect })
+		}
+		if len(members) == 0 {
+			members = []string{TargetDirect}
+			fallback = false
+		}
+		inner := tag
+		if fallback && mode != "failover" {
+			inner = tag + "-vpn"
+		}
+		pool := map[string]any{"type": "selector", "tag": inner, "outbounds": members, "interrupt_exist_connections": true}
+		switch mode {
+		case "urltest", "failover":
+			pool["type"] = "urltest"
+			pool["url"] = "https://www.gstatic.com/generate_204"
+			pool["interval"] = "3m"
+			if mode == "failover" {
+				pool["mode"] = "failover"
+				pool["interval"] = "1m"
+				if fallback {
+					pool["outbounds"] = append(members, TargetDirect)
+				}
+			} else {
+				pool["interrupt_exist_connections"] = false
+			}
+		default:
+			if slices.Contains(members, active) {
+				pool["default"] = active
+			}
+		}
+		outbounds = append(outbounds, pool)
+		if inner != tag {
+			outbounds = append(outbounds, map[string]any{"type": "urltest", "mode": "failover", "url": "https://www.gstatic.com/generate_204", "interval": "1m", "tag": tag, "outbounds": []string{inner, TargetDirect}, "interrupt_exist_connections": true})
+		}
+	}
 	// Подписки
 	for _, sub := range cfg.Subscriptions {
 		subTag := "sub-" + sanitizeTag(sub.ID)
@@ -294,45 +336,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			}
 			continue
 		}
-		if sub.FallbackDirect {
-			memberTags = append(memberTags, "direct")
-		}
-
-		switch sub.Mode {
-		case "urltest":
-			outbounds = append(outbounds, map[string]any{
-				"type":                        "urltest",
-				"tag":                         subTag,
-				"outbounds":                   memberTags,
-				"url":                         "https://www.gstatic.com/generate_204",
-				"interval":                    "3m",
-				"tolerance":                   50,
-				"idle_timeout":                "30m",
-				"interrupt_exist_connections": false,
-			})
-		case "failover":
-			outbounds = append(outbounds, map[string]any{
-				"type":                        "urltest",
-				"tag":                         subTag,
-				"outbounds":                   memberTags,
-				"url":                         "https://www.gstatic.com/generate_204",
-				"interval":                    "1m",
-				"tolerance":                   10000,
-				"idle_timeout":                "30m",
-				"interrupt_exist_connections": true,
-			})
-		default: // manual selector
-			sel := map[string]any{
-				"type":                        "selector",
-				"tag":                         subTag,
-				"outbounds":                   memberTags,
-				"interrupt_exist_connections": true,
-			}
-			if activeTag != "" {
-				sel["default"] = activeTag
-			}
-			outbounds = append(outbounds, sel)
-		}
+		appendPool(subTag, sub.Mode, activeTag, memberTags, sub.FallbackDirect)
 		targetToTag["sub:"+sub.ID] = subTag
 	}
 
@@ -367,36 +371,8 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 				"tag":       gTag,
 				"outbounds": members,
 			})
-		} else if g.Mode == "urltest" || g.Mode == "failover" {
-			if g.FallbackDirect {
-				members = append(members, "direct")
-			}
-			outbounds = append(outbounds, map[string]any{
-				"type":                        "urltest",
-				"tag":                         gTag,
-				"outbounds":                   members,
-				"url":                         "https://www.gstatic.com/generate_204",
-				"interval":                    "2m",
-				"tolerance":                   50,
-				"idle_timeout":                "30m",
-				"interrupt_exist_connections": g.Mode == "failover",
-			})
 		} else {
-			if g.FallbackDirect {
-				members = append(members, "direct")
-			}
-			sel := map[string]any{
-				"type":                        "selector",
-				"tag":                         gTag,
-				"outbounds":                   members,
-				"interrupt_exist_connections": true,
-			}
-			if g.ActiveMember != "" {
-				if t, ok := targetToTag[g.ActiveMember]; ok {
-					sel["default"] = t
-				}
-			}
-			outbounds = append(outbounds, sel)
+			appendPool(gTag, g.Mode, targetToTag[g.ActiveMember], members, g.FallbackDirect)
 		}
 		targetToTag["group:"+g.ID] = gTag
 	}
@@ -408,6 +384,8 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 
 	var dnsRules []any
 	var routeRules []any
+	var updateTag string
+	probeTags := map[string]bool{}
 
 	// Защитные правила DNS: блокируем Firefox DoH canary (use-application-dns.net)
 	dnsRules = append(dnsRules, map[string]any{
@@ -516,6 +494,12 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			}
 		}
 
+		if !isBlock && !isDirect {
+			if updateTag == "" {
+				updateTag = outTag
+			}
+			probeTags[outTag] = true
+		}
 		// Разбираем Scope (Для кого) -> source_ip_cidr (через watched rule_set для горячего обновления без рестарта!)
 		scopeRSTag := ""
 		var scopeIPs []string
@@ -891,6 +875,25 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		})
 	}
 
+	// Служебные запросы не должны попадать в конечный direct.
+	updateRule := map[string]any{"inbound": []string{"mixed-in"}, "action": "reject"}
+	if updateTag != "" {
+		delete(updateRule, "action")
+		updateRule["outbound"] = updateTag
+	}
+	service := []any{updateRule}
+	var users []map[string]string
+	for _, tag := range mapKeysSorted(probeTags) {
+		users = append(users, map[string]string{"username": tag, "password": "probe"})
+		service = append(service, map[string]any{"inbound": []string{"probe-in"}, "auth_user": []string{tag}, "outbound": tag})
+	}
+	if len(users) > 0 {
+		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": "probe-in", "listen": "127.0.0.1", "listen_port": DefaultProbePort, "users": users})
+		service = append(service, map[string]any{"inbound": []string{"probe-in"}, "action": "reject"})
+	}
+	routeRules = append(service, routeRules...)
+	plan.UpdateTag = updateTag
+	plan.Targets = targetToTag
 	sbCfg := map[string]any{
 		"log": map[string]any{
 			"level":     "warn",

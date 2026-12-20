@@ -23,6 +23,7 @@ const (
 	DefaultRedirCount  = 8
 	DefaultClashPort   = 19090
 	DefaultMixedPort   = 17890
+	DefaultProbePort   = 17891
 
 	// RoutingMarkBits — изолированные верхние биты fwmark/connmark (биты 28–29),
 	// НЕ пересекающиеся с битами политик Keenetic NDMS (0x0ffffaaa — биты 0..27)
@@ -219,19 +220,19 @@ type InterfaceTarget struct {
 }
 
 type RuntimeStatus struct {
-	Enabled         bool     `json:"enabled"`
-	State           string   `json:"state"` // "stopped" | "starting" | "running" | "error" | "no_core"
-	CaptureMode     string   `json:"captureMode,omitempty"` // "hybrid" | "redirect" | "none"
-	ActiveCore      string   `json:"activeCore,omitempty"`  // "sing-box" | "sing-box-lite"
-	ActiveCoreVer   string   `json:"activeCoreVersion,omitempty"`
-	RecommendedCore string   `json:"recommendedCore"`
-	RouterMemMB     int      `json:"routerMemMb,omitempty"`
-	PID             int      `json:"pid,omitempty"`
-	DNSActive       bool     `json:"dnsActive"`
-	FirewallActive  bool     `json:"firewallActive"`
-	Conflicts       []string `json:"conflicts,omitempty"`
-	Warnings        []string `json:"warnings,omitempty"`
-	LastError       string   `json:"lastError,omitempty"`
+	Enabled         bool       `json:"enabled"`
+	State           string     `json:"state"`                 // "stopped" | "starting" | "running" | "error" | "no_core"
+	CaptureMode     string     `json:"captureMode,omitempty"` // "hybrid" | "redirect" | "none"
+	ActiveCore      string     `json:"activeCore,omitempty"`  // "sing-box" | "sing-box-lite"
+	ActiveCoreVer   string     `json:"activeCoreVersion,omitempty"`
+	RecommendedCore string     `json:"recommendedCore"`
+	RouterMemMB     int        `json:"routerMemMb,omitempty"`
+	PID             int        `json:"pid,omitempty"`
+	DNSActive       bool       `json:"dnsActive"`
+	FirewallActive  bool       `json:"firewallActive"`
+	Conflicts       []string   `json:"conflicts,omitempty"`
+	Warnings        []string   `json:"warnings,omitempty"`
+	LastError       string     `json:"lastError,omitempty"`
 	StartedAt       *time.Time `json:"startedAt,omitempty"`
 }
 

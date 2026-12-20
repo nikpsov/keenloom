@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -36,9 +37,9 @@ type Manager struct {
 	clash     *ClashClient
 	ringLog   *klruntime.RingLog
 
-	runDir    string
-	cfgPath   string
-	rsDir     string
+	runDir  string
+	cfgPath string
+	rsDir   string
 
 	opMu    sync.Mutex // сериализует Apply / Start / Stop
 	stateMu sync.RWMutex
@@ -54,6 +55,8 @@ type Manager struct {
 	conflicts      []string
 	startedAt      *time.Time
 	lastSnap       RouterSnapshot
+	targets        map[string]string
+	updateTag      string
 	lastFWHash     string
 	dnsActive      bool
 	firewallActive bool
@@ -92,6 +95,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.stateMu.Unlock()
 
 	go m.hotSyncLoop(bgCtx)
+	go m.refreshLoop(bgCtx)
 
 	cfg := m.store.Get()
 	if !cfg.Enabled {
@@ -137,16 +141,8 @@ func (m *Manager) ApplyConfig(ctx context.Context, mutate func(*Config) error) (
 	}
 	if err := m.applyLocked(ctx, next); err != nil {
 		// Автоматический откат конфига и рабочего процесса при ошибке применения
-		_, _ = m.store.Replace(prev)
-		if prev.Enabled {
-			_ = m.applyLocked(ctx, prev)
-		} else {
-			m.stopProcessLocked()
-			if m.pctx.Firewall != nil {
-				_ = m.pctx.Firewall.SetRoutingPlan(nil)
-			}
-		}
-		return Config{}, err
+		_, saveErr := m.store.Replace(prev)
+		return Config{}, errors.Join(err, saveErr, m.applyLocked(context.WithoutCancel(ctx), prev))
 	}
 	m.publishUpdate()
 	return next, nil
@@ -154,10 +150,12 @@ func (m *Manager) ApplyConfig(ctx context.Context, mutate func(*Config) error) (
 
 func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 	if !cfg.Enabled {
-		m.stopProcessLocked()
 		if m.pctx.Firewall != nil {
-			_ = m.pctx.Firewall.SetRoutingPlan(nil)
+			if err := m.pctx.Firewall.SetRoutingPlan(nil); err != nil {
+				return err
+			}
 		}
+		m.stopProcessLocked()
 		m.setStateLocked("stopped", "", nil)
 		return nil
 	}
@@ -205,7 +203,7 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 		}
 	}
 
-	cfgBytes, err := json.MarshalIndent(plan.SingBoxConfig, "", "  ")
+	cfgBytes, err := json.Marshal(plan.SingBoxConfig)
 	if err != nil {
 		return fmt.Errorf("marshal sing-box config: %w", err)
 	}
@@ -262,7 +260,13 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 		m.ringLog.Append(fmt.Sprintf("firewall applied (lan=%v, mode=%s, dns=%v, tcp=%v, fullAll=%v, fullIPs=%d, fullMACs=%d)",
 			plan.Firewall.LANIfaces, detectCaptureMode(), dnsActive, fwActive, plan.Firewall.FullAll, len(plan.Firewall.FullSrcIPs), len(plan.Firewall.FullSrcMACs)))
 		if !dnsActive || !fwActive {
-			plan.Warnings = append(plan.Warnings, "Правила перехвата iptables не обнаружены в nat PREROUTING — проверьте доступность iptables и журнал маршрутизации.")
+			m.stopProcessLocked()
+			if m.pctx.Firewall != nil {
+				_ = m.pctx.Firewall.SetRoutingPlan(nil)
+			}
+			err := errors.New("не удалось включить перехват DNS и TCP, проверьте iptables")
+			m.setStateLocked("error", err.Error(), plan.Warnings)
+			return err
 		}
 	}
 
@@ -280,6 +284,8 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 	m.conflicts = conflicts
 	m.startedAt = &now
 	m.lastSnap = snap
+	m.targets = plan.Targets
+	m.updateTag = plan.UpdateTag
 	m.stateMu.Unlock()
 	return nil
 }
@@ -390,6 +396,11 @@ func (m *Manager) hotSyncLoop(ctx context.Context) {
 }
 
 func (m *Manager) syncDevicesHot(ctx context.Context) {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	cfg := m.store.Get()
 	if !cfg.Enabled {
 		return
@@ -403,6 +414,15 @@ func (m *Manager) syncDevicesHot(ctx context.Context) {
 	}
 
 	snap := m.ndms.Snapshot(ctx)
+	if reflect.DeepEqual(snap, m.lastSnap) {
+		return
+	}
+	if !reflect.DeepEqual(snap.Interfaces, m.lastSnap.Interfaces) || !reflect.DeepEqual(snap.Segments, m.lastSnap.Segments) {
+		if err := m.applyLocked(ctx, cfg); err != nil {
+			m.ringLog.Append(err.Error())
+		}
+		return
+	}
 	plan, err := Compile(CompileInput{
 		Config:     cfg,
 		Snapshot:   snap,
@@ -422,7 +442,10 @@ func (m *Manager) syncDevicesHot(ctx context.Context) {
 
 	for name, data := range plan.RuleSetFiles {
 		if strings.HasPrefix(name, "scope-") {
-			_ = config.WriteFileAtomicIfChanged(filepath.Join(m.rsDir, name), data, 0o600)
+			if err := config.WriteFileAtomicIfChanged(filepath.Join(m.rsDir, name), data, 0o600); err != nil {
+				m.ringLog.Append(err.Error())
+				return
+			}
 		}
 	}
 
@@ -438,6 +461,9 @@ func (m *Manager) syncDevicesHot(ctx context.Context) {
 		if newFWHash != prevFWHash && m.pctx.Firewall != nil {
 			if err := m.pctx.Firewall.SetRoutingPlan(&plan.Firewall); err == nil {
 				prevFWHash = newFWHash
+			} else {
+				m.ringLog.Append(err.Error())
+				return
 			}
 		}
 		dnsActive, fwActive = netctrl.CheckRoutingFirewallActive()
@@ -457,12 +483,19 @@ func (m *Manager) SelectSubscriptionServer(ctx context.Context, subID, serverID 
 	defer m.opMu.Unlock()
 
 	var subTag, srvTag string
-	_, next, err := m.store.Update(func(c *Config) error {
+	prev, next, err := m.store.Update(func(c *Config) error {
 		for i := range c.Subscriptions {
 			if c.Subscriptions[i].ID == subID {
+				if c.Subscriptions[i].Mode != "manual" {
+					return errors.New("сначала включите ручной выбор сервера")
+				}
 				found := false
 				for _, s := range c.Subscriptions[i].Servers {
-					if s.ID == serverID {
+					if s.ID == serverID && !s.Excluded && s.Outbound != nil {
+						typ, _ := s.Outbound["type"].(string)
+						if m.activeCore == CoreLite && isQUICProtocol(typ) {
+							return errors.New("этому серверу нужно полное ядро sing-box")
+						}
 						found = true
 						break
 					}
@@ -473,6 +506,9 @@ func (m *Manager) SelectSubscriptionServer(ctx context.Context, subID, serverID 
 				c.Subscriptions[i].ActiveServerID = serverID
 				subTag = "sub-" + sanitizeTag(subID)
 				srvTag = subTag + "-" + sanitizeTag(serverID)
+				if c.Subscriptions[i].FallbackDirect {
+					subTag += "-vpn"
+				}
 				return nil
 			}
 		}
@@ -488,7 +524,10 @@ func (m *Manager) SelectSubscriptionServer(ctx context.Context, subID, serverID 
 	if running && runtime.GOOS == "linux" && subTag != "" && srvTag != "" {
 		if err := m.clash.SelectProxy(ctx, subTag, srvTag); err != nil {
 			log.Printf("[routing] clash select %s -> %s failed, falling back to apply: %v", subTag, srvTag, err)
-			_ = m.applyLocked(ctx, next)
+			if applyErr := m.applyLocked(ctx, next); applyErr != nil {
+				_, saveErr := m.store.Replace(prev)
+				return Config{}, errors.Join(applyErr, saveErr, m.applyLocked(context.WithoutCancel(ctx), prev))
+			}
 		}
 	}
 	m.publishUpdate()
@@ -540,6 +579,9 @@ func (m *Manager) RefreshSubscription(ctx context.Context, subID string) (Subscr
 	_, err = m.ApplyConfig(ctx, func(c *Config) error {
 		for i := range c.Subscriptions {
 			if c.Subscriptions[i].ID == subID {
+				if !reflect.DeepEqual(c.Subscriptions[i], *target) {
+					return errors.New("подписка изменилась во время загрузки, повторите обновление")
+				}
 				c.Subscriptions[i].Servers = synced
 				c.Subscriptions[i].UserInfo = res.UserInfo
 				c.Subscriptions[i].LastUpdated = &now
@@ -621,10 +663,10 @@ func (m *Manager) RefreshLists(ctx context.Context) (int, []string) {
 		}
 	}
 
-	if updatedCount > 0 && cfg.Enabled {
-		m.opMu.Lock()
-		_ = m.applyLocked(ctx, cfg)
-		m.opMu.Unlock()
+	if updatedCount > 0 {
+		if err := m.reapplyLatest(ctx); err != nil {
+			errs = append(errs, err.Error())
+		}
 	}
 	return updatedCount, errs
 }
@@ -764,10 +806,8 @@ func (m *Manager) ProcessGeoDatFile(ctx context.Context, kind, datPath string, e
 		}
 	}
 
-	if sliced > 0 && cfg.Enabled {
-		m.opMu.Lock()
-		_ = m.applyLocked(ctx, cfg)
-		m.opMu.Unlock()
+	if sliced > 0 {
+		return tags, sliced, m.reapplyLatest(ctx)
 	}
 	return tags, sliced, nil
 }
@@ -791,11 +831,7 @@ func (m *Manager) ActiveConnections(ctx context.Context) ([]LiveConnection, erro
 }
 
 func (m *Manager) Snapshot(ctx context.Context) RouterSnapshot {
-	snap := m.ndms.Snapshot(ctx)
-	m.stateMu.Lock()
-	m.lastSnap = snap
-	m.stateMu.Unlock()
-	return snap
+	return m.ndms.Snapshot(ctx)
 }
 
 func (m *Manager) Status() RuntimeStatus {
@@ -1046,4 +1082,82 @@ func hashFirewallPlan(p netctrl.RoutingFirewallPlan) string {
 	raw, _ := json.Marshal(p)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:8])
+}
+
+func (m *Manager) reapplyLatest(ctx context.Context) error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	cfg := m.store.Get()
+	if !cfg.Enabled || !m.isRunning() {
+		return nil
+	}
+	return m.applyLocked(ctx, cfg)
+}
+
+func refreshDue(last time.Time, hours int, now time.Time) bool {
+	return hours > 0 && (last.IsZero() || now.Sub(last).Hours() >= float64(hours))
+}
+
+// Обновления выполняются последовательно, без параллельной распаковки больших баз.
+func (m *Manager) refreshLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	attempts := map[string]time.Time{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			if !m.isRunning() {
+				continue
+			}
+			cfg := m.store.Get()
+			if !cfg.Enabled {
+				continue
+			}
+			due := func(key string, last time.Time, hours int) bool {
+				if !refreshDue(last, hours, now) || now.Sub(attempts[key]) < time.Hour {
+					return false
+				}
+				attempts[key] = now
+				return true
+			}
+			for _, sub := range cfg.Subscriptions {
+				hours := sub.RefreshHours
+				if hours == 0 {
+					hours = cfg.Settings.AutoRefreshHours
+				}
+				var last time.Time
+				if sub.LastUpdated != nil {
+					last = *sub.LastUpdated
+				}
+				if sub.URL != "" && due("sub:"+sub.ID, last, hours) {
+					if _, err := m.RefreshSubscription(ctx, sub.ID); err != nil {
+						m.ringLog.Append("Не удалось обновить подписку " + sub.Name)
+					}
+				}
+			}
+			hours := cfg.Settings.AutoRefreshHours
+			if refreshDue(attempts["lists"], hours, now) {
+				attempts["lists"] = now
+				_, errs := m.RefreshLists(ctx)
+				for _, e := range errs {
+					m.ringLog.Append(e)
+				}
+				kinds := map[string]bool{}
+				for _, rule := range cfg.Rules {
+					if rule.Enabled {
+						for _, gt := range rule.Match.GeoTags {
+							kinds[gt.Kind] = true
+						}
+					}
+				}
+				for kind := range kinds {
+					if _, _, err := m.RefreshGeoData(ctx, kind, nil); err != nil {
+						m.ringLog.Append("Ошибка обновления " + kind)
+					}
+				}
+			}
+		}
+	}
 }

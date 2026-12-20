@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 )
 
 type DiagnoseRequest struct {
@@ -65,16 +67,23 @@ func (m *Manager) DiagnoseHost(ctx context.Context, req DiagnoseRequest) (Diagno
 
 	// Если ядро запущено и выход идёт через VPN/подписку/группу — замеряем задержку через Clash API
 	if m.isRunning() && res.Target != TargetDirect && res.Target != TargetBlock {
-		if tag := targetToClashTag(res.Target); tag != "" {
-			if delay, err := m.clash.ProbeDelay(ctx, tag); err == nil {
-				res.DelayMs = &delay
-			} else {
-				res.ProbeError = err.Error()
-			}
+		m.stateMu.RLock()
+		tag := m.targets[res.Target]
+		m.stateMu.RUnlock()
+		if tag == "" || tag == TargetBlock || tag == TargetDirect {
+			res.ProbeError = "Выбранный выход недоступен"
+			return res, nil
+		}
+		if delay, err := m.clash.ProbeDelay(ctx, tag); err == nil {
+			res.DelayMs = &delay
+		} else {
+			res.ProbeError = err.Error()
 		}
 		if req.CheckExit {
-			if ip, err := m.fetchExitIP(ctx); err == nil {
+			if ip, err := m.fetchExitIP(ctx, tag); err == nil {
 				res.ExitIP = ip
+			} else {
+				res.ProbeError = err.Error()
 			}
 		}
 	}
@@ -369,12 +378,15 @@ func targetToClashTag(target string) string {
 	}
 }
 
-func (m *Manager) fetchExitIP(ctx context.Context) (string, error) {
+func (m *Manager) fetchExitIP(ctx context.Context, tag string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.ipify.org?format=json", nil)
 	if err != nil {
 		return "", err
 	}
-	resp, err := m.outboundHTTPClient(true).Do(req)
+	proxy := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", DefaultProbePort), User: url.UserPassword(tag, "probe")}
+	client := &http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}

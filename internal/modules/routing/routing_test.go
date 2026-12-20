@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nikpsov/keenloom/internal/netctrl"
 )
@@ -574,5 +575,28 @@ func TestProtectedTraffic(t *testing.T) {
 	}
 	if strings.Contains(script, "route flush table") {
 		t.Fatal("unscoped cleanup")
+	}
+}
+
+func TestOrderedPoolAndServiceRoutes(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Subscriptions = []Subscription{{ID: "a", Mode: "failover", FallbackDirect: true, Servers: []SubServer{{ID: "x", Outbound: map[string]any{"type": "trojan"}}, {ID: "y", Outbound: map[string]any{"type": "trojan"}}}}}
+	cfg.Rules = []Rule{{Enabled: true, Target: "sub:a", Scope: RuleScope{Kind: "all"}, Match: RuleMatch{Kind: "all"}}}
+	p, e := Compile(CompileInput{Config: cfg})
+	if e != nil {
+		t.Fatal(e)
+	}
+	out := p.SingBoxConfig["outbounds"].([]any)
+	pool := out[len(out)-1].(map[string]any)
+	if pool["mode"] != "failover" || strings.Join(pool["outbounds"].([]string), ",") != "sub-a-x,sub-a-y,direct" {
+		t.Fatal(pool)
+	}
+	rules := p.SingBoxConfig["route"].(map[string]any)["rules"].([]any)
+	if rules[0].(map[string]any)["outbound"] != "sub-a" || rules[1].(map[string]any)["auth_user"].([]string)[0] != "sub-a" {
+		t.Fatal(rules)
+	}
+	now := time.Now()
+	if refreshDue(time.Time{}, 0, now) || refreshDue(now, 1, now) || !refreshDue(now.Add(-time.Hour), 1, now) {
+		t.Fatal("schedule")
 	}
 }

@@ -37,7 +37,7 @@ func (p UpdateProxyProvider) List() ([]updateproxy.Option, error) {
 	return []updateproxy.Option{{
 		ID:        "local",
 		Label:     "Прокси маршрутизации (127.0.0.1)",
-		Available: mgr.isRunning(),
+		Available: mgr.updateAvailable(),
 	}}, nil
 }
 
@@ -48,8 +48,14 @@ func (p UpdateProxyProvider) Resolve(id string) (string, error) {
 	p.mod.mu.RLock()
 	mgr := p.mod.mgr
 	p.mod.mu.RUnlock()
-	if mgr == nil || !mgr.isRunning() {
+	if mgr == nil || !mgr.updateAvailable() {
 		return "", errors.New("маршрутизация Keenloom не запущена")
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d", DefaultMixedPort), nil
+}
+
+func (m *Manager) updateAvailable() bool {
+	m.stateMu.RLock()
+	defer m.stateMu.RUnlock()
+	return m.state == "running" && m.updateTag != ""
 }
