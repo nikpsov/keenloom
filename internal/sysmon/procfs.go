@@ -131,3 +131,14 @@ func (p *ProcessStats) addWrites(prev, next map[int]uint64) {
 		p.WriteBytes += b - a
 	}
 }
+
+// AvailableMemoryKB reads just the memory counters for allocation preflight.
+// Zero indicates that procfs counters are unavailable.
+func AvailableMemoryKB() uint64 {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	_, avail := parseMemInfoKB(string(raw))
+	return avail
+}
