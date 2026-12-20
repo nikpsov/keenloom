@@ -246,6 +246,7 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 	if runtime.GOOS == "linux" {
 		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		checkCmd := exec.CommandContext(checkCtx, binPath, "check", "-c", stagingCfg)
+		checkCmd.Env = append(os.Environ(), fmt.Sprintf("GOMEMLIMIT=%dMiB", computeGoMemLimitMiB(cfg.Settings.MemoryLimitMiB)), "GOGC=50")
 		checkOut, checkErr := checkCmd.CombinedOutput()
 		cancel()
 		if checkErr != nil {
@@ -359,6 +360,8 @@ func (m *Manager) startProcessLocked(binPath string, customMemMiB int) error {
 	}()
 	go func(c *exec.Cmd, pid int) {
 		err := c.Wait()
+		m.opMu.Lock()
+		defer m.opMu.Unlock()
 		m.stateMu.Lock()
 		isCurrent := m.pid == pid
 		if isCurrent {
@@ -1116,7 +1119,7 @@ func waitCoreReady(ctx context.Context, clashPort int, timeout time.Duration) er
 			resp, err := client.Do(req)
 			if err == nil {
 				_ = resp.Body.Close()
-				if resp.StatusCode >= 200 && resp.StatusCode < 500 {
+				if resp.StatusCode == http.StatusOK {
 					return nil
 				}
 			}

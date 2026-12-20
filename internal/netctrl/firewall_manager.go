@@ -1,6 +1,7 @@
 package netctrl
 
 import (
+	"errors"
 	"sort"
 	"sync"
 )
@@ -67,13 +68,18 @@ func (fm *FirewallManager) SetHubRules(ownerID string, rules []HubFirewallRule) 
 func (fm *FirewallManager) SetRoutingPlan(plan *RoutingFirewallPlan) error {
 	fm.mu.Lock()
 	defer fm.mu.Unlock()
+	prev := fm.routingPlan
 	if plan == nil {
 		fm.routingPlan = nil
 	} else {
 		cp := *plan
 		fm.routingPlan = &cp
 	}
-	return fm.applyLocked()
+	if err := fm.applyLocked(); err != nil {
+		fm.routingPlan = prev
+		return errors.Join(err, fm.applyLocked())
+	}
+	return nil
 }
 
 // ClearOwner удаляет все правила указанного модуля (вызывается при остановке/удалении компонента).

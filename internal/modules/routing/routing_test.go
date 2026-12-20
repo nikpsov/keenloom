@@ -596,6 +596,14 @@ func TestOrderedPoolAndServiceRoutes(t *testing.T) {
 	if rules[0].(map[string]any)["outbound"] != "sub-a" || rules[1].(map[string]any)["auth_user"].([]string)[0] != "sub-a" {
 		t.Fatal(rules)
 	}
+	cfg.Settings.UpdateViaConnectionID = "conn:missing"
+	missing, e := Compile(CompileInput{Config: cfg})
+	if e != nil || missing.UpdateTag != "" {
+		t.Fatal("unavailable update route fell through", e)
+	}
+	if got := EvaluateHost(Config{Rules: []Rule{{Enabled: true, Target: TargetBlock, Scope: RuleScope{Kind: "devices"}, Match: RuleMatch{Kind: "all"}}}}, RouterSnapshot{}, nil, "example.org", nil); got.Target != TargetDirect {
+		t.Fatal(got)
+	}
 	now := time.Now()
 	if refreshDue(time.Time{}, 0, now) || refreshDue(now, 1, now) || !refreshDue(now.Add(-time.Hour), 1, now) {
 		t.Fatal("schedule")

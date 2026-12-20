@@ -3,7 +3,10 @@ package netctrl
 import (
 	"bytes"
 	"fmt"
+	"github.com/nikpsov/keenloom/internal/config"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -21,6 +24,7 @@ type RoutingExitRoute struct {
 // RoutingFirewallPlan описывает правила селективного FakeIP + Hybrid (TCP REDIRECT + UDP TPROXY)
 // и прозрачного перехвата DNS для модуля маршрутизации keenloom.
 type RoutingFirewallPlan struct {
+	restoreDir        string
 	Enabled           bool
 	LANIfaces         []string
 	DNSPort           int
@@ -110,9 +114,8 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	// Используем Entware iproute2 (/opt/sbin/ip), т.к. прошивочный BusyBox /sbin/ip может не поддерживать fwmark/mask
 	b.WriteString("IP_BIN=\"/opt/sbin/ip\"\n")
 	b.WriteString("[ -x \"$IP_BIN\" ] || IP_BIN=\"ip\"\n")
-	b.WriteString("\"$IP_BIN\" -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true\n\n")
 
-	// Загружаем модули ядра (TPROXY опционален — при отсутствии авто-фоллбэк на Redirect + UDP/443 REJECT)
+	// Загружаем модули ядра (TPROXY опционален — при отсутствии авто-фоллбэк на Redirect + UDP REJECT)
 	b.WriteString("kl_load_mod xt_mac || true\n")
 	b.WriteString("kl_load_mod xt_set || true\n")
 	b.WriteString("HAS_TPROXY=0\n")
@@ -126,9 +129,9 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("HAS_IPSET=0\n")
 	b.WriteString("if command -v \"$IPSET\" >/dev/null 2>&1; then\n")
 	b.WriteString("    HAS_IPSET=1\n")
-	writeIpsetSwap(b, "KL_DENY_MAC", "hash:mac", rp.DenyMACs)
-	writeIpsetSwap(b, "KL_BYPASS_NET", "hash:net", rp.BypassDstCIDRs)
-	writeIpsetSwap(b, "KL_ROUTE_NET", "hash:net", rp.RouteDstCIDRs)
+	writeIpsetSwap(b, rp.restoreDir, "KL_DENY_MAC", "hash:mac", rp.DenyMACs)
+	writeIpsetSwap(b, rp.restoreDir, "KL_BYPASS_NET", "hash:net", rp.BypassDstCIDRs)
+	writeIpsetSwap(b, rp.restoreDir, "KL_ROUTE_NET", "hash:net", rp.RouteDstCIDRs)
 	if len(rp.RouteDstCIDRs) > 0 || len(rp.DenyMACs) > 0 {
 		b.WriteString("else\n    return 1\n")
 	}
@@ -136,7 +139,7 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 
 	// Настройка ip rule / table для UDP TPROXY (prio < 100, выше системного правила Keenetic 104)
 	fmt.Fprintf(b, "if [ \"$HAS_TPROXY\" = \"1\" ]; then\n")
-	fmt.Fprintf(b, "    \"$IP_BIN\" -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable)
+
 	fmt.Fprintf(b, "    \"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || return 1\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable, rp.TProxyPriority)
 	fmt.Fprintf(b, "    \"$IP_BIN\" -4 route add local 0.0.0.0/0 dev lo table %d 2>/dev/null || return 1\n", rp.TProxyTable)
 	b.WriteString("fi\n")
@@ -146,7 +149,7 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 		if er.KernelIface == "" || er.Table <= 0 {
 			continue
 		}
-		fmt.Fprintf(b, "\"$IP_BIN\" -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", er.Mark, er.Mask, er.Table)
+
 		fmt.Fprintf(b, "\"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || return 1\n", er.Mark, er.Mask, er.Table, er.Priority)
 		fmt.Fprintf(b, "\"$IP_BIN\" -4 route add default dev %s proto 99 table %d 2>/dev/null || return 1\n", er.KernelIface, er.Table)
 	}
@@ -194,8 +197,8 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("    ipt -t nat -N KL_ROUTE_DNS || true\n")
 	b.WriteString("    ipt -t nat -F KL_ROUTE_DNS || true\n")
 	writeSrcBypasses(b, "nat", "KL_ROUTE_DNS", rp)
-	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p udp --dport 53 -j REDIRECT --to-ports %d || true\n", rp.DNSPort)
-	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p tcp --dport 53 -j REDIRECT --to-ports %d || true\n", rp.DNSPort)
+	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p udp --dport 53 -j REDIRECT --to-ports %d || return 1\n", rp.DNSPort)
+	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p tcp --dport 53 -j REDIRECT --to-ports %d || return 1\n", rp.DNSPort)
 
 	b.WriteString("    ipt -t nat -N KL_ROUTE_TCP || true\n")
 	b.WriteString("    ipt -t nat -F KL_ROUTE_TCP || true\n")
@@ -213,7 +216,7 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("fi\n\n")
 
 	// 3) FILTER INPUT + FORWARD: разрешаем локальные порты перехвата для активных сегментов,
-	// защищаем от утечки FakeIP наружу + UDP/443 REJECT в fallback-режиме без TPROXY
+	// защищаем от утечки FakeIP наружу + UDP REJECT в fallback-режиме без TPROXY
 	b.WriteString("if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
 	b.WriteString("    flush_tag_chain filter INPUT KEENLOOM_ROUTE\n")
 	for _, lanIf := range rp.LANIfaces {
@@ -244,12 +247,40 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("fi\n")
 }
 
-func writeIpsetSwap(b *bytes.Buffer, name, setType string, items []string) {
+const inlineSetLimit = 128
+
+func prepareRestoreFiles(plan *RoutingFirewallPlan, dir string) (*RoutingFirewallPlan, error) {
+	if plan == nil || !plan.Enabled {
+		return plan, nil
+	}
+	cp := *plan
+	cp.restoreDir = dir
+	for name, items := range map[string][]string{"KL_DENY_MAC": plan.DenyMACs, "KL_BYPASS_NET": plan.BypassDstCIDRs, "KL_ROUTE_NET": plan.RouteDstCIDRs} {
+		if len(items) <= inlineSetLimit {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+		var buf bytes.Buffer
+		for _, item := range items {
+			fmt.Fprintf(&buf, "add %s_T %s\n", name, item)
+		}
+		if err := config.WriteFileAtomicIfChanged(filepath.Join(dir, name+".restore"), buf.Bytes(), 0600); err != nil {
+			return nil, err
+		}
+	}
+	return &cp, nil
+}
+
+func writeIpsetSwap(b *bytes.Buffer, dir, name, setType string, items []string) {
 	tmp := name + "_T"
 	fmt.Fprintf(b, "    \"$IPSET\" create %s %s -exist 2>/dev/null || return 1\n", name, setType)
 	fmt.Fprintf(b, "    \"$IPSET\" destroy %s 2>/dev/null || true\n", tmp)
 	fmt.Fprintf(b, "    \"$IPSET\" create %s %s 2>/dev/null || return 1\n", tmp, setType)
-	if len(items) > 0 {
+	if len(items) > inlineSetLimit && dir != "" {
+		fmt.Fprintf(b, "    \"$IPSET\" restore -! < '%s' || return 1\n", filepath.Join(dir, name+".restore"))
+	} else if len(items) > 0 {
 		fmt.Fprintf(b, "    \"$IPSET\" restore -! <<'EOF_%s' || return 1\n", name)
 		for _, it := range items {
 			fmt.Fprintf(b, "add %s %s\n", tmp, it)
@@ -315,16 +346,16 @@ func writeCommonBypasses(b *bytes.Buffer, tbl, chain string, rp *RoutingFirewall
 func writeCaptureTargets(b *bytes.Buffer, tbl, chain, proto string, rp *RoutingFirewallPlan, action string) {
 	// 1) FakeIP диапазон (198.18.0.0/15) — всегда перехватывается
 	if rp.FakeIPRange != "" {
-		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -d %s %s || true\n", tbl, chain, proto, rp.FakeIPRange, action)
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -d %s %s || return 1\n", tbl, chain, proto, rp.FakeIPRange, action)
 	}
 	// 2) Экспертный режим Full SNI или правило «Все устройства · Весь трафик → VPN»
 	if rp.FullSNI || rp.FullAll {
-		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s %s || true\n", tbl, chain, proto, action)
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s %s || return 1\n", tbl, chain, proto, action)
 		return
 	}
 	// 3) CIDR-списки маршрутизируемых правил
 	if len(rp.RouteDstCIDRs) > 0 {
-		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -p %s -m set --match-set KL_ROUTE_NET dst %s || true\n", tbl, chain, proto, action)
+		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -p %s -m set --match-set KL_ROUTE_NET dst %s || return 1\n", tbl, chain, proto, action)
 	}
 	for _, dev := range rp.FullIfaces {
 		fmt.Fprintf(b, "        ipt -t %s -A %s -i %s -p %s %s || return 1\n", tbl, chain, dev, proto, action)
@@ -332,7 +363,7 @@ func writeCaptureTargets(b *bytes.Buffer, tbl, chain, proto string, rp *RoutingF
 	// 4) Конкретные устройства / политики в режиме «Весь трафик → VPN»
 	// Матчим и по -s IP/32 (не зависит от xt_mac.ko!), и по MAC / connmark.
 	for _, ip := range rp.FullSrcIPs {
-		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -s %s/32 %s || true\n", tbl, chain, proto, ip, action)
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -s %s/32 %s || return 1\n", tbl, chain, proto, ip, action)
 	}
 	for _, mac := range rp.FullSrcMACs {
 		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -m mac --mac-source %s %s || true\n", tbl, chain, proto, mac, action)

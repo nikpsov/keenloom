@@ -91,6 +91,7 @@
 
 	let dirty = $state(false);
 	let autoRefreshHours = $state(24);
+	let updateViaConnectionId = $state('');
 	let diagnoseOpen = $state(false);
 	function openDiagnosis() {
 		diagResult = null;
@@ -136,6 +137,7 @@
 
 		if (dirty) return;
 		autoRefreshHours = cfg.settings.autoRefreshHours ?? 24;
+		updateViaConnectionId = cfg.settings.updateViaConnectionId ?? '';
 		dnsMode = cfg.settings.dnsMode === 'custom' ? 'custom' : 'router';
 		customDns = cfg.settings.customDns ?? '';
 		geoSiteUrl = cfg.settings.geoSiteUrl ?? '';
@@ -436,6 +438,7 @@
 				settings: {
 					...config.settings,
 					autoRefreshHours,
+					updateViaConnectionId,
 					dnsMode,
 					customDns: dnsMode === 'custom' ? customDns.trim() : '',
 					geoSiteUrl: geoSiteUrl.trim(),
@@ -994,6 +997,20 @@
 				<details class="kl-card p-4">
 					<summary class="cursor-pointer text-sm font-medium">Обновление подписок и списков</summary>
 					<div class="flex flex-col gap-3 mt-4">
+						<FormField for="routingUpdates" label="Выход для обновлений Keenloom" hint="Используется, когда в системных настройках выбран «Прокси маршрутизации». Если выход недоступен, загрузка через него остановится.">
+							<select id="routingUpdates" class="kl-select" bind:value={updateViaConnectionId}>
+								<option value="">По первому правилу с VPN</option>
+								{#each config.subscriptions as sub (sub.id)}
+									<option value={'sub:' + sub.id}>{sub.name} · подписка</option>
+								{/each}
+								{#each config.connections as conn (conn.id)}
+									<option value={'conn:' + conn.id}>{conn.name}</option>
+								{/each}
+								{#each config.groups as group (group.id)}
+									<option value={'group:' + group.id}>{group.name} · группа</option>
+								{/each}
+							</select>
+						</FormField>
 						<FormField for="routingInterval" label="Как часто обновлять данные" hint="Роутер проверяет подписки, списки и выбранные категории, пока маршрутизация включена.">
 							<select id="routingInterval" class="kl-select" bind:value={autoRefreshHours}>
 								<option value={0}>Вручную</option>
@@ -1185,7 +1202,7 @@
 								}}
 							/>
 							<select class="kl-select" aria-label="Устройство для проверки" bind:value={diagDeviceMac}>
-								<option value="">Любое устройство</option>
+								<option value="">Только общие правила</option>
 								{#each devices as dev (dev.mac)}
 									<option value={dev.mac}>{deviceLabel(dev, devices)}</option>
 								{/each}

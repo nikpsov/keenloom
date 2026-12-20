@@ -1,6 +1,8 @@
 package netctrl
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -115,5 +117,25 @@ func TestRenderNetfilterHookCustomDNSAndPassthrough(t *testing.T) {
 	}
 	if strings.Contains(s2, "--to-destination") {
 		t.Fatalf("passthrough hook must not emit DNAT rules:\n%s", s2)
+	}
+}
+
+func TestRoutingSetRestore(t *testing.T) {
+	dir := t.TempDir()
+	plan := &RoutingFirewallPlan{Enabled: true, LANIfaces: []string{"br0"}, RedirBasePort: 17910}
+	for i := 0; i <= inlineSetLimit; i++ {
+		plan.RouteDstCIDRs = append(plan.RouteDstCIDRs, "8.8.8.0/24")
+	}
+	prepared, err := prepareRestoreFiles(plan, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := RenderNetfilterHookComplete(nil, nil, prepared, "")
+	data, err := os.ReadFile(filepath.Join(dir, "KL_ROUTE_NET.restore"))
+	if err != nil || !strings.Contains(string(data), "add KL_ROUTE_NET_T 8.8.8.0/24") {
+		t.Fatal(err)
+	}
+	if strings.Contains(script, "8.8.8.0/24") || !strings.Contains(script, "KL_ROUTE_NET.restore' || return 1") {
+		t.Fatal("restore must check failure before swapping")
 	}
 }

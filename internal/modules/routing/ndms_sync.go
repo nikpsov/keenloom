@@ -23,14 +23,14 @@ type SegmentInfo struct {
 }
 
 type RouterSnapshot struct {
-	Devices     []DeviceInfo
-	Policies    []PolicyInfo
-	Segments    []SegmentInfo
-	Interfaces  []InterfaceTarget
-	DenyMACs    []string
-	RouterIPs   []string
-	WANIPs      []string
-	ServerTuns  []string // серверные OpkgTun Keenloom (kl-ts // ...)
+	Devices    []DeviceInfo
+	Policies   []PolicyInfo
+	Segments   []SegmentInfo
+	Interfaces []InterfaceTarget
+	DenyMACs   []string
+	RouterIPs  []string
+	WANIPs     []string
+	ServerTuns []string // серверные OpkgTun Keenloom (kl-ts // ...)
 }
 
 // NDMSReader читает устройства, политики, сегменты и интерфейсы Keenetic по RCI
@@ -69,6 +69,7 @@ func (n *NDMSReader) Snapshot(ctx context.Context) RouterSnapshot {
 
 	snap.Devices, snap.DenyMACs = n.readDevices(ctx, policyNames)
 	snap.Segments, snap.Interfaces, snap.WANIPs, snap.ServerTuns = n.readInterfaces(ctx)
+	sort.Slice(snap.Interfaces, func(i, j int) bool { return snap.Interfaces[i].ID < snap.Interfaces[j].ID })
 	snap.RouterIPs = collectLocalIPv4s()
 
 	if len(snap.Segments) == 0 {

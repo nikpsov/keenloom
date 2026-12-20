@@ -182,14 +182,17 @@ func EvaluateHost(cfg Config, snap RouterSnapshot, lc *ListCache, rawHost string
 
 	res.Target = TargetDirect
 	res.TargetLabel = "Напрямую (WAN)"
-	res.BypassKernel = true
-	res.Explanation = "Ни одно правило не совпало — трафик идёт напрямую в обход sing-box на полной скорости роутера (HWNAT)."
+	res.BypassKernel = !cfg.Settings.FullSNI
+	res.Explanation = "Подходящих правил нет. Трафик идёт напрямую."
 	return res
 }
 
 func scopeMatchesDevice(sc RuleScope, dev *DeviceInfo) bool {
-	if sc.Kind == "" || sc.Kind == "all" || dev == nil {
+	if sc.Kind == "" || sc.Kind == "all" {
 		return true
+	}
+	if dev == nil {
+		return false
 	}
 	switch sc.Kind {
 	case "devices":

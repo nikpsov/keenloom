@@ -479,7 +479,11 @@ func ApplyNetfilterHookComplete(hookPath, lockFile string, rules []ServerFirewal
 	if hookPath == DefaultNetfilterHook {
 		_ = os.Remove(legacyNetfilterHook)
 	}
-	script := RenderNetfilterHookComplete(rules, hubRules, routingPlan, lockFile)
+	prepared, err := prepareRestoreFiles(routingPlan, "/var/run/keenloom/routing")
+	if err != nil {
+		return fmt.Errorf("подготовка наборов IP: %w", err)
+	}
+	script := RenderNetfilterHookComplete(rules, hubRules, prepared, lockFile)
 	if err := config.WriteFileAtomicIfChanged(hookPath, []byte(script), 0o755); err != nil {
 		return err
 	}

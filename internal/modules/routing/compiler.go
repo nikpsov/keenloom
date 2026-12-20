@@ -815,6 +815,16 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 	}
 
 	// Служебные запросы не должны попадать в конечный direct.
+	if ref := cfg.Settings.UpdateViaConnectionID; ref != "" {
+		if !strings.Contains(ref, ":") {
+			ref = "conn:" + ref
+		}
+		updateTag = targetToTag[ref]
+		if updateTag == "" || updateTag == TargetBlock || updateTag == TargetDirect {
+			updateTag = ""
+			plan.Warnings = append(plan.Warnings, "Выход для обновлений недоступен. Выберите другой в настройках маршрутизации.")
+		}
+	}
 	updateRule := map[string]any{"inbound": []string{"mixed-in"}, "action": "reject"}
 	if updateTag != "" {
 		delete(updateRule, "action")

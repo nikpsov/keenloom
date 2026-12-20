@@ -410,6 +410,7 @@ test('Маршрутизация: вкладки, модалки, диагнос
 		await page.getByRole('tab', { name: 'Настройки' }).click();
 		await checkWidth(page);
 		await page.locator('summary').filter({hasText: 'Обновление подписок'}).click();
+		await page.locator('#routingUpdates').selectOption('conn:c1');
 		await page.locator('#routingInterval').selectOption({label: 'Каждые 6 часов'});
 		await expect(page.getByRole('button',{name: 'Сохранить настройки'})).toBeVisible();
 		await page.getByRole('tab', {name: /Правила/}).click();
@@ -424,6 +425,7 @@ test('Маршрутизация: вкладки, модалки, диагнос
 		await page.keyboard.press('Escape');
 		await page.getByRole('tab', {name:'Настройки'}).click();
 		await page.locator('summary').filter({hasText: 'Обновление подписок'}).click();
+		await expect(page.locator('#routingUpdates')).toHaveValue('conn:c1');
 		await expect(page.locator('#routingInterval option:checked')).toHaveText('Каждые 6 часов');
 		await page.locator('summary').filter({hasText: 'Диагностика'}).click();
 		await page.getByRole('button', { name: 'Активные соединения' }).click();
