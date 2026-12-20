@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -280,20 +281,13 @@ func (n *NDMSReader) readInterfaces(ctx context.Context) ([]SegmentInfo, []Inter
 		desc, _ := item["description"].(string)
 		addrStr, _ := item["address"].(string)
 		maskStr, _ := item["mask"].(string)
-		sysName, _ := item["interface-name"].(string)
-		if sysName == "" {
-			sysName, _ = item["system-name"].(string)
-		}
 		conn, _ := item["connected"].(string)
 		state, _ := item["state"].(string)
 		isUp := conn == "yes" || state == "up"
 
 		// LAN-сегменты (Bridge0, Bridge1, ...)
 		if strings.HasPrefix(id, "Bridge") || strings.EqualFold(typ, "Bridge") {
-			kname := sysName
-			if kname == "" {
-				kname = "br" + strings.TrimPrefix(id, "Bridge")
-			}
+			kname := resolveKernelIfaceName(id, item)
 			cidr := ipMaskToCIDR(addrStr, maskStr)
 			segments = append(segments, SegmentInfo{
 				ID:          id,
@@ -307,7 +301,7 @@ func (n *NDMSReader) readInterfaces(ctx context.Context) ([]SegmentInfo, []Inter
 
 		// Серверные туннели Keenloom (kl-ts // ...)
 		if strings.HasPrefix(id, "OpkgTun") && strings.HasPrefix(strings.TrimSpace(desc), "kl-ts //") {
-			serverTuns = append(serverTuns, strings.ToLower(id))
+			serverTuns = append(serverTuns, resolveKernelIfaceName(id, item))
 			continue
 		}
 
@@ -327,10 +321,7 @@ func (n *NDMSReader) readInterfaces(ctx context.Context) ([]SegmentInfo, []Inter
 		if !isVPN && !global && !defaultGW {
 			continue
 		}
-		kname := sysName
-		if kname == "" {
-			kname = strings.ToLower(id)
-		}
+		kname := resolveKernelIfaceName(id, item)
 		if kname == "" || seenKernel[kname] {
 			continue
 		}
@@ -436,4 +427,72 @@ func ipMaskToCIDR(addrStr, maskStr string) string {
 		return ""
 	}
 	return (&net.IPNet{IP: ip.Mask(mask), Mask: mask}).String()
+}
+
+// resolveKernelIfaceName возвращает реальное Linux netdev-имя интерфейса Keenetic
+// ("br0" для "Bridge0", "nwg0" для "Wireguard0", "opkgtun10" для "OpkgTun10").
+// В RCI /show/interface/ поле "system-name" содержит Linux-имя, тогда как
+// "interface-name" на KeeneticOS 5.x обычно возвращает NDMS-имя ("Bridge0", "Wireguard0").
+func resolveKernelIfaceName(ndmsID string, item map[string]any) string {
+	ndmsID = strings.TrimSpace(ndmsID)
+	canonical := canonicalRoutingKernelName(ndmsID)
+
+	var candidates []string
+	addCand := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" || strings.Contains(v, "/") {
+			return
+		}
+		for _, ex := range candidates {
+			if ex == v {
+				return
+			}
+		}
+		candidates = append(candidates, v)
+	}
+
+	if item != nil {
+		// 1. Сначала всегда проверяем system-name (настоящее имя netdev в Linux)
+		if v, _ := item["system-name"].(string); strings.TrimSpace(v) != "" {
+			addCand(v)
+		}
+		// 2. interface-name берём только если оно не дублирует NDMS-имя с заглавными буквами
+		if v, _ := item["interface-name"].(string); strings.TrimSpace(v) != "" {
+			tv := strings.TrimSpace(v)
+			if tv != ndmsID || tv == strings.ToLower(tv) {
+				addCand(tv)
+			}
+		}
+	}
+	if canonical != "" {
+		addCand(canonical)
+	}
+
+	// На Linux предпочитаем первого кандидата, который реально существует в /sys/class/net/
+	if runtime.GOOS == "linux" {
+		for _, c := range candidates {
+			if _, err := os.Stat("/sys/class/net/" + c); err == nil {
+				return c
+			}
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return canonical
+}
+
+func canonicalRoutingKernelName(ndmsID string) string {
+	switch {
+	case strings.HasPrefix(ndmsID, "Bridge"):
+		return "br" + strings.TrimPrefix(ndmsID, "Bridge")
+	case strings.HasPrefix(ndmsID, "Wireguard"):
+		return "nwg" + strings.TrimPrefix(ndmsID, "Wireguard")
+	case strings.HasPrefix(ndmsID, "OpkgTun"):
+		return "opkgtun" + strings.TrimPrefix(ndmsID, "OpkgTun")
+	case strings.Contains(ndmsID, "/"):
+		return ""
+	default:
+		return strings.ToLower(ndmsID)
+	}
 }

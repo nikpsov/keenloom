@@ -230,12 +230,6 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			hasWG = true
 			dnsTag := addL3DNS(tag)
 			ob["domain_resolver"] = dnsTag
-			// Для пиров с доменным адресом используем bootstrap-dns, чтобы не было deadlock на FakeIP
-			ob["lx"] = map[string]any{
-				"wg": map[string]any{
-					"buffers": map[string]any{"read_datagram_count": 32},
-				},
-			}
 			endpoints = append(endpoints, ob)
 		} else {
 			if c.Server != "" && net.ParseIP(c.Server) == nil {
@@ -245,7 +239,6 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		}
 		targetToTag["conn:"+c.ID] = tag
 	}
-	_ = hasWG
 
 	// Подписки
 	for _, sub := range cfg.Subscriptions {
@@ -273,6 +266,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 				}
 			}
 			if typ == "wireguard" {
+				hasWG = true
 				dnsTag := addL3DNS(srvTag)
 				ob["domain_resolver"] = dnsTag
 				endpoints = append(endpoints, ob)
@@ -432,10 +426,12 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 
 	// Множества для плана фаервола
 	bypassSrcMACs := map[string]bool{}
+	bypassSrcIPs := map[string]bool{}
 	bypassPolicyMarks := map[uint32]bool{}
 	bypassDstCIDRs := map[string]bool{}
 	routeDstCIDRs := map[string]bool{}
 	fullSrcMACs := map[string]bool{}
+	fullSrcIPs := map[string]bool{}
 	fullPolicyMarks := map[uint32]bool{}
 	fullAll := false
 	seenAnyNonDirectCapture := false
@@ -557,12 +553,21 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			switch r.Scope.Kind {
 			case "devices":
 				for _, m := range r.Scope.DeviceMACs {
-					bypassSrcMACs[normalizeMAC(m)] = true
+					nm := normalizeMAC(m)
+					bypassSrcMACs[nm] = true
+					if d, ok := devByMAC[nm]; ok && d.IP != "" {
+						bypassSrcIPs[d.IP] = true
+					}
 				}
 			case "policies":
 				for _, pid := range r.Scope.PolicyIDs {
 					if p, ok := polByID[pid]; ok && p.Mark != 0 {
 						bypassPolicyMarks[p.Mark] = true
+					}
+					for _, d := range devsByPolicy[pid] {
+						if d.IP != "" {
+							bypassSrcIPs[d.IP] = true
+						}
 					}
 				}
 			}
@@ -709,12 +714,21 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 				fullAll = true
 			case "devices":
 				for _, m := range r.Scope.DeviceMACs {
-					fullSrcMACs[normalizeMAC(m)] = true
+					nm := normalizeMAC(m)
+					fullSrcMACs[nm] = true
+					if d, ok := devByMAC[nm]; ok && d.IP != "" {
+						fullSrcIPs[d.IP] = true
+					}
 				}
 			case "policies":
 				for _, pid := range r.Scope.PolicyIDs {
 					if p, ok := polByID[pid]; ok && p.Mark != 0 {
 						fullPolicyMarks[p.Mark] = true
+					}
+					for _, d := range devsByPolicy[pid] {
+						if d.IP != "" {
+							fullSrcIPs[d.IP] = true
+						}
 					}
 				}
 			case "segments":
@@ -724,77 +738,84 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			seenAnyNonDirectCapture = true
 		}
 
-		// --- Генерация DNS-правил ---
-		makeDNSRule := func(extra map[string]any) map[string]any {
-			m := cloneMap(extra)
-			var rs []string
-			if scopeRSTag != "" {
-				rs = append(rs, scopeRSTag)
-			}
-			if existing, ok := m["rule_set"].([]string); ok {
-				rs = append(rs, existing...)
-			}
-			if len(rs) > 0 {
-				if scopeRSTag != "" && len(domRSTags) > 0 {
-					// Для пересечения (Scope AND Domains) используем logical AND!
-					delete(m, "rule_set")
-					return map[string]any{
-						"type": "logical",
-						"mode": "and",
-						"rules": []any{
-							map[string]any{"rule_set": []string{scopeRSTag}},
-							map[string]any{"rule_set": domRSTags},
-						},
-						"action": m["action"],
-						"server": m["server"],
-					}
+		// --- Генерация DNS-правил (строго по схеме sing-box 1.14) ---
+		// Важно:
+		// 1) У LogicalDNSRule нет верхнеуровневого поля query_type — оно должно лежать внутри sub-rules.
+		// 2) Каждое правило обязано иметь хотя бы одно условие (иначе sing-box check вернёт "missing conditions").
+		// 3) fakeip-сервер принимает только A/AAAA, поэтому всегда ограничиваем его query_type: ["A"].
+		makeDNSRule := func(queryTypes []string, actionFields map[string]any) map[string]any {
+			if scopeRSTag != "" && len(domRSTags) > 0 {
+				sub := []any{
+					map[string]any{"rule_set": []string{scopeRSTag}},
+					map[string]any{"rule_set": domRSTags},
 				}
-				m["rule_set"] = rs
+				if len(queryTypes) > 0 {
+					sub = append(sub, map[string]any{"query_type": queryTypes})
+				}
+				m := map[string]any{
+					"type":  "logical",
+					"mode":  "and",
+					"rules": sub,
+				}
+				for k, v := range actionFields {
+					m[k] = v
+				}
+				return m
+			}
+			m := map[string]any{}
+			hasCond := false
+			if scopeRSTag != "" {
+				m["rule_set"] = []string{scopeRSTag}
+				hasCond = true
+			} else if len(domRSTags) > 0 {
+				m["rule_set"] = domRSTags
+				hasCond = true
+			}
+			if len(queryTypes) > 0 {
+				m["query_type"] = queryTypes
+				hasCond = true
+			}
+			if !hasCond {
+				// Глобальное правило «Все устройства · Весь трафик»: привязываем к dns-in,
+				// чтобы условие было валидным в sing-box и не затрагивало внутренние резолвы ядра.
+				m["inbound"] = []string{"dns-in"}
+			}
+			for k, v := range actionFields {
+				m[k] = v
 			}
 			return m
 		}
 
 		if r.Match.Kind == "all" || len(domRSTags) > 0 {
-			baseMatch := map[string]any{}
-			if len(domRSTags) > 0 {
-				baseMatch["rule_set"] = domRSTags
-			}
 			switch {
 			case isDirect:
 				// Домены «Напрямую» идут на router-dns (реальный IP -> 0% через sing-box!)
-				dr := makeDNSRule(baseMatch)
-				dr["server"] = "router-dns"
-				delete(dr, "action")
-				dnsRules = append(dnsRules, dr)
+				dnsRules = append(dnsRules, makeDNSRule(nil, map[string]any{
+					"server": "router-dns",
+				}))
 			case isBlock:
-				dr := makeDNSRule(baseMatch)
-				dr["action"] = "reject"
-				delete(dr, "server")
-				dnsRules = append(dnsRules, dr)
+				dnsRules = append(dnsRules, makeDNSRule(nil, map[string]any{
+					"action": "reject",
+				}))
 			default:
 				// 1) Подавляем HTTPS RR (ECH / ipv4hint) для маршрутизируемых доменов
-				httpsRule := makeDNSRule(baseMatch)
-				httpsRule["query_type"] = []string{"HTTPS"}
-				httpsRule["action"] = "reject"
-				delete(httpsRule, "server")
-				dnsRules = append(dnsRules, httpsRule)
+				dnsRules = append(dnsRules, makeDNSRule([]string{"HTTPS"}, map[string]any{
+					"action": "reject",
+				}))
 
 				// 2) IPv4-first: DropAAAA (пустой ответ AAAA для предотвращения утечки IPv6)
 				if cfg.Settings.DropAAAAEnabled() {
-					aaaaRule := makeDNSRule(baseMatch)
-					aaaaRule["query_type"] = []string{"AAAA"}
-					aaaaRule["action"] = "predefined"
-					aaaaRule["rcode"] = "NOERROR"
-					delete(aaaaRule, "server")
-					dnsRules = append(dnsRules, aaaaRule)
+					dnsRules = append(dnsRules, makeDNSRule([]string{"AAAA"}, map[string]any{
+						"action": "predefined",
+						"rcode":  "NOERROR",
+					}))
 				}
 
-				// 3) Выдаём FakeIP с коротким TTL 60s (чтобы клиенты не кэшировали FakeIP на часы)
-				fakeRule := makeDNSRule(baseMatch)
-				fakeRule["server"] = "fakeip"
-				fakeRule["rewrite_ttl"] = 60
-				delete(fakeRule, "action")
-				dnsRules = append(dnsRules, fakeRule)
+				// 3) Выдаём FakeIP с коротким TTL 60s только для A-запросов (TXT/SRV/MX идут в router-dns)
+				dnsRules = append(dnsRules, makeDNSRule([]string{"A"}, map[string]any{
+					"server":      "fakeip",
+					"rewrite_ttl": 60,
+				}))
 			}
 		}
 
@@ -812,6 +833,9 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			rr["rule_set"] = []string{scopeRSTag}
 		} else if len(allMatchRS) > 0 {
 			rr["rule_set"] = allMatchRS
+		} else {
+			// Глобальное правило «Все устройства · Весь трафик»: обязательное условие для sing-box 1.14
+			rr["inbound"] = captureInbounds
 		}
 
 		if isBlock {
@@ -890,6 +914,14 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 	if len(endpoints) > 0 {
 		sbCfg["endpoints"] = endpoints
 	}
+	if hasWG {
+		// В sing-box-lx блок lx — корневой ключ конфига (снижает буфер WG с 8 до 2 МиБ на роутере).
+		sbCfg["lx"] = map[string]any{
+			"wg": map[string]any{
+				"buffers": map[string]any{"read_datagram_count": 32},
+			},
+		}
+	}
 
 	plan.SingBoxConfig = sbCfg
 	plan.Firewall = netctrl.RoutingFirewallPlan{
@@ -899,6 +931,7 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		TProxyPort:        tproxyPort,
 		RedirBasePort:     redirBase,
 		RedirCount:        redirCount,
+		ClashPort:         clashPort,
 		FakeIPRange:       cfg.Settings.FakeIPRange,
 		TProxyMark:        RoutingTProxyMark,
 		TProxyMask:        RoutingTProxyMask,
@@ -912,11 +945,13 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 		WANIPs:            in.Snapshot.WANIPs,
 		ExcludeServerIPs:  mapKeysSorted(excludeServerIPs),
 		BypassSrcMACs:     mapKeysSorted(bypassSrcMACs),
+		BypassSrcIPs:      mapKeysSorted(bypassSrcIPs),
 		BypassPolicyMarks: mapUintKeysSorted(bypassPolicyMarks),
 		BypassDstCIDRs:    mapKeysSorted(bypassDstCIDRs),
 		RouteDstCIDRs:     mapKeysSorted(routeDstCIDRs),
 		FullAll:           fullAll,
 		FullSrcMACs:       mapKeysSorted(fullSrcMACs),
+		FullSrcIPs:        mapKeysSorted(fullSrcIPs),
 		FullPolicyMarks:   mapUintKeysSorted(fullPolicyMarks),
 		ExitRoutes:        exitRoutes,
 	}

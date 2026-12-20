@@ -177,17 +177,14 @@ func RenderNetfilterHookComplete(rules []ServerFirewallRule, hubRules []HubFirew
 
 	b.WriteString("flush_tag_chain() {\n")
 	b.WriteString("    tbl=\"$1\"; chain=\"$2\"; tag=\"$3\"\n")
-	b.WriteString("    ipt -t \"$tbl\" -S \"$chain\" 2>/dev/null | grep -F -- \"--comment $tag\" | while IFS= read -r rule; do\n")
+	b.WriteString("    ipt -t \"$tbl\" -S \"$chain\" 2>/dev/null | grep -E -- \"--comment \\\"?${tag}\\\"?( |\\$)\" | while IFS= read -r rule; do\n")
 	b.WriteString("        del=\"${rule#-A }\"\n")
-	b.WriteString("        # shellcheck disable=SC2086\n")
-	b.WriteString("        ipt -t \"$tbl\" -D $del || true\n")
+	b.WriteString("        eval \"ipt -t \\\"$tbl\\\" -D $del\" || true\n")
 	b.WriteString("    done\n")
 	b.WriteString("}\n\n")
 
 	b.WriteString("apply_all() {\n")
-	if len(rules) == 0 && len(hubRules) == 0 && routingPlan == nil {
-		b.WriteString("    return 0\n")
-	} else if len(rules) > 0 || len(hubRules) > 0 {
+	if len(rules) > 0 || len(hubRules) > 0 {
 		b.WriteString("    echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true\n")
 		b.WriteString("    if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
 		for _, r := range rules {
@@ -300,9 +297,7 @@ func RenderNetfilterHookComplete(rules []ServerFirewallRule, hubRules []HubFirew
 		}
 		b.WriteString("    fi\n")
 	}
-	if routingPlan != nil {
-		appendRoutingHookSection(&b, routingPlan)
-	}
+	appendRoutingHookSection(&b, routingPlan)
 	b.WriteString("}\n\n")
 
 	fmt.Fprintf(&b, "if command -v flock >/dev/null 2>&1; then\n")
@@ -536,6 +531,7 @@ done
 for setname in KL_DENY_MAC KL_BYPASS_NET KL_ROUTE_NET; do
     ipset destroy "$setname" 2>/dev/null || true
 done
+ip -4 rule del fwmark 0x20000000/0x20000000 lookup 118 2>/dev/null || true
 ip -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true
 ip -4 route flush table 118 2>/dev/null || true
 for tbl in 120 121 122 123 124 125 126 127 128 129 130 131; do

@@ -3,6 +3,8 @@ package routing
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,7 +54,9 @@ type Manager struct {
 	conflicts      []string
 	startedAt      *time.Time
 	lastSnap       RouterSnapshot
-	lastPlanHash   string
+	lastFWHash     string
+	dnsActive      bool
+	firewallActive bool
 	bgCancel       context.CancelFunc
 }
 
@@ -230,6 +234,10 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("write sing-box config: %w", err)
 	}
 
+	dnsActive := runtime.GOOS != "linux"
+	fwActive := runtime.GOOS != "linux"
+	fwHash := hashFirewallPlan(plan.Firewall)
+
 	// Перезапускаем ядро и дожидаемся готовности слушателя
 	m.stopProcessLocked()
 	if runtime.GOOS == "linux" {
@@ -250,6 +258,12 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 				return fmt.Errorf("применение правил фаервола: %w", err)
 			}
 		}
+		dnsActive, fwActive = netctrl.CheckRoutingFirewallActive()
+		m.ringLog.Append(fmt.Sprintf("firewall applied (lan=%v, mode=%s, dns=%v, tcp=%v, fullAll=%v, fullIPs=%d, fullMACs=%d)",
+			plan.Firewall.LANIfaces, detectCaptureMode(), dnsActive, fwActive, plan.Firewall.FullAll, len(plan.Firewall.FullSrcIPs), len(plan.Firewall.FullSrcMACs)))
+		if !dnsActive || !fwActive {
+			plan.Warnings = append(plan.Warnings, "Правила перехвата iptables не обнаружены в nat PREROUTING — проверьте доступность iptables и журнал маршрутизации.")
+		}
 	}
 
 	now := time.Now()
@@ -258,6 +272,9 @@ func (m *Manager) applyLocked(ctx context.Context, cfg Config) error {
 	m.activeCore = coreID
 	m.activeCoreVer = coreVer
 	m.captureMode = detectCaptureMode()
+	m.dnsActive = dnsActive
+	m.firewallActive = fwActive
+	m.lastFWHash = fwHash
 	m.lastError = ""
 	m.warnings = plan.Warnings
 	m.conflicts = conflicts
@@ -409,8 +426,28 @@ func (m *Manager) syncDevicesHot(ctx context.Context) {
 		}
 	}
 
+	// Если изменились IP устройств/политик/WAN в плане фаервола, обновляем 85-keenloom.sh без рестарта ядра
+	newFWHash := hashFirewallPlan(plan.Firewall)
+	m.stateMu.RLock()
+	prevFWHash := m.lastFWHash
+	m.stateMu.RUnlock()
+
+	dnsActive := runtime.GOOS != "linux"
+	fwActive := runtime.GOOS != "linux"
+	if runtime.GOOS == "linux" {
+		if newFWHash != prevFWHash && m.pctx.Firewall != nil {
+			if err := m.pctx.Firewall.SetRoutingPlan(&plan.Firewall); err == nil {
+				prevFWHash = newFWHash
+			}
+		}
+		dnsActive, fwActive = netctrl.CheckRoutingFirewallActive()
+	}
+
 	m.stateMu.Lock()
 	m.lastSnap = snap
+	m.lastFWHash = prevFWHash
+	m.dnsActive = dnsActive
+	m.firewallActive = fwActive
 	m.stateMu.Unlock()
 }
 
@@ -776,8 +813,8 @@ func (m *Manager) Status() RuntimeStatus {
 		RecommendedCore: recCore,
 		RouterMemMB:     memMB,
 		PID:             m.pid,
-		DNSActive:       m.state == "running",
-		FirewallActive:  m.state == "running",
+		DNSActive:       m.state == "running" && m.dnsActive,
+		FirewallActive:  m.state == "running" && m.firewallActive,
 		Conflicts:       append([]string(nil), m.conflicts...),
 		Warnings:        append([]string(nil), m.warnings...),
 		LastError:       m.lastError,
@@ -894,6 +931,8 @@ func (m *Manager) setStateLocked(state, lastErr string, warnings []string) {
 	m.warnings = warnings
 	if state != "running" {
 		m.startedAt = nil
+		m.dnsActive = false
+		m.firewallActive = false
 	}
 	m.stateMu.Unlock()
 }
@@ -1001,4 +1040,10 @@ func waitCoreReady(ctx context.Context, clashPort int, timeout time.Duration) er
 		time.Sleep(150 * time.Millisecond)
 	}
 	return fmt.Errorf("ядро не ответило на Clash API (порт %d) за %s", clashPort, timeout)
+}
+
+func hashFirewallPlan(p netctrl.RoutingFirewallPlan) string {
+	raw, _ := json.Marshal(p)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }

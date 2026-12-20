@@ -29,7 +29,7 @@ func TestRenderNetfilterHookAllWithHub(t *testing.T) {
 
 	script := RenderNetfilterHookAll(srvRules, hubRules, "")
 	checks := []string{
-		`grep -F -- "--comment $tag"`,
+		`grep -E -- "--comment \"?${tag}\"?( |\$)"`,
 		"ensure_top_rule filter INPUT -p udp --dport 56000 -m comment --comment KEENLOOM_srv1 -j ACCEPT",
 		"ensure_top_rule filter INPUT -p udp --dport 51820 -m comment --comment KEENLOOM_HUB_hub_wg -j ACCEPT",
 		"ensure_top_rule filter INPUT -i nwg5 -p tcp --dport 9443 -m comment --comment KEENLOOM_HUB_hub_wg -j ACCEPT",

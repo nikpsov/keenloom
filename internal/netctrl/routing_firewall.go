@@ -27,6 +27,7 @@ type RoutingFirewallPlan struct {
 	TProxyPort        int
 	RedirBasePort     int
 	RedirCount        int
+	ClashPort         int
 	FakeIPRange       string
 	TProxyMark        uint32
 	TProxyMask        uint32
@@ -40,11 +41,13 @@ type RoutingFirewallPlan struct {
 	WANIPs            []string
 	ExcludeServerIPs  []string
 	BypassSrcMACs     []string
+	BypassSrcIPs      []string
 	BypassPolicyMarks []uint32
 	BypassDstCIDRs    []string
 	RouteDstCIDRs     []string
 	FullAll           bool
 	FullSrcMACs       []string
+	FullSrcIPs        []string
 	FullPolicyMarks   []uint32
 	ExitRoutes        []RoutingExitRoute
 }
@@ -83,19 +86,34 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("        ipt -t \"$t\" -F \"$sub\" || true\n")
 	b.WriteString("        ipt -t \"$t\" -X \"$sub\" || true\n")
 	b.WriteString("    done\n")
+	b.WriteString("    IP_BIN=\"/opt/sbin/ip\"\n")
+	b.WriteString("    [ -x \"$IP_BIN\" ] || IP_BIN=\"ip\"\n")
+	b.WriteString("    \"$IP_BIN\" -4 rule del fwmark 0x20000000/0x20000000 lookup 118 2>/dev/null || true\n")
+	b.WriteString("    \"$IP_BIN\" -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true\n")
+	b.WriteString("    \"$IP_BIN\" -4 route flush table 118 2>/dev/null || true\n")
 	b.WriteString("}\n\n")
 
 	if rp == nil || !rp.Enabled || len(rp.LANIfaces) == 0 || rp.RedirBasePort <= 0 {
-		b.WriteString("kl_route_cleanup\n")
+		b.WriteString("if ipt -t nat -L KL_ROUTE_DNS -n >/dev/null 2>&1 || ipt -t nat -L KL_ROUTE_TCP -n >/dev/null 2>&1 || ipt -t mangle -L KL_ROUTE_UDP -n >/dev/null 2>&1; then\n")
+		b.WriteString("    kl_route_cleanup\n")
+		b.WriteString("fi\n")
 		return
 	}
 
-	portHex := fmt.Sprintf("%04X", rp.RedirBasePort)
-	b.WriteString("# Проверяем живость ядра по /proc/net/tcp (state 0A = LISTEN): при сбое снимаем перехват (fail-open для LAN).\n")
-	fmt.Fprintf(b, "if ! grep -qi ':%s 00000000:0000 0A' /proc/net/tcp 2>/dev/null && ! grep -qi ':%s 00000000000000000000000000000000:0000 0A' /proc/net/tcp6 2>/dev/null; then\n", portHex, portHex)
+	portPattern := fmt.Sprintf("%04X", rp.RedirBasePort)
+	if rp.ClashPort > 0 && rp.ClashPort != rp.RedirBasePort {
+		portPattern = fmt.Sprintf("(%04X|%04X)", rp.RedirBasePort, rp.ClashPort)
+	}
+	b.WriteString("# Проверяем живость ядра по /proc/net/tcp[6] (state 0A = LISTEN): при сбое снимаем перехват (fail-open для LAN).\n")
+	fmt.Fprintf(b, "if ! grep -qiE ':%s (00000000|00000000000000000000000000000000):0000 0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then\n", portPattern)
 	b.WriteString("    kl_route_cleanup\n")
 	b.WriteString("    return 0\n")
 	b.WriteString("fi\n\n")
+
+	// Используем Entware iproute2 (/opt/sbin/ip), т.к. прошивочный BusyBox /sbin/ip может не поддерживать fwmark/mask
+	b.WriteString("IP_BIN=\"/opt/sbin/ip\"\n")
+	b.WriteString("[ -x \"$IP_BIN\" ] || IP_BIN=\"ip\"\n")
+	b.WriteString("\"$IP_BIN\" -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true\n\n")
 
 	// Загружаем модули ядра (TPROXY опционален — при отсутствии авто-фоллбэк на Redirect + UDP/443 REJECT)
 	b.WriteString("kl_load_mod xt_mac || true\n")
@@ -118,9 +136,10 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 
 	// Настройка ip rule / table для UDP TPROXY (prio < 100, выше системного правила Keenetic 104)
 	fmt.Fprintf(b, "if [ \"$HAS_TPROXY\" = \"1\" ]; then\n")
-	fmt.Fprintf(b, "    ip -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable)
-	fmt.Fprintf(b, "    ip -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable, rp.TProxyPriority)
-	fmt.Fprintf(b, "    ip -4 route replace local 0.0.0.0/0 dev lo table %d 2>/dev/null || true\n", rp.TProxyTable)
+	fmt.Fprintf(b, "    \"$IP_BIN\" -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyTable)
+	fmt.Fprintf(b, "    \"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || \"$IP_BIN\" -4 rule add fwmark 0x%x lookup %d pref %d 2>/dev/null || true\n",
+		rp.TProxyMark, rp.TProxyMask, rp.TProxyTable, rp.TProxyPriority, rp.TProxyMark, rp.TProxyTable, rp.TProxyPriority)
+	fmt.Fprintf(b, "    \"$IP_BIN\" -4 route replace local 0.0.0.0/0 dev lo table %d 2>/dev/null || true\n", rp.TProxyTable)
 	b.WriteString("fi\n")
 
 	// Выделенные таблицы маршрутизации для L3-выходов (OpkgTun / WireguardN / интерфейсы Keenetic)
@@ -128,9 +147,10 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 		if er.KernelIface == "" || er.Table <= 0 {
 			continue
 		}
-		fmt.Fprintf(b, "ip -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", er.Mark, er.Mask, er.Table)
-		fmt.Fprintf(b, "ip -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || true\n", er.Mark, er.Mask, er.Table, er.Priority)
-		fmt.Fprintf(b, "ip -4 route replace default dev %s table %d 2>/dev/null || true\n", er.KernelIface, er.Table)
+		fmt.Fprintf(b, "\"$IP_BIN\" -4 rule del fwmark 0x%x/0x%x lookup %d 2>/dev/null || true\n", er.Mark, er.Mask, er.Table)
+		fmt.Fprintf(b, "\"$IP_BIN\" -4 rule add fwmark 0x%x/0x%x lookup %d pref %d 2>/dev/null || \"$IP_BIN\" -4 rule add fwmark 0x%x lookup %d pref %d 2>/dev/null || true\n",
+			er.Mark, er.Mask, er.Table, er.Priority, er.Mark, er.Table, er.Priority)
+		fmt.Fprintf(b, "\"$IP_BIN\" -4 route replace default dev %s table %d 2>/dev/null || true\n", er.KernelIface, er.Table)
 	}
 	b.WriteString("\n")
 
@@ -243,6 +263,10 @@ func writeSrcBypasses(b *bytes.Buffer, tbl, chain string, rp *RoutingFirewallPla
 		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -m set --match-set KL_DENY_MAC src -j RETURN || true\n", tbl, chain)
 	}
 	// Kernel Bypass Promotion: устройства/политики с верхним правилом «Весь трафик → Напрямую»
+	// Матчим и по -s IP/32 (работает на 100% ядер без xt_mac.ko), и по MAC.
+	for _, ip := range rp.BypassSrcIPs {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -s %s/32 -j RETURN || true\n", tbl, chain, ip)
+	}
 	for _, mac := range rp.BypassSrcMACs {
 		fmt.Fprintf(b, "        ipt -t %s -A %s -m mac --mac-source %s -j RETURN || true\n", tbl, chain, mac)
 	}
@@ -300,6 +324,10 @@ func writeCaptureTargets(b *bytes.Buffer, tbl, chain, proto string, rp *RoutingF
 		fmt.Fprintf(b, "        [ \"$HAS_IPSET\" = \"1\" ] && ipt -t %s -A %s -p %s -m set --match-set KL_ROUTE_NET dst %s || true\n", tbl, chain, proto, action)
 	}
 	// 4) Конкретные устройства / политики в режиме «Весь трафик → VPN»
+	// Матчим и по -s IP/32 (не зависит от xt_mac.ko!), и по MAC / connmark.
+	for _, ip := range rp.FullSrcIPs {
+		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -s %s/32 %s || true\n", tbl, chain, proto, ip, action)
+	}
 	for _, mac := range rp.FullSrcMACs {
 		fmt.Fprintf(b, "        ipt -t %s -A %s -p %s -m mac --mac-source %s %s || true\n", tbl, chain, proto, mac, action)
 	}
@@ -317,7 +345,10 @@ func appendRoutingIPv6Guard(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	if !rp.FullAll && len(rp.FullSrcMACs) == 0 && len(rp.FullPolicyMarks) == 0 {
 		return
 	}
-	portHex := fmt.Sprintf("%04X", rp.RedirBasePort)
+	portPattern := fmt.Sprintf("%04X", rp.RedirBasePort)
+	if rp.ClashPort > 0 && rp.ClashPort != rp.RedirBasePort {
+		portPattern = fmt.Sprintf("(%04X|%04X)", rp.RedirBasePort, rp.ClashPort)
+	}
 	b.WriteString("if [ \"$type\" = \"ip6tables\" ]; then\n")
 	b.WriteString("    IPT6=\"/opt/sbin/ip6tables\"\n")
 	b.WriteString("    [ -x \"$IPT6\" ] || IPT6=\"ip6tables\"\n")
@@ -327,7 +358,7 @@ func appendRoutingIPv6Guard(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("        \"$IPT6\" -F KL_ROUTE_V6BLK 2>/dev/null || true\n")
 	b.WriteString("        \"$IPT6\" -X KL_ROUTE_V6BLK 2>/dev/null || true\n")
 	b.WriteString("    }\n")
-	fmt.Fprintf(b, "    if ! grep -qi ':%s 00000000:0000 0A' /proc/net/tcp 2>/dev/null && ! grep -qi ':%s 00000000000000000000000000000000:0000 0A' /proc/net/tcp6 2>/dev/null; then\n", portHex, portHex)
+	fmt.Fprintf(b, "    if ! grep -qiE ':%s (00000000|00000000000000000000000000000000):0000 0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then\n", portPattern)
 	b.WriteString("        kl_v6_cleanup\n")
 	b.WriteString("        exit 0\n")
 	b.WriteString("    fi\n")
@@ -391,4 +422,21 @@ func DetectForeignRoutingChains() []string {
 		}
 	}
 	return found
+}
+
+// CheckRoutingFirewallActive проверяет реальное наличие активных прыжков KL_ROUTE_DNS и KL_ROUTE_TCP в nat PREROUTING.
+func CheckRoutingFirewallActive() (dnsActive bool, tcpActive bool) {
+	if runtime.GOOS != "linux" {
+		return true, true
+	}
+	iptBin := "/opt/sbin/iptables"
+	if _, err := exec.LookPath(iptBin); err != nil {
+		iptBin = "iptables"
+	}
+	out, err := exec.Command(iptBin, "-t", "nat", "-S", "PREROUTING").Output()
+	if err != nil {
+		return false, false
+	}
+	text := string(out)
+	return strings.Contains(text, "-j KL_ROUTE_DNS"), strings.Contains(text, "-j KL_ROUTE_TCP")
 }

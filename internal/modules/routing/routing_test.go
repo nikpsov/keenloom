@@ -338,3 +338,197 @@ func TestStoreAtomicPersistence(t *testing.T) {
 		t.Fatalf("reloaded config mismatch: %#v", got)
 	}
 }
+
+func TestResolveKernelIfaceName(t *testing.T) {
+	cases := []struct {
+		name   string
+		ndmsID string
+		item   map[string]any
+		want   string
+	}{
+		{
+			name:   "Bridge0 prefers system-name over interface-name",
+			ndmsID: "Bridge0",
+			item:   map[string]any{"interface-name": "Bridge0", "system-name": "br0"},
+			want:   "br0",
+		},
+		{
+			name:   "Bridge0 fallback without system-name",
+			ndmsID: "Bridge0",
+			item:   map[string]any{"interface-name": "Bridge0"},
+			want:   "br0",
+		},
+		{
+			name:   "Wireguard5 prefers system-name over interface-name",
+			ndmsID: "Wireguard5",
+			item:   map[string]any{"interface-name": "Wireguard5", "system-name": "nwg5"},
+			want:   "nwg5",
+		},
+		{
+			name:   "Wireguard0 fallback without system-name",
+			ndmsID: "Wireguard0",
+			item:   map[string]any{"interface-name": "Wireguard0"},
+			want:   "nwg0",
+		},
+		{
+			name:   "OpkgTun10 prefers system-name over interface-name",
+			ndmsID: "OpkgTun10",
+			item:   map[string]any{"interface-name": "OpkgTun10", "system-name": "opkgtun10"},
+			want:   "opkgtun10",
+		},
+		{
+			name:   "OpkgTun10 fallback without system-name",
+			ndmsID: "OpkgTun10",
+			item:   map[string]any{"interface-name": "OpkgTun10"},
+			want:   "opkgtun10",
+		},
+		{
+			name:   "ISP interface with slash resolves via system-name",
+			ndmsID: "GigabitEthernet0/Vlan2",
+			item:   map[string]any{"interface-name": "ISP", "system-name": "eth3.2"},
+			want:   "eth3.2",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveKernelIfaceName(tc.ndmsID, tc.item); got != tc.want {
+				t.Fatalf("resolveKernelIfaceName(%q) = %q, want %q", tc.ndmsID, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompileSingBox114SchemasAndMarks(t *testing.T) {
+	// 1. Проверяем непересечение fwmark с политиками Keenetic (0x0ffffaaa)
+	const keeneticPolicyMark = uint32(0x0ffffaaa)
+	if keeneticPolicyMark&RoutingTProxyMask != 0 {
+		t.Fatalf("RoutingTProxyMask 0x%x collides with Keenetic policy mark 0x%x", RoutingTProxyMask, keeneticPolicyMark)
+	}
+	if ExitMarkBase&RoutingTProxyMask != 0 {
+		t.Fatalf("ExitMarkBase 0x%x collides with RoutingTProxyMask 0x%x", ExitMarkBase, RoutingTProxyMask)
+	}
+	if keeneticPolicyMark&ExitMarkMask == ExitMarkBase {
+		t.Fatalf("ExitMarkBase/Mask collides with Keenetic policy mark")
+	}
+
+	// 2. Компилируем сложные комбинации: device+list, device+all, all+all, WireGuard endpoint
+	wgItems, err := ParseConnectionSource("[Interface]\nPrivateKey = AAAA=\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = BBBB=\nEndpoint = 203.0.113.10:51820\n")
+	if err != nil {
+		t.Fatalf("parse wg: %v", err)
+	}
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	cfg.Connections = []Connection{
+		{ID: "wg1", Name: "WG", Kind: "wireguard", Protocol: "wireguard", Server: "203.0.113.10", ServerPort: 51820, Outbound: wgItems[0].Outbound},
+	}
+	cfg.Rules = []Rule{
+		{
+			ID: "r_dev_list", Name: "Phone YT", Enabled: true,
+			Scope: RuleScope{Kind: "devices", DeviceMACs: []string{"11:22:33:44:55:66"}},
+			Match: RuleMatch{Kind: "list", Entries: []string{"youtube.com"}},
+			Target: "conn:wg1",
+		},
+		{
+			ID: "r_dev_all", Name: "Phone Full", Enabled: true,
+			Scope: RuleScope{Kind: "devices", DeviceMACs: []string{"11:22:33:44:55:66"}},
+			Match: RuleMatch{Kind: "all"},
+			Target: "conn:wg1",
+		},
+		{
+			ID: "r_all_all", Name: "All Direct", Enabled: true,
+			Scope: RuleScope{Kind: "all"},
+			Match: RuleMatch{Kind: "all"},
+			Target: TargetDirect,
+		},
+	}
+	snap := RouterSnapshot{
+		Devices: []DeviceInfo{
+			{MAC: "11:22:33:44:55:66", IP: "192.168.1.184", Name: "Mi-Note-10-Lite", Active: true},
+		},
+		Segments: []SegmentInfo{
+			{ID: "Bridge0", Description: "Home", KernelIface: "br0", CIDR: "192.168.1.0/24"},
+		},
+	}
+
+	plan, err := Compile(CompileInput{
+		Config:     cfg,
+		Snapshot:   snap,
+		ActiveCore: CoreFull,
+		RunDir:     "/var/run/keenloom/routing",
+	})
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+
+	// lx должен быть на корне конфига, а НЕ внутри wireguard endpoint
+	if _, ok := plan.SingBoxConfig["lx"]; !ok {
+		t.Fatalf("expected top-level lx block for wireguard config")
+	}
+	eps := plan.SingBoxConfig["endpoints"].([]any)
+	ep0 := eps[0].(map[string]any)
+	if _, hasNestedLX := ep0["lx"]; hasNestedLX {
+		t.Fatalf("wireguard endpoint must not contain nested lx field")
+	}
+
+	// Проверяем DNS-правила: нет query_type на logical-узле, нет nil-полей, fakeip всегда с query_type=A
+	dnsObj := plan.SingBoxConfig["dns"].(map[string]any)
+	for i, raw := range dnsObj["rules"].([]any) {
+		r := raw.(map[string]any)
+		for k, v := range r {
+			if v == nil {
+				t.Fatalf("dns.rules[%d] has nil value for key %q", i, k)
+			}
+		}
+		if r["type"] == "logical" {
+			if _, bad := r["query_type"]; bad {
+				t.Fatalf("dns.rules[%d] logical rule must not have top-level query_type", i)
+			}
+		}
+		if r["server"] == "fakeip" {
+			rawJSON, _ := json.Marshal(r)
+			if !strings.Contains(string(rawJSON), `"query_type":["A"]`) {
+				t.Fatalf("dns.rules[%d] fakeip rule must restrict query_type to A, got %s", i, rawJSON)
+			}
+		}
+	}
+
+	// Проверяем, что в route.rules нет пустых правил без условий (missing conditions)
+	routeObj := plan.SingBoxConfig["route"].(map[string]any)
+	for i, raw := range routeObj["rules"].([]any) {
+		r := raw.(map[string]any)
+		if r["action"] == "sniff" {
+			continue
+		}
+		hasCond := false
+		for _, ck := range []string{"inbound", "rule_set", "rules", "ip_is_private", "source_ip_cidr", "port"} {
+			if _, ok := r[ck]; ok {
+				hasCond = true
+				break
+			}
+		}
+		if !hasCond {
+			t.Fatalf("route.rules[%d] has no match conditions: %#v", i, r)
+		}
+	}
+
+	// Проверяем, что FullSrcIPs содержит IP устройства и рендерится -s 192.168.1.184/32
+	if len(plan.Firewall.FullSrcIPs) != 1 || plan.Firewall.FullSrcIPs[0] != "192.168.1.184" {
+		t.Fatalf("expected FullSrcIPs [192.168.1.184], got %#v", plan.Firewall.FullSrcIPs)
+	}
+	script := netctrl.RenderNetfilterHookComplete(nil, nil, &plan.Firewall, "/var/run/keenloom/netfilter.lock")
+	if !strings.Contains(script, "-s 192.168.1.184/32 -j REDIRECT") {
+		t.Fatalf("expected per-device IP capture rule in KL_ROUTE_TCP")
+	}
+	if !strings.Contains(script, "-s 192.168.1.184/32 -j TPROXY") {
+		t.Fatalf("expected per-device IP capture rule in KL_ROUTE_UDP")
+	}
+	if !strings.Contains(script, "-i br0 -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_DNS") {
+		t.Fatalf("expected br0 interface in KL_ROUTE_DNS jump")
+	}
+
+	// Проверяем, что при отключённой маршрутизации (routingPlan == nil) скрипт всё равно умеет чистить цепочки
+	cleanupScript := netctrl.RenderNetfilterHookComplete(nil, nil, nil, "/var/run/keenloom/netfilter.lock")
+	if !strings.Contains(cleanupScript, "kl_route_cleanup") {
+		t.Fatalf("expected kl_route_cleanup when routingPlan is nil")
+	}
+}

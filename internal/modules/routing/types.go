@@ -24,17 +24,19 @@ const (
 	DefaultClashPort   = 19090
 	DefaultMixedPort   = 17890
 
-	// RoutingMarkBits — изолированная битовая маска fwmark/connmark,
-	// не затирающая биты политик Keenetic (0x0ffff...).
-	RoutingTProxyMark = 0x00400000
-	RoutingTProxyMask = 0x00400000
+	// RoutingMarkBits — изолированные верхние биты fwmark/connmark (биты 28–29),
+	// НЕ пересекающиеся с битами политик Keenetic NDMS (0x0ffffaaa — биты 0..27)
+	// и флагом firc (0x40000000 — бит 30).
+	RoutingTProxyMark = 0x20000000
+	RoutingTProxyMask = 0x20000000
 	RoutingTProxyTbl  = 118
 	RoutingTProxyPrio = 95
 
 	// Выделенный диапазон таблиц/меток для L3-выходов (OpkgTun / WireguardN / интерфейсы Keenetic),
 	// чтобы bind_interface + routing_mark работал даже если default-маршрут в NDMS лежит в политике.
-	ExitMarkBase  = 0x00410000
-	ExitMarkMask  = 0x00ff0000
+	// Бит 28 (0x10000000) всегда выставлен, слот в битах 16..23; бит 29 (TPROXY) всегда 0.
+	ExitMarkBase  = 0x10010000
+	ExitMarkMask  = 0x10ff0000
 	ExitTableBase = 120
 	ExitPrioBase  = 90
 )
