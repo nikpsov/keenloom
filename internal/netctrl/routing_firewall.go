@@ -299,6 +299,60 @@ func writeCaptureTargets(b *bytes.Buffer, tbl, chain, proto string, rp *RoutingF
 	}
 }
 
+// appendRoutingIPv6Guard добавляет опциональную блокировку утечек IPv6 в ip6tables (filter FORWARD)
+// только для устройств/политик в режиме «Весь трафик → VPN» и только пока живо ядро маршрутизации.
+func appendRoutingIPv6Guard(b *bytes.Buffer, rp *RoutingFirewallPlan) {
+	if rp == nil || !rp.Enabled || !rp.BlockIPv6Leaks || len(rp.LANIfaces) == 0 || rp.RedirBasePort <= 0 {
+		return
+	}
+	if !rp.FullAll && len(rp.FullSrcMACs) == 0 && len(rp.FullPolicyMarks) == 0 {
+		return
+	}
+	portHex := fmt.Sprintf("%04X", rp.RedirBasePort)
+	b.WriteString("if [ \"$type\" = \"ip6tables\" ]; then\n")
+	b.WriteString("    IPT6=\"/opt/sbin/ip6tables\"\n")
+	b.WriteString("    [ -x \"$IPT6\" ] || IPT6=\"ip6tables\"\n")
+	b.WriteString("    command -v \"$IPT6\" >/dev/null 2>&1 || exit 0\n")
+	b.WriteString("    kl_v6_cleanup() {\n")
+	b.WriteString("        while \"$IPT6\" -D FORWARD -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null; do :; done\n")
+	b.WriteString("        \"$IPT6\" -F KL_ROUTE_V6BLK 2>/dev/null || true\n")
+	b.WriteString("        \"$IPT6\" -X KL_ROUTE_V6BLK 2>/dev/null || true\n")
+	b.WriteString("    }\n")
+	fmt.Fprintf(b, "    if ! grep -qi ':%s 00000000:0000 0A' /proc/net/tcp 2>/dev/null && ! grep -qi ':%s 00000000000000000000000000000000:0000 0A' /proc/net/tcp6 2>/dev/null; then\n", portHex, portHex)
+	b.WriteString("        kl_v6_cleanup\n")
+	b.WriteString("        exit 0\n")
+	b.WriteString("    fi\n")
+	b.WriteString("    if [ -z \"$table\" ] || [ \"$table\" = \"filter\" ]; then\n")
+	b.WriteString("        kl_v6_cleanup\n")
+	b.WriteString("        \"$IPT6\" -N KL_ROUTE_V6BLK 2>/dev/null || true\n")
+	b.WriteString("        \"$IPT6\" -F KL_ROUTE_V6BLK 2>/dev/null || true\n")
+	b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -d fe80::/10 -j RETURN 2>/dev/null || true\n")
+	b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -d fc00::/7 -j RETURN 2>/dev/null || true\n")
+	b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -d ff00::/8 -j RETURN 2>/dev/null || true\n")
+	for _, mac := range rp.BypassSrcMACs {
+		fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m mac --mac-source %s -j RETURN 2>/dev/null || true\n", mac)
+	}
+	for _, mark := range rp.BypassPolicyMarks {
+		fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m connmark --mark 0x%x/0x0fffffff -j RETURN 2>/dev/null || true\n", mark)
+	}
+	if rp.FullAll {
+		b.WriteString("        \"$IPT6\" -A KL_ROUTE_V6BLK -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || true\n")
+	} else {
+		for _, mac := range rp.FullSrcMACs {
+			fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m mac --mac-source %s -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || true\n", mac)
+		}
+		for _, mark := range rp.FullPolicyMarks {
+			fmt.Fprintf(b, "        \"$IPT6\" -A KL_ROUTE_V6BLK -m connmark --mark 0x%x/0x0fffffff -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null || true\n", mark)
+		}
+	}
+	for _, lanIf := range rp.LANIfaces {
+		fmt.Fprintf(b, "        \"$IPT6\" -I FORWARD 1 -i %s -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null || true\n", lanIf)
+	}
+	b.WriteString("    fi\n")
+	b.WriteString("    exit 0\n")
+	b.WriteString("fi\n\n")
+}
+
 // DetectForeignRoutingChains проверяет, активны ли на роутере сторонние системы маршрутизации
 // (AWG Manager, firc, MagiTrickle, XKeen, KeenProxy), которые могут конфликтовать с keenloom.
 func DetectForeignRoutingChains() []string {

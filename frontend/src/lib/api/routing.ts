@@ -206,6 +206,40 @@ export interface RoutingConnectionPreview {
 	serverPort: number;
 }
 
+export interface RoutingDiagnoseResult {
+	input: string;
+	normalizedHost: string;
+	isIp: boolean;
+	deviceName?: string;
+	matchedRule?: {
+		id: string;
+		name: string;
+		priority: number;
+		reason: string;
+	};
+	target: string;
+	targetLabel: string;
+	bypassKernel: boolean;
+	explanation: string;
+	delayMs?: number;
+	exitIp?: string;
+	probeError?: string;
+}
+
+export interface RoutingLiveConnection {
+	id: string;
+	network: string;
+	sourceIp: string;
+	host: string;
+	destIp: string;
+	destPort: string;
+	rule: string;
+	chains: string[];
+	upload: number;
+	download: number;
+	start: string;
+}
+
 const BASE = '/api/modules/routing';
 
 export const routingApi = {
@@ -410,5 +444,14 @@ export const routingApi = {
 
 	routingLogs: (lines = 200) => request<{ lines: string[] }>(`${BASE}/logs?lines=${lines}`),
 
-	routingClearLogs: () => request<{ success: boolean }>(`${BASE}/logs`, { method: 'DELETE' })
+	routingClearLogs: () => request<{ success: boolean }>(`${BASE}/logs`, { method: 'DELETE' }),
+
+	routingDiagnose: (payload: { host: string; deviceMac?: string; checkExit?: boolean }) =>
+		request<RoutingDiagnoseResult>(`${BASE}/diagnose`, {
+			method: 'POST',
+			body: JSON.stringify(payload)
+		}),
+
+	routingLiveConnections: () =>
+		request<{ connections: RoutingLiveConnection[] }>(`${BASE}/connections/live`)
 };

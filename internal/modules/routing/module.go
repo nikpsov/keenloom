@@ -232,6 +232,12 @@ func (m *Module) MountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /probe", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.ProbeDelay(w, r) })
 	})
+	mux.HandleFunc("POST /diagnose", func(w http.ResponseWriter, r *http.Request) {
+		m.withAPI(w, func(h *apiHandlers) { h.Diagnose(w, r) })
+	})
+	mux.HandleFunc("GET /connections/live", func(w http.ResponseWriter, r *http.Request) {
+		m.withAPI(w, func(h *apiHandlers) { h.LiveConnections(w, r) })
+	})
 	mux.HandleFunc("GET /logs", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.Logs(w, r) })
 	})

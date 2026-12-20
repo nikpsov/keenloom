@@ -747,6 +747,13 @@ func (m *Manager) ProbeTargetDelay(ctx context.Context, targetTag string) (int, 
 	return m.clash.ProbeDelay(ctx, targetTag)
 }
 
+func (m *Manager) ActiveConnections(ctx context.Context) ([]LiveConnection, error) {
+	if !m.isRunning() {
+		return []LiveConnection{}, nil
+	}
+	return m.clash.ActiveConnections(ctx)
+}
+
 func (m *Manager) Snapshot(ctx context.Context) RouterSnapshot {
 	snap := m.ndms.Snapshot(ctx)
 	m.stateMu.Lock()

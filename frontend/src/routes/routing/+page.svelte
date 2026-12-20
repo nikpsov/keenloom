@@ -3,6 +3,7 @@
 	import {
 		api,
 		type RoutingConnection,
+		type RoutingDiagnoseResult,
 		type RoutingGroup,
 		type RoutingRule,
 		type RoutingSubscription
@@ -21,6 +22,7 @@
 	import StatusBadge from '$lib/components/ui/StatusBadge.svelte';
 	import ConnectionFormModal from '$lib/features/routing/ConnectionFormModal.svelte';
 	import GroupFormModal from '$lib/features/routing/GroupFormModal.svelte';
+	import LiveConnectionsModal from '$lib/features/routing/LiveConnectionsModal.svelte';
 	import RuleFormModal from '$lib/features/routing/RuleFormModal.svelte';
 	import SubscriptionFormModal from '$lib/features/routing/SubscriptionFormModal.svelte';
 	import {
@@ -59,6 +61,15 @@
 	let uploadingGeo = $state(false);
 
 	let logOpen = $state(false);
+	let liveConnsOpen = $state(false);
+
+	// Диагностика «Проверить сайт»
+	let diagHost = $state('');
+	let diagDeviceMac = $state('');
+	let diagCheckExit = $state(false);
+	let diagBusy = $state(false);
+	let diagResult = $state<RoutingDiagnoseResult | null>(null);
+	let diagErr = $state('');
 
 	// Локальные поля вкладки «Настройки»
 	let dnsMode = $state<'router' | 'custom'>('router');
@@ -337,6 +348,24 @@
 		}
 	}
 
+	async function handleDiagnose() {
+		if (!diagHost.trim() || diagBusy) return;
+		diagBusy = true;
+		diagErr = '';
+		try {
+			diagResult = await api.routingDiagnose({
+				host: diagHost.trim(),
+				deviceMac: diagDeviceMac || undefined,
+				checkExit: diagCheckExit
+			});
+		} catch (err) {
+			diagResult = null;
+			diagErr = getErrorMessage(err, 'Не удалось выполнить проверку');
+		} finally {
+			diagBusy = false;
+		}
+	}
+
 	async function handleUploadGeo(kind: 'geosite' | 'geoip', file: File | undefined) {
 		if (!file || uploadingGeo) return;
 		uploadingGeo = true;
@@ -449,6 +478,10 @@
 					<span>{config.enabled ? 'Включена' : 'Выключена'}</span>
 				</label>
 			{/if}
+			<button type="button" class="kl-btn kl-btn-sm" onclick={() => (liveConnsOpen = true)}>
+				<Icon name="network" size={14} />
+				<span>Соединения</span>
+			</button>
 			<button type="button" class="kl-btn kl-btn-sm" onclick={() => (logOpen = true)}>
 				<Icon name="terminal" size={14} />
 				<span>Журнал</span>
@@ -956,6 +989,82 @@
 					</div>
 				{/if}
 
+					<FormSection title="Проверить сайт или IP-адрес">
+						<p class="text-[13px] text-muted m-0">
+							Введите домен (например, youtube.com) или IP, чтобы увидеть, какое правило сработает, пойдёт ли трафик в обход ядра и доступен ли выбранный выход.
+						</p>
+						<div class="flex items-center gap-2 flex-wrap">
+							<input
+								class="kl-input flex-1"
+								type="text"
+								aria-label="Домен или IP для проверки"
+								placeholder="youtube.com или 149.154.167.50"
+								bind:value={diagHost}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') {
+										e.preventDefault();
+										void handleDiagnose();
+									}
+								}}
+							/>
+							<select class="kl-select" aria-label="Устройство для проверки" bind:value={diagDeviceMac}>
+								<option value="">Любое устройство</option>
+								{#each devices as dev (dev.mac)}
+									<option value={dev.mac}>{dev.name}</option>
+								{/each}
+							</select>
+							<button
+								type="button"
+								class="kl-btn kl-btn-primary kl-btn-sm"
+								disabled={diagBusy || !diagHost.trim()}
+								onclick={() => void handleDiagnose()}
+							>
+								{diagBusy ? 'Проверяю…' : 'Проверить'}
+							</button>
+						</div>
+						<label class="flex items-center gap-2 text-[12px] text-muted cursor-pointer">
+							<input type="checkbox" bind:checked={diagCheckExit} />
+							<span>Также определить внешний IP через локальный прокси ядра</span>
+						</label>
+
+						{#if diagErr}
+							<div class="kl-alert kl-alert-err" role="alert">{diagErr}</div>
+						{:else if diagResult}
+							<div class="kl-card p-3.5 flex flex-col gap-1.5 text-[13px]">
+								<div class="flex items-center gap-2 flex-wrap">
+									<span class="font-mono font-medium">{diagResult.normalizedHost}</span>
+									<span>→</span>
+									<StatusBadge
+										text={diagResult.targetLabel}
+										variant={diagResult.target === 'direct'
+											? 'teal'
+											: diagResult.target === 'block'
+												? 'err'
+												: 'blue'}
+									/>
+									{#if diagResult.bypassKernel}
+										<StatusBadge text="В обход ядра (HWNAT)" variant="ok" />
+									{/if}
+									{#if diagResult.delayMs !== undefined}
+										<StatusBadge text={`${diagResult.delayMs} мс`} variant="ok" />
+									{/if}
+									{#if diagResult.exitIp}
+										<StatusBadge text={`Внешний IP: ${diagResult.exitIp}`} variant="neutral" />
+									{/if}
+								</div>
+								{#if diagResult.matchedRule}
+									<div class="text-[12px] text-secondary">
+										Правило #{diagResult.matchedRule.priority} «{diagResult.matchedRule.name}» ({diagResult.matchedRule.reason})
+									</div>
+								{/if}
+								<div class="text-[12px] text-muted">{diagResult.explanation}</div>
+								{#if diagResult.probeError}
+									<div class="text-[12px] text-err">Проверка выхода: {diagResult.probeError}</div>
+								{/if}
+							</div>
+						{/if}
+					</FormSection>
+
 				<FormSection title="DNS и защита от утечек">
 					<FormField for="routeDnsMode" label="DNS для обычных сайтов" hint={DNS_MODE_HINT}>
 						<select id="routeDnsMode" class="kl-select" bind:value={dnsMode}>
@@ -979,6 +1088,11 @@
 					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
 						<input type="checkbox" switch bind:checked={dropAaaa} />
 						<span>Защита от утечек IPv6 (отдавать IPv4 для сайтов из правил)</span>
+					</label>
+
+					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
+						<input type="checkbox" switch bind:checked={blockIpv6Leaks} />
+						<span>Блокировать прямой IPv6 в ip6tables для устройств в режиме «Весь трафик через VPN»</span>
 					</label>
 
 					<label class="flex items-center gap-2 text-[13px] text-secondary cursor-pointer">
@@ -1157,4 +1271,5 @@
 			await api.routingClearLogs();
 		}}
 	/>
+	<LiveConnectionsModal bind:open={liveConnsOpen} {devices} />
 </ComponentGuard>

@@ -49,7 +49,7 @@
   - Модули `xt_TPROXY.ko`, `xt_socket.ko`, `xt_mac.ko`, `xt_set.ko` ищутся в `/lib/modules/<kver>` и `/lib/system-modules/<kver>` (с фоллбэком на `busybox insmod`). По умолчанию работает режим **Hybrid** (`TCP → nat REDIRECT` на пул портов, `UDP → mangle TPROXY` с `fwmark 0x00400000/0x00400000`, `table 118`, `pref 95` — выше системного правила Keenetic `104`); при отсутствии `xt_TPROXY` включается автоматический откат на `REDIRECT + filter FORWARD UDP/443 REJECT`.
   - `mangle` восстанавливается раньше `nat` со сбросом только помеченных UDP-потоков из PPE (`conntrack -D -f ipv4 -p udp -m 0x400000`).
   - Списки `KL_DENY_MAC` (родительский контроль Keenetic `access == "deny"`), `KL_BYPASS_NET` (Kernel Bypass Promotion для исключений «Напрямую») и `KL_ROUTE_NET` обновляются двухфазным атомарным `ipset swap`. Прозрачный перехват `:53` (`KL_ROUTE_DNS`) стоит на позиции 1 в `nat PREROUTING`; утечки FakeIP (`198.18.0.0/15`) режутся в `filter FORWARD`.
-  - Для L3-выходов (`OpkgTun`, `WireguardN`, интерфейсы Keenetic) создаются выделенные правила `ip rule` (`pref 90+`, `mark 0x00410000+`, `table 120+`), чтобы `bind_interface + routing_mark` работал независимо от политик NDMS.
+  - Для L3-выходов (`OpkgTun`, `WireguardN`, интерфейсы Keenetic) создаются выделенные правила `ip rule` (`pref 90+`, `mark 0x00410000+`, `table 120+`), чтобы `bind_interface + routing_mark` работал независимо от политик NDMS. При включённом `BlockIPv6Leaks` для устройств/политик в режиме «Весь трафик через VPN» `ip6tables` блокирует прямые утечки IPv6 в цепочке `KL_ROUTE_V6BLK` (исключая `fe80::/10`, `fc00::/7`, `ff00::/8`, только пока ядро живо).
 
 ## Восстановление связи узла с хабом
 

@@ -751,6 +751,29 @@ func (h *apiHandlers) ProbeDelay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"delayMs": delay})
 }
 
+func (h *apiHandlers) Diagnose(w http.ResponseWriter, r *http.Request) {
+	var req DiagnoseRequest
+	if err := decodeJSON(w, r, &req, 8192); err != nil {
+		writeError(w, http.StatusBadRequest, "некорректный запрос диагностики", "BAD_REQUEST")
+		return
+	}
+	res, err := h.mgr.DiagnoseHost(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "DIAGNOSE_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *apiHandlers) LiveConnections(w http.ResponseWriter, r *http.Request) {
+	conns, err := h.mgr.ActiveConnections(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "LIVE_CONNS_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"connections": conns})
+}
+
 func (h *apiHandlers) Logs(w http.ResponseWriter, r *http.Request) {
 	lines := 200
 	if raw := r.URL.Query().Get("lines"); raw != "" {

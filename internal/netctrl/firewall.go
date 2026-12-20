@@ -128,7 +128,12 @@ func RenderNetfilterHookComplete(rules []ServerFirewallRule, hubRules []HubFirew
 	var b bytes.Buffer
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("# Managed by keenloom — do not edit manually.\n")
-	b.WriteString("[ \"$type\" = \"ip6tables\" ] && exit 0\n\n")
+	if routingPlan != nil && routingPlan.Enabled && routingPlan.BlockIPv6Leaks &&
+		(routingPlan.FullAll || len(routingPlan.FullSrcMACs) > 0 || len(routingPlan.FullPolicyMarks) > 0) {
+		appendRoutingIPv6Guard(&b, routingPlan)
+	} else {
+		b.WriteString("[ \"$type\" = \"ip6tables\" ] && exit 0\n\n")
+	}
 	b.WriteString("IPT=\"/opt/sbin/iptables\"\n")
 	b.WriteString("[ -x \"$IPT\" ] || IPT=\"iptables\"\n\n")
 	b.WriteString("KVER=\"$(uname -r 2>/dev/null)\"\n")
@@ -537,6 +542,11 @@ for tbl in 120 121 122 123 124 125 126 127 128 129 130 131; do
     ip -4 rule del lookup "$tbl" 2>/dev/null || true
     ip -4 route flush table "$tbl" 2>/dev/null || true
 done
+if command -v ip6tables >/dev/null 2>&1; then
+    while ip6tables -D FORWARD -m comment --comment KEENLOOM_ROUTE_V6 -j KL_ROUTE_V6BLK 2>/dev/null; do :; done
+    ip6tables -F KL_ROUTE_V6BLK 2>/dev/null || true
+    ip6tables -X KL_ROUTE_V6BLK 2>/dev/null || true
+fi
 `
 	_ = exec.Command("/bin/sh", "-c", script).Run()
 }

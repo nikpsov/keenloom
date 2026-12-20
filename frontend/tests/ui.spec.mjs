@@ -265,3 +265,137 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 		});
 	});
 }
+
+test('Маршрутизация: вкладки, модалки, диагностика и мобильная раскладка', async ({ page }) => {
+	const routingState = {
+		status: {
+			enabled: true,
+			state: 'running',
+			captureMode: 'hybrid',
+			activeCore: 'sing-box',
+			activeCoreVersion: '1.14.4-lx.37-kl1',
+			recommendedCore: 'sing-box',
+			routerMemMb: 256,
+			dnsActive: true,
+			firewallActive: true
+		},
+		config: {
+			enabled: true,
+			corePreference: 'auto',
+			settings: {
+				dnsMode: 'router',
+				segments: ['Bridge0'],
+				dropAaaa: true,
+				excludeNtp: true
+			},
+			connections: [
+				{ id: 'c1', name: 'Германия VLESS', kind: 'link', protocol: 'vless', server: 'de.example', serverPort: 443 }
+			],
+			subscriptions: [
+				{
+					id: 's1',
+					name: 'Основная подписка',
+					url: 'https://sub.example/list',
+					mode: 'manual',
+					activeServerId: 'srv1',
+					servers: [{ id: 'srv1', name: 'Нидерланды 1', protocol: 'vless', server: 'nl.example', serverPort: 443 }]
+				}
+			],
+			groups: [
+				{ id: 'g1', name: 'VK TURN → Германия', mode: 'chain', members: ['exit:vk1', 'conn:c1'] }
+			],
+			rules: [
+				{
+					id: 'r1',
+					name: 'YouTube через подписку',
+					enabled: true,
+					scope: { kind: 'all' },
+					match: { kind: 'list', presets: ['youtube'] },
+					target: 'sub:s1'
+				}
+			]
+		},
+		presets: [
+			{ id: 'youtube', name: 'YouTube', description: 'Видео и превью', category: 'media' },
+			{ id: 'ai', name: 'AI-сервисы', description: 'ChatGPT и др.', category: 'ai' }
+		],
+		snapshot: {
+			devices: [{ mac: 'aa:bb:cc:dd:ee:01', ip: '192.168.1.50', name: 'Телефон', active: true, registered: true }],
+			policies: [{ id: 'Policy0', description: 'ТВ', markHex: '0xffffaaa' }],
+			segments: [{ id: 'Bridge0', description: 'Домашняя сеть', kernelIface: 'br0', cidr: '192.168.1.0/24' }],
+			interfaces: [{ id: 'exit:vk1', kind: 'exit', name: 'VK TURN NL', kernelIface: 'opkgtun5', available: true }]
+		}
+	};
+
+	await page.route('**/api/components', route => route.fulfill({
+		json: [{
+			id: 'routing', name: 'Маршрутизация', description: 'Маршрутизация трафика',
+			state: 'active', installed: true, enabled: true, category: 'routing', status: 'beta',
+			nav: { group: 'routing', order: 10, label: 'Маршрутизация', href: '/routing', icon: 'route', matchPrefixes: ['/routing'] }
+		}]
+	}));
+	await page.route('**/api/modules/routing/state', route => route.fulfill({ json: routingState }));
+	await page.route('**/api/modules/routing/geodata/tags', route => route.fulfill({
+		json: { geosite: [{ tag: 'youtube', count: 25 }], geoip: [{ tag: 'ru', count: 100 }] }
+	}));
+	await page.route('**/api/modules/routing/connections/live', route => route.fulfill({
+		json: {
+			connections: [{
+				id: 'lc1', network: 'tcp', sourceIp: '192.168.1.50', host: 'youtube.com',
+				destIp: '198.18.0.5', destPort: '443', rule: 'rule_set', chains: ['sub-s1'], upload: 1024, download: 4096, start: ''
+			}]
+		}
+	}));
+	await page.route('**/api/modules/routing/diagnose', route => route.fulfill({
+		json: {
+			input: 'youtube.com', normalizedHost: 'youtube.com', isIp: false,
+			matchedRule: { id: 'r1', name: 'YouTube через подписку', priority: 1, reason: 'совпал с пресетом «YouTube»' },
+			target: 'sub:s1', targetLabel: 'Подписка: Основная подписка', bypassKernel: false,
+			explanation: 'Трафик направляется через «Подписка: Основная подписка».', delayMs: 42
+		}
+	}));
+
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: 860 });
+		await page.goto('http://panel.test/routing');
+		await expect(page.getByRole('heading', { name: 'Маршрутизация' })).toBeVisible();
+		await expect(page.getByText('YouTube через подписку')).toBeVisible();
+		await checkWidth(page);
+
+		// Проверка модалки добавления правила и связей label[for]
+		await page.getByRole('button', { name: 'Добавить правило' }).click();
+		await expect(page.locator('dialog[open]')).toBeVisible();
+		const unboundRule = await page.locator('dialog[open] label[for]').evaluateAll(labels =>
+			labels.filter(label => !label.control).map(label => label.htmlFor));
+		expect(unboundRule).toEqual([]);
+		await checkWidth(page);
+		await page.keyboard.press('Escape');
+
+		// Проверка опасного удаления в MoreMenu + отмена по Escape
+		await page.locator('summary[aria-label="Ещё действия для правила YouTube через подписку"]').click();
+		await page.locator('.kl-more-menu[open] button', { hasText: 'Удалить' }).click();
+		await expect(page.getByText('Удалить правило «YouTube через подписку»?')).toBeVisible();
+		await page.keyboard.press('Escape');
+
+		// Вкладка «Подключения» и модалка Multi-hop
+		await page.getByRole('tab', { name: /Подключения/ }).click();
+		await expect(page.getByRole('tabpanel', { name: /Подключения/ }).getByText('VK TURN → Германия')).toBeVisible();
+		await checkWidth(page);
+		await page.getByRole('button', { name: 'Создать группу / цепочку' }).click();
+		await expect(page.locator('dialog[open]')).toBeVisible();
+		await page.keyboard.press('Escape');
+
+		// Вкладка «Настройки» и диагностика «Проверить сайт»
+		await page.getByRole('tab', { name: 'Настройки' }).click();
+		await checkWidth(page);
+		await page.getByLabel('Домен или IP для проверки').fill('youtube.com');
+		await page.getByRole('button', { name: 'Проверить' }).click();
+		await expect(page.getByText(/Правило #1 «YouTube через подписку»/)).toBeVisible();
+		await expect(page.getByText('42 мс')).toBeVisible();
+
+		// Модалка живых соединений
+		await page.getByRole('button', { name: 'Соединения' }).click();
+		await expect(page.getByText('youtube.com:443')).toBeVisible();
+		await page.keyboard.press('Escape');
+	}
+});

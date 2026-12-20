@@ -72,3 +72,71 @@ func (c *ClashClient) ProbeDelay(ctx context.Context, tag string) (int, error) {
 	}
 	return res.Delay, nil
 }
+
+type LiveConnection struct {
+	ID       string   `json:"id"`
+	Network  string   `json:"network"`
+	SourceIP string   `json:"sourceIp"`
+	Host     string   `json:"host"`
+	DestIP   string   `json:"destIp"`
+	DestPort string   `json:"destPort"`
+	Rule     string   `json:"rule"`
+	Chains   []string `json:"chains"`
+	Upload   int64    `json:"upload"`
+	Download int64    `json:"download"`
+	Start    string   `json:"start"`
+}
+
+// ActiveConnections читает текущие активные соединения из RAM sing-box (Clash API) по запросу UI.
+// Пока панель закрыта, запросы не выполняются (нулевая фоновая нагрузка).
+func (c *ClashClient) ActiveConnections(ctx context.Context) ([]LiveConnection, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/connections", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("clash API HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Connections []struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				Network         string `json:"network"`
+				SourceIP        string `json:"sourceIP"`
+				Host            string `json:"host"`
+				DestinationIP   string `json:"destinationIP"`
+				DestinationPort string `json:"destinationPort"`
+			} `json:"metadata"`
+			Upload   int64    `json:"upload"`
+			Download int64    `json:"download"`
+			Start    string   `json:"start"`
+			Chains   []string `json:"chains"`
+			Rule     string   `json:"rule"`
+		} `json:"connections"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	out := make([]LiveConnection, 0, len(payload.Connections))
+	for _, item := range payload.Connections {
+		out = append(out, LiveConnection{
+			ID:       item.ID,
+			Network:  item.Metadata.Network,
+			SourceIP: item.Metadata.SourceIP,
+			Host:     item.Metadata.Host,
+			DestIP:   item.Metadata.DestinationIP,
+			DestPort: item.Metadata.DestinationPort,
+			Rule:     item.Rule,
+			Chains:   item.Chains,
+			Upload:   item.Upload,
+			Download: item.Download,
+			Start:    item.Start,
+		})
+	}
+	return out, nil
+}
