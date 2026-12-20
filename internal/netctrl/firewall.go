@@ -533,6 +533,10 @@ for setname in KL_DENY_MAC KL_BYPASS_NET KL_ROUTE_NET; do
 done
 ip -4 rule del fwmark 0x400000/0x400000 lookup 118 2>/dev/null || true
 ip -4 route flush table 118 2>/dev/null || true
+for tbl in 120 121 122 123 124 125 126 127 128 129 130 131; do
+    ip -4 rule del lookup "$tbl" 2>/dev/null || true
+    ip -4 route flush table "$tbl" 2>/dev/null || true
+done
 `
 	_ = exec.Command("/bin/sh", "-c", script).Run()
 }

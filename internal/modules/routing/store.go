@@ -219,6 +219,7 @@ func cloneConfig(src Config) Config {
 		cp.Scope.Segments = slices.Clone(r.Scope.Segments)
 		cp.Match.Presets = slices.Clone(r.Match.Presets)
 		cp.Match.Entries = slices.Clone(r.Match.Entries)
+		cp.Match.GeoTags = slices.Clone(r.Match.GeoTags)
 		cp.Match.RemoteLists = slices.Clone(r.Match.RemoteLists)
 		out.Rules[i] = cp
 	}

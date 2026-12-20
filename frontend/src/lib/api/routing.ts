@@ -1,4 +1,4 @@
-import { request } from './client';
+import { request, uploadFormData } from './client';
 
 export interface RoutingSettings {
 	dnsMode?: 'router' | 'custom';
@@ -13,6 +13,18 @@ export interface RoutingSettings {
 	autoRefreshHours?: number;
 	memoryLimitMib?: number;
 	updateViaConnectionId?: string;
+	geoSiteUrl?: string;
+	geoIpUrl?: string;
+}
+
+export interface RoutingGeoTagRef {
+	kind: 'geosite' | 'geoip';
+	tag: string;
+}
+
+export interface RoutingGeoTagInfo {
+	tag: string;
+	count: number;
 }
 
 export interface RoutingConnection {
@@ -88,6 +100,7 @@ export interface RoutingRuleMatch {
 	kind: 'all' | 'list';
 	presets?: string[];
 	entries?: string[];
+	geoTags?: RoutingGeoTagRef[];
 	remoteLists?: RoutingRemoteList[];
 }
 
@@ -243,6 +256,11 @@ export const routingApi = {
 			{ method: 'DELETE' }
 		),
 
+	routingCheckConnectionDeps: (id: string) =>
+		request<{ dependencies: string[] }>(`${BASE}/connections/${encodeURIComponent(id)}?dryRun=1`, {
+			method: 'DELETE'
+		}),
+
 	routingAddSubscription: (payload: {
 		name: string;
 		url: string;
@@ -280,6 +298,68 @@ export const routingApi = {
 			`${BASE}/subscriptions/${encodeURIComponent(id)}${force ? '?force=1' : ''}`,
 			{ method: 'DELETE' }
 		),
+
+	routingCheckSubscriptionDeps: (id: string) =>
+		request<{ dependencies: string[] }>(`${BASE}/subscriptions/${encodeURIComponent(id)}?dryRun=1`, {
+			method: 'DELETE'
+		}),
+
+	routingAddGroup: (group: Omit<RoutingGroup, 'id'>) =>
+		request<{ group: RoutingGroup; config: RoutingConfig; status: RoutingStatus }>(
+			`${BASE}/groups`,
+			{
+				method: 'POST',
+				body: JSON.stringify(group)
+			}
+		),
+
+	routingUpdateGroup: (id: string, group: Partial<Omit<RoutingGroup, 'id'>>) =>
+		request<{ config: RoutingConfig; status: RoutingStatus }>(
+			`${BASE}/groups/${encodeURIComponent(id)}`,
+			{
+				method: 'PATCH',
+				body: JSON.stringify(group)
+			}
+		),
+
+	routingDeleteGroup: (id: string, force = false) =>
+		request<{ config: RoutingConfig; status: RoutingStatus }>(
+			`${BASE}/groups/${encodeURIComponent(id)}${force ? '?force=1' : ''}`,
+			{ method: 'DELETE' }
+		),
+
+	routingCheckGroupDeps: (id: string) =>
+		request<{ dependencies: string[] }>(`${BASE}/groups/${encodeURIComponent(id)}?dryRun=1`, {
+			method: 'DELETE'
+		}),
+
+	routingGeoTags: () =>
+		request<{ geosite: RoutingGeoTagInfo[] | null; geoip: RoutingGeoTagInfo[] | null }>(
+			`${BASE}/geodata/tags`
+		),
+
+	routingRefreshGeo: (kind: 'geosite' | 'geoip' | 'both' = 'both', tags?: string[]) =>
+		request<{
+			errors?: string[];
+			geosite: RoutingGeoTagInfo[] | null;
+			geoip: RoutingGeoTagInfo[] | null;
+			status: RoutingStatus;
+		}>(`${BASE}/geodata/refresh`, {
+			method: 'POST',
+			body: JSON.stringify({ kind, tags })
+		}),
+
+	routingUploadGeo: (kind: 'geosite' | 'geoip', file: File) => {
+		const fd = new FormData();
+		fd.append('file', file);
+		return uploadFormData<{
+			kind: string;
+			tagCount: number;
+			sliced: number;
+			tags: RoutingGeoTagInfo[];
+			status: RoutingStatus;
+		}>(`${BASE}/geodata/upload?kind=${kind}`, fd);
+	},
 
 	routingRefreshSubscription: (id: string) =>
 		request<{ subscription: RoutingSubscription; config: RoutingConfig; status: RoutingStatus }>(

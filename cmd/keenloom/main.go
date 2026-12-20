@@ -123,7 +123,8 @@ func main() {
 	if runtime.GOOS != "linux" {
 		coreDir = filepath.Join(paths.DataDir, "cores")
 	}
-	proxies := updateproxy.Registry{awgmanager.Provider{}}
+	routingMod := routing.NewModule()
+	proxies := updateproxy.Registry{routingMod.UpdateProxyProvider(), awgmanager.Provider{}}
 	updateTransport := netctrl.UpdateTransport{Proxies: proxies, Settings: settings, Exits: exits}
 	coreMgr := cores.NewManager(coreDir, "", config.DefaultCoresPublicKey, &http.Client{
 		Transport: updateTransport, Timeout: 5 * time.Minute,
@@ -148,7 +149,7 @@ func main() {
 		PublishEvent: sseHub.Publish,
 	})
 	compMgr.Register(vkturn.NewModule())
-	compMgr.Register(routing.NewModule())
+	compMgr.Register(routingMod)
 	compMgr.Register(hub.NewModule())
 	compMgr.Bootstrap(rootCtx)
 

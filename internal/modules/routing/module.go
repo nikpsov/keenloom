@@ -220,6 +220,15 @@ func (m *Module) MountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /lists/refresh", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.RefreshLists(w, r) })
 	})
+	mux.HandleFunc("GET /geodata/tags", func(w http.ResponseWriter, r *http.Request) {
+		m.withAPI(w, func(h *apiHandlers) { h.GeoTags(w, r) })
+	})
+	mux.HandleFunc("POST /geodata/refresh", func(w http.ResponseWriter, r *http.Request) {
+		m.withAPI(w, func(h *apiHandlers) { h.RefreshGeo(w, r) })
+	})
+	mux.HandleFunc("POST /geodata/upload", func(w http.ResponseWriter, r *http.Request) {
+		m.withAPI(w, func(h *apiHandlers) { h.UploadGeo(w, r) })
+	})
 	mux.HandleFunc("POST /probe", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.ProbeDelay(w, r) })
 	})

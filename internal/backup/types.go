@@ -27,6 +27,7 @@ const (
 	SectionVKTurnInstances = "vkturn.instances"
 	SectionVKTurnAccounts  = "vkturn.accounts"
 	SectionHub             = "hub"
+	SectionRouting         = "routing"
 	SectionCores           = "cores"
 	SectionBinary          = "binary"
 )

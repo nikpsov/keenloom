@@ -78,7 +78,7 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	b.WriteString("    for tbl_ch in 'nat PREROUTING KL_ROUTE_DNS' 'nat PREROUTING KL_ROUTE_TCP' 'mangle PREROUTING KL_ROUTE_UDP' 'mangle INPUT KL_ROUTE_LOOP' 'filter FORWARD KL_ROUTE_FWD'; do\n")
 	b.WriteString("        set -- $tbl_ch\n")
 	b.WriteString("        t=\"$1\"; c=\"$2\"; sub=\"$3\"\n")
-	b.WriteString("        while ipt -t \"$t\" -D \"$c\" -m comment --comment KEENLOOM_ROUTE -j \"$sub\"; do :; done\n")
+	b.WriteString("        flush_tag_chain \"$t\" \"$c\" KEENLOOM_ROUTE\n")
 	b.WriteString("        ipt -t \"$t\" -F \"$sub\" || true\n")
 	b.WriteString("        ipt -t \"$t\" -X \"$sub\" || true\n")
 	b.WriteString("    done\n")
@@ -148,8 +148,8 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 
 	b.WriteString("    ipt -t mangle -N KL_ROUTE_UDP || true\n")
 	b.WriteString("    ipt -t mangle -F KL_ROUTE_UDP || true\n")
+	b.WriteString("    flush_tag_chain mangle PREROUTING KEENLOOM_ROUTE\n")
 	b.WriteString("    if [ \"$HAS_TPROXY\" = \"1\" ]; then\n")
-	writeCommonLANFilter(b, "mangle", "KL_ROUTE_UDP", rp)
 	// Не трогаем ответы чужих соединений
 	fmt.Fprintf(b, "        ipt -t mangle -A KL_ROUTE_UDP -m conntrack --ctdir REPLY -m mark ! --mark 0x%x/0x%x -j RETURN || true\n", rp.TProxyMark, rp.TProxyMask)
 	// Порт 53 обрабатывается через nat PREROUTING (KL_ROUTE_DNS), не дублируем в TPROXY
@@ -160,33 +160,37 @@ func appendRoutingHookSection(b *bytes.Buffer, rp *RoutingFirewallPlan) {
 	writeCommonBypasses(b, "mangle", "KL_ROUTE_UDP", rp)
 	writeCaptureTargets(b, "mangle", "KL_ROUTE_UDP", "udp", rp, fmt.Sprintf("-j TPROXY --on-port %d --on-ip 127.0.0.1 --tproxy-mark 0x%x/0x%x", rp.TProxyPort, rp.TProxyMark, rp.TProxyMask))
 	fmt.Fprintf(b, "        ipt -t mangle -A KL_ROUTE_UDP -m mark --mark 0x%x/0x%x -j CONNMARK --save-mark --nfmask 0x%x --ctmask 0x%x || true\n", rp.TProxyMark, rp.TProxyMask, rp.TProxyMask, rp.TProxyMask)
-	b.WriteString("        ensure_top_rule mangle PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_UDP\n")
+	// Точные per-interface прыжки гарантируют перехват ТОЛЬКО выбранных LAN-сегментов и серверных туннелей (WAN никогда не трогается)
+	for _, lanIf := range rp.LANIfaces {
+		fmt.Fprintf(b, "        ensure_top_rule mangle PREROUTING -i %s -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_UDP\n", lanIf)
+	}
 	// Хирургический сброс только помеченных UDP-потоков из PPE/conntrack (XKeen fix)
 	fmt.Fprintf(b, "        if command -v conntrack >/dev/null 2>&1; then conntrack -D -f ipv4 -p udp -m 0x%x 2>/dev/null || true; fi\n", rp.TProxyMark)
-	b.WriteString("    else\n")
-	b.WriteString("        while ipt -t mangle -D PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_UDP; do :; done\n")
 	b.WriteString("    fi\n")
 	b.WriteString("fi\n\n")
 
 	// 2) NAT: прозрачный перехват DNS + TCP REDIRECT
 	b.WriteString("if [ -z \"$table\" ] || [ \"$table\" = \"nat\" ]; then\n")
+	b.WriteString("    flush_tag_chain nat PREROUTING KEENLOOM_ROUTE\n")
 	b.WriteString("    ipt -t nat -N KL_ROUTE_DNS || true\n")
 	b.WriteString("    ipt -t nat -F KL_ROUTE_DNS || true\n")
-	writeCommonLANFilter(b, "nat", "KL_ROUTE_DNS", rp)
 	writeSrcBypasses(b, "nat", "KL_ROUTE_DNS", rp)
 	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p udp --dport 53 -j REDIRECT --to-ports %d || true\n", rp.DNSPort)
 	fmt.Fprintf(b, "    ipt -t nat -A KL_ROUTE_DNS -p tcp --dport 53 -j REDIRECT --to-ports %d || true\n", rp.DNSPort)
 
 	b.WriteString("    ipt -t nat -N KL_ROUTE_TCP || true\n")
 	b.WriteString("    ipt -t nat -F KL_ROUTE_TCP || true\n")
-	writeCommonLANFilter(b, "nat", "KL_ROUTE_TCP", rp)
 	b.WriteString("    ipt -t nat -A KL_ROUTE_TCP -p tcp --dport 53 -j RETURN || true\n")
 	writeCommonBypasses(b, "nat", "KL_ROUTE_TCP", rp)
 	writeCaptureTargets(b, "nat", "KL_ROUTE_TCP", "tcp", rp, fmt.Sprintf("-j REDIRECT --to-ports %s", redirRange))
 
-	// Порядок LIFO: сначала вставляем KL_ROUTE_TCP, затем выше него KL_ROUTE_DNS на позицию 1
-	b.WriteString("    ensure_top_rule nat PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_TCP\n")
-	b.WriteString("    ensure_top_rule nat PREROUTING -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_DNS\n")
+	// Порядок LIFO: сначала вставляем KL_ROUTE_TCP для каждого сегмента, затем выше него KL_ROUTE_DNS на позицию 1
+	for _, lanIf := range rp.LANIfaces {
+		fmt.Fprintf(b, "    ensure_top_rule nat PREROUTING -i %s -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_TCP\n", lanIf)
+	}
+	for _, lanIf := range rp.LANIfaces {
+		fmt.Fprintf(b, "    ensure_top_rule nat PREROUTING -i %s -m comment --comment KEENLOOM_ROUTE -j KL_ROUTE_DNS\n", lanIf)
+	}
 	b.WriteString("fi\n\n")
 
 	// 3) FILTER FORWARD: защита от утечки FakeIP наружу + UDP/443 REJECT в fallback-режиме без TPROXY
@@ -222,26 +226,6 @@ func writeIpsetSwap(b *bytes.Buffer, name, setType string, items []string) {
 	}
 	fmt.Fprintf(b, "    \"$IPSET\" swap %s %s 2>/dev/null || true\n", tmp, name)
 	fmt.Fprintf(b, "    \"$IPSET\" destroy %s 2>/dev/null || true\n", tmp)
-}
-
-func writeCommonLANFilter(b *bytes.Buffer, tbl, chain string, rp *RoutingFirewallPlan) {
-	if len(rp.LANIfaces) == 1 {
-		fmt.Fprintf(b, "        ipt -t %s -A %s ! -i %s -j RETURN || true\n", tbl, chain, rp.LANIfaces[0])
-		return
-	}
-	// Несколько LAN-сегментов: пропускаем только перечисленные, остальные RETURN.
-	// Используем проверку через подцепочку/условия.
-	b.WriteString("        # Проверка активных LAN-сегментов\n")
-	cond := make([]string, 0, len(rp.LANIfaces))
-	for _, ifc := range rp.LANIfaces {
-		cond = append(cond, "! -i "+ifc)
-	}
-	_ = cond
-	// В POSIX iptables нельзя передать два `-i`, поэтому для нескольких интерфейсов
-	// делаем обратную проверку через временный mark не нужен — просто прыгаем в цепочку только с нужных -i нельзя без дублирования,
-	// а внутри цепочки возвращаем, если не совпало: используем по одному правилу RETURN на не-LAN интерфейсы или прыжки по -i.
-	// Для простоты и надёжности: пропускаем пакеты с lo и WAN, а для каждого LAN оставляем вход.
-	fmt.Fprintf(b, "        ipt -t %s -A %s -i lo -j RETURN || true\n", tbl, chain)
 }
 
 func writeSrcBypasses(b *bytes.Buffer, tbl, chain string, rp *RoutingFirewallPlan) {

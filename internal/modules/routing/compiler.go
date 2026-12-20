@@ -606,7 +606,40 @@ func Compile(in CompileInput) (CompiledPlan, error) {
 			combinedEntries = append(combinedEntries, r.Match.Entries...)
 			combinedEntries = append(combinedEntries, fallbackDoms...)
 
-			// 3) Кэшированные текстовые удалённые списки
+			// 3) Кэшированные теги из geosite.dat / geoip.dat (потоково нарезанные)
+			for _, gt := range r.Match.GeoTags {
+				if in.ListCache == nil || strings.TrimSpace(gt.Tag) == "" {
+					continue
+				}
+				tagName := strings.ToLower(strings.TrimSpace(gt.Tag))
+				if gt.Kind == "geoip" {
+					if ext, ok := in.ListCache.LoadGeoIPTag(tagName); ok && len(ext.CIDRs) > 0 {
+						ruleCIDRs = append(ruleCIDRs, ext.CIDRs...)
+					} else {
+						plan.Warnings = append(plan.Warnings, fmt.Sprintf("Тег geoip:%s ещё не загружен — нажмите «Обновить базы Geo».", tagName))
+					}
+				} else {
+					if ext, ok := in.ListCache.LoadGeoSiteTag(tagName); ok && (len(ext.Domains)+len(ext.DomainSuffixes)+len(ext.DomainKeywords) > 0) {
+						gRule := map[string]any{}
+						if len(ext.Domains) > 0 {
+							gRule["domain"] = ext.Domains
+						}
+						if len(ext.DomainSuffixes) > 0 {
+							gRule["domain_suffix"] = ext.DomainSuffixes
+						}
+						if len(ext.DomainKeywords) > 0 {
+							gRule["domain_keyword"] = ext.DomainKeywords
+						}
+						t := "geosite-" + sanitizeTag(tagName)
+						addInlineRuleSet(t, gRule)
+						domRSTags = append(domRSTags, t)
+					} else {
+						plan.Warnings = append(plan.Warnings, fmt.Sprintf("Тег geosite:%s ещё не загружен — нажмите «Обновить базы Geo».", tagName))
+					}
+				}
+			}
+
+			// 4) Кэшированные текстовые / .srs удалённые списки
 			for _, rl := range r.Match.RemoteLists {
 				if in.ListCache == nil || strings.TrimSpace(rl.URL) == "" {
 					continue

@@ -3,6 +3,7 @@
 	import {
 		api,
 		type RoutingConnection,
+		type RoutingGroup,
 		type RoutingRule,
 		type RoutingSubscription
 	} from '$lib/api';
@@ -19,6 +20,7 @@
 	import MoreMenu from '$lib/components/ui/MoreMenu.svelte';
 	import StatusBadge from '$lib/components/ui/StatusBadge.svelte';
 	import ConnectionFormModal from '$lib/features/routing/ConnectionFormModal.svelte';
+	import GroupFormModal from '$lib/features/routing/GroupFormModal.svelte';
 	import RuleFormModal from '$lib/features/routing/RuleFormModal.svelte';
 	import SubscriptionFormModal from '$lib/features/routing/SubscriptionFormModal.svelte';
 	import {
@@ -50,11 +52,19 @@
 	let subModalOpen = $state(false);
 	let editingSub = $state<RoutingSubscription | null>(null);
 
+	let grpModalOpen = $state(false);
+	let editingGrp = $state<RoutingGroup | null>(null);
+
+	let refreshingGeo = $state(false);
+	let uploadingGeo = $state(false);
+
 	let logOpen = $state(false);
 
 	// Локальные поля вкладки «Настройки»
 	let dnsMode = $state<'router' | 'custom'>('router');
 	let customDns = $state('');
+	let geoSiteUrl = $state('');
+	let geoIpUrl = $state('');
 	let corePref = $state<'auto' | 'sing-box' | 'sing-box-lite'>('auto');
 	let activeSegments = $state<string[]>(['Bridge0']);
 	let includeServerTunnels = $state(false);
@@ -80,7 +90,7 @@
 		{
 			id: 'connections',
 			label: 'Подключения',
-			count: config ? config.subscriptions.length + config.connections.length : null
+			count: config ? config.subscriptions.length + config.connections.length + config.groups.length : null
 		},
 		{ id: 'settings', label: 'Настройки', count: null }
 	]);
@@ -102,6 +112,8 @@
 	function syncSettingsFromConfig(cfg: NonNullable<typeof config>) {
 		dnsMode = cfg.settings.dnsMode === 'custom' ? 'custom' : 'router';
 		customDns = cfg.settings.customDns ?? '';
+		geoSiteUrl = cfg.settings.geoSiteUrl ?? '';
+		geoIpUrl = cfg.settings.geoIpUrl ?? '';
 		corePref = cfg.corePreference ?? 'auto';
 		activeSegments = [...(cfg.settings.segments ?? ['Bridge0'])];
 		includeServerTunnels = Boolean(cfg.settings.includeServerTunnels);
@@ -228,9 +240,20 @@
 	}
 
 	async function handleDeleteConnection(c: RoutingConnection) {
+		let deps: string[] = [];
+		try {
+			const res = await api.routingCheckConnectionDeps(c.id);
+			deps = res.dependencies ?? [];
+		} catch {
+			// игнорируем ошибку предпросмотра
+		}
+		if (deps.length > 0) {
+			app.notifyError(`Сначала отвяжите подключение «${c.name}» от: ${deps.join(', ')}`);
+			return;
+		}
 		const ok = await ui.confirm({
 			title: `Удалить подключение «${c.name}»?`,
-			message: 'Если это подключение используется в правилах, сначала выберите для них другой выход.',
+			message: 'Подключение будет безвозвратно удалено из конфигурации маршрутизации.',
 			confirmLabel: 'Удалить',
 			danger: true
 		});
@@ -243,9 +266,20 @@
 	}
 
 	async function handleDeleteSubscription(s: RoutingSubscription) {
+		let deps: string[] = [];
+		try {
+			const res = await api.routingCheckSubscriptionDeps(s.id);
+			deps = res.dependencies ?? [];
+		} catch {
+			// игнорируем ошибку предпросмотра
+		}
+		if (deps.length > 0) {
+			app.notifyError(`Сначала отвяжите подписку «${s.name}» от: ${deps.join(', ')}`);
+			return;
+		}
 		const ok = await ui.confirm({
 			title: `Удалить подписку «${s.name}»?`,
-			message: 'Список серверов подписки будет удалён. Если подписка указана в правилах, сначала переназначьте их.',
+			message: 'Список серверов подписки будет удалён из конфигурации маршрутизации.',
 			confirmLabel: 'Удалить',
 			danger: true
 		});
@@ -255,6 +289,66 @@
 			routingStore.patchState(res);
 			app.notifySuccess('Подписка удалена');
 		});
+	}
+
+	async function handleDeleteGroup(g: RoutingGroup) {
+		let deps: string[] = [];
+		try {
+			const res = await api.routingCheckGroupDeps(g.id);
+			deps = res.dependencies ?? [];
+		} catch {
+			// игнорируем ошибку предпросмотра
+		}
+		if (deps.length > 0) {
+			app.notifyError(`Сначала отвяжите группу «${g.name}» от: ${deps.join(', ')}`);
+			return;
+		}
+		const ok = await ui.confirm({
+			title: `Удалить группу «${g.name}»?`,
+			message: 'Группа резервирования / цепочка будет удалена.',
+			confirmLabel: 'Удалить',
+			danger: true
+		});
+		if (!ok) return;
+		await runBusy(async () => {
+			const res = await api.routingDeleteGroup(g.id);
+			routingStore.patchState(res);
+			app.notifySuccess('Группа удалена');
+		});
+	}
+
+	async function handleRefreshGeo(kind: 'geosite' | 'geoip' | 'both' = 'both') {
+		if (refreshingGeo) return;
+		refreshingGeo = true;
+		try {
+			const res = await api.routingRefreshGeo(kind);
+			routingStore.patchState({ status: res.status });
+			if (res.errors && res.errors.length > 0) {
+				app.notifyError(`Частичное обновление Geo: ${res.errors.join('; ')}`);
+			} else {
+				const gs = res.geosite?.length ?? 0;
+				const gi = res.geoip?.length ?? 0;
+				app.notifySuccess(`Базы Geo обновлены (тегов geosite: ${gs}, geoip: ${gi})`);
+			}
+		} catch (err) {
+			app.notifyError(getErrorMessage(err, 'Не удалось обновить базы Geo'));
+		} finally {
+			refreshingGeo = false;
+		}
+	}
+
+	async function handleUploadGeo(kind: 'geosite' | 'geoip', file: File | undefined) {
+		if (!file || uploadingGeo) return;
+		uploadingGeo = true;
+		try {
+			const res = await api.routingUploadGeo(kind, file);
+			routingStore.patchState({ status: res.status });
+			app.notifySuccess(`База ${kind}.dat загружена: тегов ${res.tagCount}, нарезано ${res.sliced}`);
+		} catch (err) {
+			app.notifyError(getErrorMessage(err, `Не удалось обработать ${kind}.dat`));
+		} finally {
+			uploadingGeo = false;
+		}
 	}
 
 	async function handleRefreshSub(s: RoutingSubscription) {
@@ -307,6 +401,8 @@
 					...config.settings,
 					dnsMode,
 					customDns: dnsMode === 'custom' ? customDns.trim() : '',
+					geoSiteUrl: geoSiteUrl.trim(),
+					geoIpUrl: geoIpUrl.trim(),
 					segments: activeSegments.length > 0 ? activeSegments : ['Bridge0'],
 					includeServerTunnels,
 					dropAaaa,
@@ -728,6 +824,83 @@
 				</div>
 
 				<div class="flex flex-col gap-3">
+					<div class="kl-toolbar-c">
+						<h2 class="text-[15px] font-semibold">Группы резервирования и цепочки (Multi-hop)</h2>
+						<button
+							type="button"
+							class="kl-btn kl-btn-sm"
+							onclick={() => {
+								editingGrp = null;
+								grpModalOpen = true;
+							}}
+						>
+							<Icon name="plus" size={14} />
+							<span>Создать группу / цепочку</span>
+						</button>
+					</div>
+
+					{#if config.groups.length === 0}
+						<ListState loading={false}>
+							Групп и цепочек пока нет. Например, можно собрать цепочку «VK TURN → зарубежный VPN» или авто-резерв из двух провайдеров.
+						</ListState>
+					{:else}
+						<div class="kl-card divide-y divide-border">
+							{#each config.groups as grp (grp.id)}
+								<div class="p-4 flex items-center justify-between gap-3 flex-wrap">
+									<div class="min-w-0">
+										<div class="flex items-center gap-2 flex-wrap">
+											<span class="font-medium text-[14px]">{grp.name}</span>
+											<StatusBadge
+												text={grp.mode === 'chain'
+													? 'Цепочка'
+													: grp.mode === 'failover'
+														? 'Резерв'
+														: grp.mode === 'urltest'
+															? 'Автовыбор'
+															: 'Вручную'}
+												variant="teal"
+											/>
+										</div>
+										<div class="text-[12px] text-muted mt-1">
+											{grp.members
+												.map((m) => targetLabel(m, config, interfaces))
+												.join(grp.mode === 'chain' ? ' → ' : ' · ')}
+										</div>
+									</div>
+									<MoreMenu label={`Ещё действия для группы ${grp.name}`}>
+										{#snippet children(close)}
+											<button
+												type="button"
+												class="kl-more-menu-item"
+												onclick={() => {
+													close();
+													editingGrp = grp;
+													grpModalOpen = true;
+												}}
+											>
+												<Icon name="edit" size={14} />
+												<span>Изменить</span>
+											</button>
+											<button
+												type="button"
+												class="kl-more-menu-item is-danger"
+												onclick={() => {
+													close();
+													void handleDeleteGroup(grp);
+												}}
+											>
+												<Icon name="trash" size={14} />
+												<span>Удалить</span>
+											</button>
+										{/snippet}
+									</MoreMenu>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
+				<div class="flex flex-col gap-3">
 					<h2 class="text-[15px] font-semibold">Выходы Keenloom и интерфейсы роутера</h2>
 					{#if interfaces.length === 0}
 						<ListState loading={false}>Активные выходы Keenloom и VPN-интерфейсы Keenetic не найдены.</ListState>
@@ -836,6 +1009,71 @@
 					</label>
 				</FormSection>
 
+				<FormSection title="Базы GeoSite / GeoIP (.dat)">
+					{#snippet action()}
+						<button
+							type="button"
+							class="kl-btn kl-btn-sm"
+							disabled={refreshingGeo}
+							onclick={() => handleRefreshGeo('both')}
+						>
+							<Icon name="refresh" size={14} />
+							<span>{refreshingGeo ? 'Обновляю…' : 'Обновить базы Geo'}</span>
+						</button>
+					{/snippet}
+					<p class="text-[13px] text-muted m-0">
+						База скачивается потоково (~64 КБ RAM), вырезаются только выбранные в правилах теги, а сам большой файл .dat сразу удаляется.
+					</p>
+					<FormField for="routeGeoSiteUrl" label="URL базы geosite.dat (пусто = Loyalsoldier)">
+						<input
+							id="routeGeoSiteUrl"
+							class="kl-input"
+							type="url"
+							placeholder="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+							bind:value={geoSiteUrl}
+						/>
+					</FormField>
+					<FormField for="routeGeoIpUrl" label="URL базы geoip.dat (пусто = Loyalsoldier)">
+						<input
+							id="routeGeoIpUrl"
+							class="kl-input"
+							type="url"
+							placeholder="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
+							bind:value={geoIpUrl}
+						/>
+					</FormField>
+					<div class="flex items-center gap-2 flex-wrap">
+						<label class="kl-btn kl-btn-sm cursor-pointer">
+							<Icon name="upload" size={14} />
+							<span>{uploadingGeo ? 'Обработка…' : 'Загрузить geosite.dat'}</span>
+							<input
+								type="file"
+								accept=".dat"
+								class="sr-only"
+								disabled={uploadingGeo}
+								onchange={(e) => {
+									void handleUploadGeo('geosite', e.currentTarget.files?.[0]);
+									e.currentTarget.value = '';
+								}}
+							/>
+						</label>
+						<label class="kl-btn kl-btn-sm cursor-pointer">
+							<Icon name="upload" size={14} />
+							<span>{uploadingGeo ? 'Обработка…' : 'Загрузить geoip.dat'}</span>
+							<input
+								type="file"
+								accept=".dat"
+								class="sr-only"
+								disabled={uploadingGeo}
+								onchange={(e) => {
+									void handleUploadGeo('geoip', e.currentTarget.files?.[0]);
+									e.currentTarget.value = '';
+								}}
+							/>
+						</label>
+					</div>
+				</FormSection>
+
 				<details class="kl-card p-4">
 					<summary class="text-[14px] font-medium cursor-pointer">Расширенные параметры</summary>
 					<div class="flex flex-col gap-3 mt-4">
@@ -902,6 +1140,13 @@
 			onSaved={refreshAll}
 		/>
 		<SubscriptionFormModal bind:open={subModalOpen} subscription={editingSub} onSaved={refreshAll} />
+		<GroupFormModal
+			bind:open={grpModalOpen}
+			group={editingGrp}
+			{config}
+			{interfaces}
+			onSaved={refreshAll}
+		/>
 	{/if}
 
 	<LiveLogModal

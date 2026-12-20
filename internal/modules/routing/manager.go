@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -590,6 +591,153 @@ func (m *Manager) RefreshLists(ctx context.Context) (int, []string) {
 		m.opMu.Unlock()
 	}
 	return updatedCount, errs
+}
+
+// RefreshGeoData скачивает geosite.dat или geoip.dat во временный файл на диске (не в RAM tmpfs!),
+// потоково строит индекс тегов и нарезает ТОЛЬКО используемые в правилах теги в компактные JSON,
+// после чего сразу удаляет исходный .dat.
+func (m *Manager) RefreshGeoData(ctx context.Context, kind string, extraTags []string) ([]GeoTagInfo, int, error) {
+	if kind != "geosite" && kind != "geoip" {
+		return nil, 0, errors.New("укажите kind: geosite или geoip")
+	}
+	cfg := m.store.Get()
+	rawURL := DefaultGeoSiteURL
+	if kind == "geosite" && strings.TrimSpace(cfg.Settings.GeoSiteURL) != "" {
+		rawURL = strings.TrimSpace(cfg.Settings.GeoSiteURL)
+	}
+	if kind == "geoip" {
+		rawURL = DefaultGeoIPURL
+		if strings.TrimSpace(cfg.Settings.GeoIPURL) != "" {
+			rawURL = strings.TrimSpace(cfg.Settings.GeoIPURL)
+		}
+	}
+
+	tmpDir := filepath.Dir(m.listCache.dir)
+	_ = os.MkdirAll(tmpDir, 0o700)
+	tmpFile, err := os.CreateTemp(tmpDir, ".tmp-"+kind+"-*.dat")
+	if err != nil {
+		return nil, 0, fmt.Errorf("create temp %s: %w", kind, err)
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	downloadTo := func(viaProxy bool) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("User-Agent", "keenloom/1.0")
+		resp, err := m.outboundHTTPClient(viaProxy).Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		if _, err := tmpFile.Seek(0, 0); err != nil {
+			return err
+		}
+		if err := tmpFile.Truncate(0); err != nil {
+			return err
+		}
+		const maxDatBytes = 64 << 20
+		n, err := io.Copy(tmpFile, io.LimitReader(resp.Body, maxDatBytes+1))
+		if err != nil {
+			return err
+		}
+		if n > maxDatBytes {
+			return errors.New("размер .dat превышает 64 МиБ")
+		}
+		return nil
+	}
+
+	dlErr := downloadTo(false)
+	if dlErr != nil && m.isRunning() {
+		if err2 := downloadTo(true); err2 == nil {
+			dlErr = nil
+		}
+	}
+	_ = tmpFile.Close()
+	if dlErr != nil {
+		return nil, 0, fmt.Errorf("загрузка %s.dat: %w", kind, dlErr)
+	}
+
+	return m.ProcessGeoDatFile(ctx, kind, tmpPath, extraTags)
+}
+
+// ProcessGeoDatFile потоково индексирует и нарезает выбранные теги из локального файла .dat.
+func (m *Manager) ProcessGeoDatFile(ctx context.Context, kind, datPath string, extraTags []string) ([]GeoTagInfo, int, error) {
+	if kind != "geosite" && kind != "geoip" {
+		return nil, 0, errors.New("укажите kind: geosite или geoip")
+	}
+	tags, err := ListGeoDatTags(datPath, kind)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := m.listCache.SaveGeoIndex(kind, tags); err != nil {
+		return nil, 0, err
+	}
+
+	// Собираем теги, используемые в правилах + явно запрошенные
+	cfg := m.store.Get()
+	wantSet := map[string]bool{}
+	for _, t := range extraTags {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if t != "" {
+			wantSet[t] = true
+		}
+	}
+	for _, r := range cfg.Rules {
+		for _, gt := range r.Match.GeoTags {
+			if gt.Kind == kind && strings.TrimSpace(gt.Tag) != "" {
+				wantSet[strings.ToLower(strings.TrimSpace(gt.Tag))] = true
+			}
+		}
+	}
+	wanted := mapKeysSorted(wantSet)
+	maxCap := defaultGeoTagCap
+	if readTotalMemMB() > 0 && readTotalMemMB() < 200 {
+		maxCap = lowMemGeoTagCap
+	}
+
+	sliced := 0
+	if len(wanted) > 0 {
+		if kind == "geosite" {
+			extracted, err := ExtractGeoSiteTags(datPath, wanted, maxCap)
+			if err != nil {
+				return tags, 0, err
+			}
+			for _, ext := range extracted {
+				if err := m.listCache.SaveGeoSiteTag(ext); err != nil {
+					return tags, sliced, err
+				}
+				sliced++
+			}
+		} else {
+			extracted, err := ExtractGeoIPTags(datPath, wanted, maxCap)
+			if err != nil {
+				return tags, 0, err
+			}
+			for _, ext := range extracted {
+				if err := m.listCache.SaveGeoIPTag(ext); err != nil {
+					return tags, sliced, err
+				}
+				sliced++
+			}
+		}
+	}
+
+	if sliced > 0 && cfg.Enabled {
+		m.opMu.Lock()
+		_ = m.applyLocked(ctx, cfg)
+		m.opMu.Unlock()
+	}
+	return tags, sliced, nil
+}
+
+func (m *Manager) GeoIndex(kind string) []GeoTagInfo {
+	return m.listCache.LoadGeoIndex(kind)
 }
 
 func (m *Manager) ProbeTargetDelay(ctx context.Context, targetTag string) (int, error) {

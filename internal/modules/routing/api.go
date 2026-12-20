@@ -4,10 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nikpsov/keenloom/internal/httpx"
 )
 
 type apiHandlers struct {
@@ -206,6 +211,11 @@ func (h *apiHandlers) UpdateConnection(w http.ResponseWriter, r *http.Request) {
 func (h *apiHandlers) DeleteConnection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	ref := "conn:" + id
+	if r.URL.Query().Get("dryRun") == "1" {
+		cur := h.mgr.Store().Get()
+		writeJSON(w, http.StatusOK, map[string]any{"dependencies": findTargetDeps(&cur, ref)})
+		return
+	}
 	cfg, err := h.mgr.ApplyConfig(r.Context(), func(c *Config) error {
 		if deps := findTargetDeps(c, ref); len(deps) > 0 && r.URL.Query().Get("force") != "1" {
 			return fmt.Errorf("подключение используется в правилах/группах: %s", strings.Join(deps, ", "))
@@ -374,6 +384,11 @@ func (h *apiHandlers) UpdateSubscription(w http.ResponseWriter, r *http.Request)
 func (h *apiHandlers) DeleteSubscription(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	ref := "sub:" + id
+	if r.URL.Query().Get("dryRun") == "1" {
+		cur := h.mgr.Store().Get()
+		writeJSON(w, http.StatusOK, map[string]any{"dependencies": findTargetDeps(&cur, ref)})
+		return
+	}
 	cfg, err := h.mgr.ApplyConfig(r.Context(), func(c *Config) error {
 		if deps := findTargetDeps(c, ref); len(deps) > 0 && r.URL.Query().Get("force") != "1" {
 			return fmt.Errorf("подписка используется в правилах/группах: %s", strings.Join(deps, ", "))
@@ -486,6 +501,11 @@ func (h *apiHandlers) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 func (h *apiHandlers) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	ref := "group:" + id
+	if r.URL.Query().Get("dryRun") == "1" {
+		cur := h.mgr.Store().Get()
+		writeJSON(w, http.StatusOK, map[string]any{"dependencies": findTargetDeps(&cur, ref)})
+		return
+	}
 	cfg, err := h.mgr.ApplyConfig(r.Context(), func(c *Config) error {
 		if deps := findTargetDeps(c, ref); len(deps) > 0 && r.URL.Query().Get("force") != "1" {
 			return fmt.Errorf("группа используется в правилах: %s", strings.Join(deps, ", "))
@@ -628,6 +648,90 @@ func (h *apiHandlers) RefreshLists(w http.ResponseWriter, r *http.Request) {
 		"updated": updated,
 		"errors":  errs,
 		"status":  h.mgr.Status(),
+	})
+}
+
+func (h *apiHandlers) GeoTags(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"geosite": h.mgr.GeoIndex("geosite"),
+		"geoip":   h.mgr.GeoIndex("geoip"),
+	})
+}
+
+func (h *apiHandlers) RefreshGeo(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Kind string   `json:"kind"` // "geosite" | "geoip" | "both"
+		Tags []string `json:"tags"`
+	}
+	_ = decodeJSON(w, r, &req, 32<<10)
+	kinds := []string{"geosite", "geoip"}
+	if req.Kind == "geosite" || req.Kind == "geoip" {
+		kinds = []string{req.Kind}
+	}
+	res := map[string]any{}
+	var errs []string
+	for _, k := range kinds {
+		tags, sliced, err := h.mgr.RefreshGeoData(r.Context(), k, req.Tags)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", k, err))
+			continue
+		}
+		res[k] = map[string]any{"tagCount": len(tags), "sliced": sliced}
+	}
+	if len(errs) == len(kinds) {
+		writeError(w, http.StatusBadGateway, strings.Join(errs, "; "), "GEO_REFRESH_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"result":  res,
+		"errors":  errs,
+		"geosite": h.mgr.GeoIndex("geosite"),
+		"geoip":   h.mgr.GeoIndex("geoip"),
+		"status":  h.mgr.Status(),
+	})
+}
+
+func (h *apiHandlers) UploadGeo(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("kind")
+	if kind != "geosite" && kind != "geoip" {
+		writeError(w, http.StatusBadRequest, "укажите ?kind=geosite или ?kind=geoip", "BAD_REQUEST")
+		return
+	}
+	const maxGeoUpload = 64 << 20
+	filePart, err := httpx.ReadMultipartFilePart(w, r, "file", maxGeoUpload)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "ожидается multipart поле file (.dat)", "BAD_UPLOAD")
+		return
+	}
+	defer filePart.Close()
+
+	tmpDir := filepath.Dir(h.mgr.listCache.dir)
+	_ = os.MkdirAll(tmpDir, 0o700)
+	tmpFile, err := os.CreateTemp(tmpDir, ".upload-"+kind+"-*.dat")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error(), "UPLOAD_IO_ERROR")
+		return
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+	_, copyErr := io.Copy(tmpFile, io.LimitReader(filePart, maxGeoUpload+1))
+	_ = tmpFile.Close()
+	if copyErr != nil {
+		writeError(w, http.StatusBadRequest, copyErr.Error(), "UPLOAD_IO_ERROR")
+		return
+	}
+
+	tags, sliced, err := h.mgr.ProcessGeoDatFile(r.Context(), kind, tmpPath, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "GEO_PARSE_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"kind":     kind,
+		"tagCount": len(tags),
+		"sliced":   sliced,
+		"tags":     tags,
+		"status":   h.mgr.Status(),
 	})
 }
 

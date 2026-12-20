@@ -72,6 +72,7 @@ func setupTestEnv(t *testing.T) (config.Paths, string, string, *Manager, *time.T
 	writeFile("modules/hub/config.json", `{"role":"hub","hub":{"nodes":[{"id":"n1"}]}}`)
 	writeFile("modules/hub/state/ctrl.crt", "HUB-CERT")
 	writeFile("modules/hub/state/ctrl.key", "HUB-KEY")
+	writeFile("modules/routing/config.json", `{"enabled":true,"rules":[{"id":"r1","name":"YouTube"}]}`)
 
 	now := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
 	mgr := NewManager(Options{
@@ -100,8 +101,8 @@ func TestDescribeExportInspectSelectiveRestore(t *testing.T) {
 	paths, coresDir, binPath, mgr, _ := setupTestEnv(t)
 
 	sections := mgr.DescribeSections()
-	if len(sections) != 6 {
-		t.Fatalf("expected 6 sections, got %d", len(sections))
+	if len(sections) != 7 {
+		t.Fatalf("expected 7 sections, got %d", len(sections))
 	}
 	for _, s := range sections {
 		if !s.HasData || s.FileCount == 0 {
@@ -115,8 +116,8 @@ func TestDescribeExportInspectSelectiveRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportToWriter: %v", err)
 	}
-	if len(manifest.Sections) != 6 {
-		t.Fatalf("expected 6 sections in manifest, got %d", len(manifest.Sections))
+	if len(manifest.Sections) != 7 {
+		t.Fatalf("expected 7 sections in manifest, got %d", len(manifest.Sections))
 	}
 
 	// Мутируем данные на диске: меняем порт, удаляем acc-1.enc, добавляем stale acc-old.enc, меняем hub, обновляем бинарник и ядро.

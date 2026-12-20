@@ -62,6 +62,8 @@ type RoutingSettings struct {
 	AutoRefreshHours      int      `json:"autoRefreshHours,omitempty"`
 	MemoryLimitMiB        int      `json:"memoryLimitMib,omitempty"`
 	UpdateViaConnectionID string   `json:"updateViaConnectionId,omitempty"`
+	GeoSiteURL            string   `json:"geoSiteUrl,omitempty"`
+	GeoIPURL              string   `json:"geoIpUrl,omitempty"`
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -174,6 +176,7 @@ type RuleMatch struct {
 	Kind        string       `json:"kind"` // "all" | "list"
 	Presets     []string     `json:"presets,omitempty"`
 	Entries     []string     `json:"entries,omitempty"` // смешанный список: домены, *.домен, IP, CIDR
+	GeoTags     []GeoTagRef  `json:"geoTags,omitempty"` // теги из geosite.dat / geoip.dat
 	RemoteLists []RemoteList `json:"remoteLists,omitempty"`
 }
 

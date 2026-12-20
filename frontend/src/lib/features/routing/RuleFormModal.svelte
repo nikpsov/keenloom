@@ -4,6 +4,8 @@
 		api,
 		type RoutingConfig,
 		type RoutingDevice,
+		type RoutingGeoTagInfo,
+		type RoutingGeoTagRef,
 		type RoutingInterfaceTarget,
 		type RoutingPolicy,
 		type RoutingPreset,
@@ -50,12 +52,20 @@
 	let matchKind = $state<'all' | 'list'>('list');
 	let selectedPresets = $state<string[]>([]);
 	let entriesText = $state('');
+	let geoTags = $state<RoutingGeoTagRef[]>([]);
+	let geoKindInput = $state<'geosite' | 'geoip'>('geosite');
+	let geoTagInput = $state('');
+	let geoIndex = $state<{ geosite: RoutingGeoTagInfo[]; geoip: RoutingGeoTagInfo[] }>({
+		geosite: [],
+		geoip: []
+	});
 	let remoteListURL = $state('');
 	let target = $state('direct');
 	let saving = $state(false);
 	let errMsg = $state('');
 
 	function defaultTarget(): string {
+		if (config.groups.length > 0) return `group:${config.groups[0].id}`;
 		if (config.subscriptions.length > 0) return `sub:${config.subscriptions[0].id}`;
 		if (config.connections.length > 0) return `conn:${config.connections[0].id}`;
 		if (interfaces.length > 0) return interfaces[0].id;
@@ -75,6 +85,7 @@
 			matchKind = r.match?.kind ?? 'list';
 			selectedPresets = [...(r.match?.presets ?? [])];
 			entriesText = (r.match?.entries ?? []).join('\n');
+			geoTags = [...(r.match?.geoTags ?? [])];
 			remoteListURL = r.match?.remoteLists?.[0]?.url ?? '';
 			target = r.target || 'direct';
 		} else {
@@ -87,16 +98,44 @@
 			matchKind = 'list';
 			selectedPresets = [];
 			entriesText = '';
+			geoTags = [];
 			remoteListURL = '';
 			target = defaultTarget();
 		}
+		geoTagInput = '';
 	}
 
 	$effect(() => {
 		if (open) {
-			untrack(() => initForm(rule));
+			untrack(() => {
+				initForm(rule);
+				void api
+					.routingGeoTags()
+					.then((res) => {
+						geoIndex = {
+							geosite: res.geosite ?? [],
+							geoip: res.geoip ?? []
+						};
+					})
+					.catch(() => {});
+			});
 		}
 	});
+
+	function addGeoTag() {
+		const clean = geoTagInput.trim().toLowerCase();
+		if (!clean) return;
+		if (geoTags.some((g) => g.kind === geoKindInput && g.tag === clean)) {
+			geoTagInput = '';
+			return;
+		}
+		geoTags = [...geoTags, { kind: geoKindInput, tag: clean }];
+		geoTagInput = '';
+	}
+
+	function removeGeoTag(kind: 'geosite' | 'geoip', tag: string) {
+		geoTags = geoTags.filter((g) => !(g.kind === kind && g.tag === tag));
+	}
 
 	function toggleInList(list: string[], val: string): string[] {
 		return list.includes(val) ? list.filter((x) => x !== val) : [...list, val];
@@ -113,8 +152,14 @@
 			.filter(Boolean);
 		const remoteLists = remoteListURL.trim() ? [{ url: remoteListURL.trim() }] : [];
 
-		if (matchKind === 'list' && selectedPresets.length === 0 && entries.length === 0 && remoteLists.length === 0) {
-			errMsg = 'Выберите хотя бы один сервис, добавьте сайты/IP или переключитесь на «Весь трафик».';
+		if (
+			matchKind === 'list' &&
+			selectedPresets.length === 0 &&
+			entries.length === 0 &&
+			geoTags.length === 0 &&
+			remoteLists.length === 0
+		) {
+			errMsg = 'Выберите хотя бы один сервис, тег Geo, сайты/IP или переключитесь на «Весь трафик».';
 			return;
 		}
 		if (scopeKind === 'devices' && deviceMacs.length === 0) {
@@ -150,6 +195,7 @@
 				kind: matchKind,
 				presets: matchKind === 'list' ? selectedPresets : undefined,
 				entries: matchKind === 'list' ? entries : undefined,
+				geoTags: matchKind === 'list' && geoTags.length > 0 ? geoTags : undefined,
 				remoteLists: matchKind === 'list' ? remoteLists : undefined
 			},
 			target
@@ -316,6 +362,53 @@
 					</FormField>
 
 					<FormField
+						for="ruleGeoTag"
+						label="Теги баз geosite.dat / geoip.dat"
+						hint="Например, geosite:youtube или geoip:ru. Сами базы можно обновить или загрузить на вкладке «Настройки» — на роутере сохраняются только выбранные теги."
+					>
+						<div class="flex items-center gap-2 flex-wrap">
+							<select class="kl-select" aria-label="Тип базы Geo" bind:value={geoKindInput}>
+								<option value="geosite">geosite (домены)</option>
+								<option value="geoip">geoip (IP-подсети)</option>
+							</select>
+							<input
+								id="ruleGeoTag"
+								class="kl-input flex-1"
+								type="text"
+								list="kl-geotag-list"
+								placeholder={geoKindInput === 'geosite' ? 'youtube, category-ru, openai…' : 'ru, telegram, cloudflare…'}
+								bind:value={geoTagInput}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') {
+										e.preventDefault();
+										addGeoTag();
+									}
+								}}
+							/>
+							<datalist id="kl-geotag-list">
+								{#each (geoKindInput === 'geosite' ? geoIndex.geosite : geoIndex.geoip).slice(0, 200) as item (item.tag)}
+									<option value={item.tag}>{item.tag} ({item.count})</option>
+								{/each}
+							</datalist>
+							<button type="button" class="kl-btn kl-btn-sm" onclick={addGeoTag}>Добавить</button>
+						</div>
+						{#if geoTags.length > 0}
+							<div class="flex flex-wrap gap-1.5 mt-2">
+								{#each geoTags as gt (`${gt.kind}:${gt.tag}`)}
+									<button
+										type="button"
+										class="kl-btn kl-btn-sm"
+										title="Убрать тег"
+										onclick={() => removeGeoTag(gt.kind, gt.tag)}
+									>
+										{gt.kind}:{gt.tag} ×
+									</button>
+								{/each}
+							</div>
+						{/if}
+					</FormField>
+
+					<FormField
 						for="ruleRemoteURL"
 						label="Внешний список по ссылке (.srs)"
 						hint="Необязательно: прямая ссылка на бинарный список правил .srs."
@@ -338,6 +431,13 @@
 					hint="Выберите VPN-подписку, подключение, выход Keenloom или «Напрямую», чтобы исключить выбранные сайты/устройства из правил ниже."
 				>
 					<select id="ruleTarget" class="kl-select" bind:value={target}>
+						{#if config.groups.length > 0}
+							<optgroup label="Группы и цепочки (Multi-hop)">
+								{#each config.groups as grp (grp.id)}
+									<option value={`group:${grp.id}`}>{grp.name}</option>
+								{/each}
+							</optgroup>
+						{/if}
 						{#if config.subscriptions.length > 0}
 							<optgroup label="Подписки VPN">
 								{#each config.subscriptions as sub (sub.id)}

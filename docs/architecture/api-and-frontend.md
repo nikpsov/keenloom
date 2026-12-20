@@ -47,10 +47,11 @@ flowchart LR
 Отдельный Control API внутри туннеля хаба использует TLS с проверкой SPKI. Маршруты `POST /hub/checkin` и `POST /hub/goodbye` не имеют префикса `/api/modules/hub`.
 
 ### Маршруты модуля `routing` (`/api/modules/routing/...`)
-- **Состояние и настройки:** `GET /state` (статус, конфиг, пресеты, снимок устройств/политик/сегментов/интерфейсов Keenetic), `POST /toggle`, `PATCH /settings`, `POST /lists/refresh`, `POST /probe`, `GET|DELETE /logs`.
-- **Подключения, подписки и группы:** `POST /connections/parse`, `POST /connections`, `PATCH|DELETE /connections/{id}`, `POST /subscriptions`, `PATCH|DELETE /subscriptions/{id}`, `POST /subscriptions/{id}/{refresh,select}`, `POST /groups`, `PATCH|DELETE /groups/{id}`.
-- **Единый список правил:** `POST /rules`, `PATCH|DELETE /rules/{id}`, `POST /rules/reorder`. Сохранение применяет конфиг с предварительной проверкой `sing-box check` и авто-откатом при ошибке; переключение сервера в ручной подписке выполняется мгновенно через loopback Clash API.
-- **Экран панели:** `frontend/src/routes/routing/+page.svelte` + `lib/features/routing/` (`RuleFormModal`, `ConnectionFormModal`, `SubscriptionFormModal`, `helpers.ts`) с 3 вкладками («Правила», «Подключения», «Настройки»). В `ComponentsTab` для компонента `routing` мастер установки автоматически предвыбирает `sing-box-lite` при `memTotalMB < 200` и `sing-box` при `>= 200`.
+- **Состояние и настройки:** `GET /state` (статус, конфиг, пресеты, снимок устройств/политик/сегментов/интерфейсов Keenetic), `POST /toggle`, `PATCH /settings`, `POST /lists/refresh`, `GET /geodata/tags`, `POST /geodata/refresh`, `POST /geodata/upload`, `POST /probe`, `GET|DELETE /logs`.
+- **Подключения, подписки и группы:** `POST /connections/parse`, `POST /connections`, `PATCH|DELETE /connections/{id}` (`?dryRun=1` возвращает зависимые правила/группы), `POST /subscriptions`, `PATCH|DELETE /subscriptions/{id}`, `POST /subscriptions/{id}/{refresh,select}`, `POST /groups`, `PATCH|DELETE /groups/{id}`.
+- **Единый список правил:** `POST /rules`, `PATCH|DELETE /rules/{id}`, `POST /rules/reorder`. Сохранение применяет конфиг с предварительной проверкой `sing-box check` и авто-откатом при ошибке; переключение сервера в ручной подписке выполняется мгновенно через loopback Clash API. Потоковый парсер `.dat` нарезает только используемые теги и сразу удаляет временный `.dat`.
+- **Интеграция с платформой:** провайдер `routing.UpdateProxyProvider` (`klroute`) регистрируется в `internal/updateproxy` для загрузки обновлений через локальный прокси маршрутизации; секция `backup.SectionRouting` сохраняет `/opt/etc/keenloom/modules/routing/config.json`.
+- **Экран панели:** `frontend/src/routes/routing/+page.svelte` + `lib/features/routing/` (`RuleFormModal`, `ConnectionFormModal`, `SubscriptionFormModal`, `GroupFormModal`, `helpers.ts`) с 3 вкладками («Правила», «Подключения», «Настройки»). В `ComponentsTab` для компонента `routing` мастер установки автоматически предвыбирает `sing-box-lite` при `memTotalMB < 200` и `sing-box` при `>= 200`.
 
 ## Страницы и состояние
 

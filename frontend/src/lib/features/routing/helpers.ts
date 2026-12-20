@@ -19,6 +19,9 @@ export const SUB_MODE_HINT =
 export const DNS_MODE_HINT =
 	'Системный DNS роутера — обычные сайты работают через настройки DNS самого Keenetic (включая DoT/DoH и локальные имена). Свой DNS-сервер — отправлять обычные запросы на указанный DoH, DoT или IP-адрес.';
 
+export const GROUP_MODE_HINT =
+	'Цепочка (Multi-hop) — трафик идёт последовательно через все узлы списка (например, туннель VK TURN → зарубежный VPN). Автовыбор быстрого — роутер выбирает узел с минимальной задержкой. Резервный по порядку — использует первый доступный выход и переключается на запасной при сбое. Выбор вручную — ручное переключение выхода.';
+
 export function targetLabel(
 	target: string,
 	cfg: RoutingConfig,
@@ -91,6 +94,11 @@ export function matchLabel(rule: RoutingRule, presets: RoutingPreset[]): string 
 	const entriesCount = (rule.match.entries ?? []).length;
 	if (entriesCount > 0) {
 		parts.push(`свои адреса (${entriesCount})`);
+	}
+	const geoTags = rule.match.geoTags ?? [];
+	if (geoTags.length > 0) {
+		const preview = geoTags.slice(0, 3).map((g) => `${g.kind}:${g.tag}`).join(', ');
+		parts.push(geoTags.length <= 3 ? `Geo (${preview})` : `Geo (${preview} +${geoTags.length - 3})`);
 	}
 	const listsCount = (rule.match.remoteLists ?? []).length;
 	if (listsCount > 0) {

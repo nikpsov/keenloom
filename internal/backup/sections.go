@@ -62,9 +62,17 @@ var allSections = []sectionSpec{
 		Dirs:        []string{"modules/hub/state"},
 	},
 	{
+		ID:          SectionRouting,
+		Label:       "Маршрутизация",
+		Description: "Правила маршрутизации, VPN-подписки, подключения, группы и настройки DNS (без кэша списков и бинарников).",
+		HasSecrets:  true,
+		ModuleID:    "routing",
+		Files:       []string{"modules/routing/config.json"},
+	},
+	{
 		ID:            SectionCores,
-		Label:         "Ядра протоколов (MRTT / qWDTT)",
-		Description:   "Установленные файлы протоколов MRTT и qWDTT — позволит восстановить их без повторной загрузки из интернета.",
+		Label:         "Ядра протоколов (MRTT / qWDTT / sing-box)",
+		Description:   "Установленные файлы ядер протоколов — позволит восстановить их без повторной загрузки из интернета.",
 		HasSecrets:    false,
 		ArchDependent: true,
 	},
@@ -351,6 +359,35 @@ func (m *Manager) summarizeSection(sectionID string) string {
 		default:
 			return fmt.Sprintf("роль: %s", cfg.Role)
 		}
+
+	case SectionRouting:
+		raw, err := os.ReadFile(filepath.Join(m.paths.ModuleDir("routing"), "config.json"))
+		if err != nil {
+			return ""
+		}
+		var cfg struct {
+			Rules         []json.RawMessage `json:"rules"`
+			Subscriptions []json.RawMessage `json:"subscriptions"`
+			Connections   []json.RawMessage `json:"connections"`
+			Groups        []json.RawMessage `json:"groups"`
+		}
+		if json.Unmarshal(raw, &cfg) != nil {
+			return ""
+		}
+		var parts []string
+		if len(cfg.Rules) > 0 {
+			parts = append(parts, fmt.Sprintf("правил: %d", len(cfg.Rules)))
+		}
+		if len(cfg.Subscriptions) > 0 {
+			parts = append(parts, fmt.Sprintf("подписок: %d", len(cfg.Subscriptions)))
+		}
+		if len(cfg.Connections) > 0 {
+			parts = append(parts, fmt.Sprintf("подключений: %d", len(cfg.Connections)))
+		}
+		if len(cfg.Groups) > 0 {
+			parts = append(parts, fmt.Sprintf("групп: %d", len(cfg.Groups)))
+		}
+		return strings.Join(parts, " · ")
 
 	case SectionCores:
 		if m.env != nil {
