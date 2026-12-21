@@ -19,23 +19,22 @@ const (
 	tokenRegenWindow = time.Minute
 )
 
-// loadOrMintToken читает сохранённый X-NDMA-TKN или выпускает новый через /bin/ndmc.
-func loadOrMintToken(ctx context.Context, tokenFile string, forceNew bool) (string, error) {
-	if !forceNew && tokenFile != "" {
-		if raw, err := os.ReadFile(tokenFile); err == nil {
-			if tok := strings.TrimSpace(string(raw)); tok != "" {
-				return tok, nil
-			}
-		}
+func readRCIToken(path string) (string, error) {
+	if path == "" {
+		return "", nil
 	}
-	tok, err := mintTokenViaNDMC(ctx)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
-	if tokenFile != "" {
-		_ = config.WriteFileAtomic(tokenFile, []byte(tok+"\n"), 0o600)
-	}
-	return tok, nil
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func saveRCIToken(path, tok string) error {
+	return config.WriteFileAtomic(path, []byte(tok+"\n"), 0o600)
 }
 
 func mintTokenViaNDMC(ctx context.Context) (string, error) {
@@ -45,7 +44,7 @@ func mintTokenViaNDMC(ctx context.Context) (string, error) {
 	out, err := exec.CommandContext(tctx, ndmcBin, "-c", "authentication token generate "+rciTokenDesc).CombinedOutput()
 	text := ansiCSIRegex.ReplaceAllString(string(out), "")
 	if err != nil {
-		return "", fmt.Errorf("ndmc token generate: %w (%s)", err, strings.TrimSpace(text))
+		return "", fmt.Errorf("ndmc token generate: %w", err)
 	}
 	for _, line := range strings.Split(text, "\n") {
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "token") {

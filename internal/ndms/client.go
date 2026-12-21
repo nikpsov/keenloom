@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,11 +34,13 @@ type ClientOptions struct {
 // Client обеспечивает доступ к NDMS RCI (HTTP -> SCGI 5.01.C.9 -> X-NDMA-TKN 5.02+)
 // с семафором конкурентности и рекурсивной проверкой ошибок внутри HTTP 200.
 type Client struct {
-	baseURL    string
-	scgiSocket string
-	tokenFile  string
-	httpClient *http.Client
-	sem        chan struct{}
+	baseURL      string
+	scgiSocket   string
+	tokenFile    string
+	mintToken    func(context.Context) (string, error)
+	tokenReadErr error
+	httpClient   *http.Client
+	sem          chan struct{}
 
 	mu           sync.Mutex
 	useSCGI      bool
@@ -63,7 +66,9 @@ func NewClient(opts ClientOptions) *Client {
 	tr.MaxIdleConnsPerHost = 24
 	tr.IdleConnTimeout = 90 * time.Second
 
+	tok, readErr := readRCIToken(opts.TokenFile)
 	return &Client{
+		token: tok, tokenReadErr: readErr, mintToken: mintTokenViaNDMC,
 		baseURL:    strings.TrimRight(opts.BaseURL, "/"),
 		scgiSocket: opts.SCGISocket,
 		tokenFile:  opts.TokenFile,
@@ -80,15 +85,6 @@ func (c *Client) DetectRouter(ctx context.Context) RouterInfo {
 	// Канал 1: ndmc (позволяет узнать >= 5.02 до первого HTTP-запроса).
 	if raw, err := runNDMCVersion(ctx); err == nil {
 		info = ParseNDMCVersion(raw)
-	}
-
-	// Если прошивка >= 5.02, заранее подгружаем/выпускаем X-NDMA-TKN.
-	if info.SupportsRCIToken {
-		if tok, err := loadOrMintToken(ctx, c.tokenFile, false); err == nil {
-			c.mu.Lock()
-			c.token = tok
-			c.mu.Unlock()
-		}
 	}
 
 	// Канал 2: RCI /show/version (уточняет модель, архитектуру и проверяет транспорт).
@@ -260,11 +256,13 @@ func (c *Client) do(ctx context.Context, method, rciPath string, body []byte) ([
 	// KeeneticOS 5.02+: 401/403 + X-Detail 0x2312 / 0x1218 -> перевыпускаем X-NDMA-TKN.
 	if (status == http.StatusUnauthorized || status == http.StatusForbidden) &&
 		(strings.Contains(xDetail, "0x2312") || strings.Contains(xDetail, "0x1218")) {
-		if newTok, ok := c.tryRegenToken(ctx); ok {
-			status, _, respBody, err = c.doHTTP(ctx, method, rciPath, ct, body, newTok)
-			if err != nil {
-				return nil, err
-			}
+		newTok, regenErr := c.tryRegenToken(ctx, tok)
+		if regenErr != nil {
+			return nil, fmt.Errorf("rci http status %d (X-Detail=%s): %w", status, xDetail, regenErr)
+		}
+		status, xDetail, respBody, err = c.doHTTP(ctx, method, rciPath, ct, body, newTok)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -274,23 +272,31 @@ func (c *Client) do(ctx context.Context, method, rciPath string, body []byte) ([
 	return respBody, nil
 }
 
-func (c *Client) tryRegenToken(ctx context.Context) (string, bool) {
+func (c *Client) tryRegenToken(ctx context.Context, rejected string) (string, error) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token != rejected {
+		return c.token, nil
+	}
+	if c.tokenReadErr != nil {
+		return "", c.tokenReadErr
+	}
+	if c.tokenFile == "" {
+		return "", errors.New("rci token file not configured")
+	}
 	if !c.lastTokRegen.IsZero() && time.Since(c.lastTokRegen) < tokenRegenWindow {
-		c.mu.Unlock()
-		return "", false
+		return "", errors.New("rci token renewal rate limited")
 	}
 	c.lastTokRegen = time.Now()
-	c.mu.Unlock()
-
-	tok, err := loadOrMintToken(ctx, c.tokenFile, true)
+	tok, err := c.mintToken(ctx)
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	c.mu.Lock()
 	c.token = tok
-	c.mu.Unlock()
-	return tok, true
+	if err := saveRCIToken(c.tokenFile, tok); err != nil {
+		log.Printf("[ndms] Не удалось сохранить токен доступа на диск: %v", err)
+	}
+	return tok, nil
 }
 
 func (c *Client) doHTTP(ctx context.Context, method, rciPath, contentType string, body []byte, token string) (int, string, []byte, error) {

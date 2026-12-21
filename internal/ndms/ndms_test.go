@@ -262,3 +262,35 @@ func TestGetKeenDNSFullDomain(t *testing.T) {
 		})
 	}
 }
+
+func TestRCITokenRestart(t *testing.T) {
+	for _, required := range []bool{false, true} {
+		t.Run(fmt.Sprintf("required=%v", required), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if required && r.Header.Get(rciTokenHeader) != "saved" {
+					w.Header().Set("X-Detail", "0x2312")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				fmt.Fprint(w, `{"release":"5.2.2"}`)
+			}))
+			defer srv.Close()
+			opts := ClientOptions{BaseURL: srv.URL, TokenFile: filepath.Join(t.TempDir(), "rci.token")}
+			minted := 0
+			for range 3 {
+				c := NewClient(opts)
+				c.mintToken = func(context.Context) (string, error) { minted++; return "saved", nil }
+				if _, err := c.do(context.Background(), http.MethodGet, "/show/version", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := 0
+			if required {
+				want = 1
+			}
+			if minted != want {
+				t.Fatalf("minted %d, want %d", minted, want)
+			}
+		})
+	}
+}
