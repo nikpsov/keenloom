@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "mockup": "node tools/mockup/cli.mjs",
     "dev": "vite dev",
     "lint:ui": "node tools/lint-ui.mjs",
     "test:visual": "playwright test --config tests/visual.config.mjs",

@@ -24,6 +24,7 @@ frontend/storybook-static/
 frontend/test-results/
 frontend/playwright-report/
 frontend/.vite/
+frontend/.mockup-*/
 
 # Временные файлы ОС / IDE
 .DS_Store

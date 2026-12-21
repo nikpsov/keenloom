@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Размеры экрана · {{title}} Keenloom</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;color:#142030;background:#dce4ee;font:14px system-ui}
+header{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;padding:12px;background:white;border-bottom:1px solid #c5d2e2}
+button,select,a{font:inherit;border:1px solid #c5d2e2;padding:7px 10px;border-radius:7px;background:white;color:#142030;text-decoration:none;cursor:pointer}
+a{color:#0070c0}main{overflow:auto;padding:16px;display:grid;justify-items:safe center;align-items:start}
+iframe{display:block;border:0;box-shadow:0 6px 24px #14203020;border-radius:8px;background:white}
+@media(max-width:540px){main{padding:0}header{gap:6px;padding:6px}header b{display:none}select,a,button{font-size:12px;padding:6px}iframe{border-radius:0}}
+</style></head>
+<body><header><b>{{title}} · Макет</b>
+<select aria-label="Ширина экрана" id="width">
+<option value="0">По ширине окна</option><option value="320">Телефон · 320</option><option value="390" selected>Телефон · 390</option><option value="768">Планшет · 768</option><option value="1120">Ноутбук · 1120</option><option value="1440">Монитор · 1440</option>
+</select>
+<select id="example" aria-label="Сценарий">{{states}}</select>
+<button id="restart">Сбросить</button><a href="index.html">На весь экран ↗</a></header>
+<main><iframe title="Панель Keenloom" src="index.html"></iframe></main>
+<script>
+const frame=document.querySelector('iframe'),size=document.querySelector('#width'),example=document.querySelector('#example')
+function resize(){frame.style.width=size.value==='0'?'100%':size.value+'px';frame.style.height=size.value==='0'?'100%':size.value==='390'?'844px':size.value==='320'?'640px':'900px'}
+function reload(){frame.src='index.html?state='+example.value}
+if(innerWidth<390) size.value='0'
+size.onchange=resize;example.onchange=reload;document.querySelector('#restart').onclick=reload;resize()
+</script></body></html>

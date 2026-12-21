@@ -72,6 +72,8 @@ npm run test:visual
 
 Тесты читают свежие `build/` и `storybook-static/` с диска. После правок пересоберите соответствующий каталог. Запуск Go и доступ к роутеру не нужны. Установка Chromium нужна при первом запуске и обновлении Playwright.
 
+Для экспериментальных экранов есть [отдельный инструмент](frontend/tools/mockup/README.md). Из `frontend/` выполните `npm run mockup -- init example/v1`, затем `npm run mockup -- build example/v1`. Откройте `scratch/example/mockups/v1/preview.html`. Для макета не нужно менять рабочий маршрут или добавлять историю в Storybook.
+
 PNG-эталоны рассчитаны на Windows с системными шрифтами. На других ОС возможны расхождения текста. Для проверки только поведения выполните `npm run test:visual -- --ignore-snapshots`. В CI задание `panel-ui` сравнивает скриншоты и сохраняет расхождения в артефакт `panel-ui-diff`.
 
 При намеренном изменении внешнего вида сначала просмотрите различия в `frontend/test-results/`. Для согласованного изменения обновите только нужный тест, например `npm run test:visual -- --grep "390-dark.*Формы" --update-snapshots=changed`. Сверьте изменённые PNG в `frontend/tests/screenshots/`, затем повторите обычный запуск. Эталоны хранятся в Git.
