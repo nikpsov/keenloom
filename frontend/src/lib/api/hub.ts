@@ -1,5 +1,5 @@
 import { request } from './client';
-import type { HubAvailability, HubDecodedInvite, HubNodeView, HubStatusView, HubSuggestView } from './types';
+import type { HubDecodedInvite, HubNodeView, HubStatusView, HubSuggestView } from './types';
 
 export const hubApi = {
 	hubStatus: () => request<HubStatusView>('/api/modules/hub/status'),
@@ -44,8 +44,6 @@ export const hubApi = {
 		request<{ ok: boolean }>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}`, {
 			method: 'DELETE'
 		}),
-	hubAvailability: (id: string, signal: AbortSignal) =>
-		request<HubAvailability>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/availability`, { signal }),
 	hubNodeInvite: (id: string) =>
 		request<{ invite: string }>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/invite`),
 

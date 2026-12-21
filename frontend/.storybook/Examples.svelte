@@ -43,7 +43,6 @@
 		<h1>Заголовок страницы</h1>
 		<p>Основной текст · <span class="text-muted">пояснение</span> · <code>router.example</code></p>
 		<div class="flex gap-2"><Icon name="settings" /><Icon name="hub" /><Icon name="edit" /><Icon name="trash" /></div>
-		<div class="flex flex-wrap gap-2"><Icon name="router" /><Icon name="tree" /><Icon name="office" /><Icon name="garage" /><Icon name="camera" /><Icon name="storage" /><Icon name="grid" /></div>
 		{#each ['gap-1.5', 'gap-2', 'gap-3.5'] as gap}
 			<div class="flex {gap}"><span class="kl-badge">{gap}</span><span class="kl-badge">Отступ</span></div>
 		{/each}

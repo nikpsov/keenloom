@@ -98,10 +98,6 @@ func TestHubCreateAddNodeAndCheckinEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddNode: %v", err)
 	}
-	camera.ID = node.Services[0].ID
-	if camera.ID == "" {
-		t.Fatal("missing service ID")
-	}
 	if node.TunnelIP != "10.188.0.2" {
 		t.Fatalf("expected TunnelIP 10.188.0.2, got %s", node.TunnelIP)
 	}
@@ -116,7 +112,6 @@ func TestHubCreateAddNodeAndCheckinEndToEnd(t *testing.T) {
 		Model:           "Keenetic Runner 4G",
 		OSVersion:       "5.02.A.0",
 		KeenloomVer:     "0.3.0",
-		RouterUptimeSec: 12345,
 		KeenloomPort:    9000,
 		NDMSHTTPPort:    80,
 		RemoteAdmin:     true,
@@ -127,12 +122,6 @@ func TestHubCreateAddNodeAndCheckinEndToEnd(t *testing.T) {
 	}
 	if !resp.OK {
 		t.Fatalf("expected OK response")
-	}
-	if got := mgr.GetStatus(ctx).Hub.Nodes[0].Meta.RouterUptimeSec; got != 12345 {
-		t.Fatalf("router uptime = %d", got)
-	}
-	if mgr.store.Get().Hub.Nodes[0].Meta.RouterUptimeSec != 0 {
-		t.Fatal("uptime leaked into persisted metadata")
 	}
 	// 0.0.0.0/0 и конфликтующая 192.168.10.0/24 должны быть отброшены, остаться только 192.168.9.0/24.
 	if len(resp.ApprovedSubnets) != 1 || resp.ApprovedSubnets[0] != "192.168.9.0/24" {

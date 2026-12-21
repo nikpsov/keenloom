@@ -150,9 +150,6 @@ func (m *Module) MountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /hub/nodes/{id}", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.DeleteNode(w, r) })
 	})
-	mux.HandleFunc("GET /hub/nodes/{id}/availability", func(w http.ResponseWriter, r *http.Request) {
-		m.withAPI(w, func(h *apiHandlers) { h.Availability(w, r) })
-	})
 	mux.HandleFunc("GET /hub/nodes/{id}/invite", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.NodeInvite(w, r) })
 	})

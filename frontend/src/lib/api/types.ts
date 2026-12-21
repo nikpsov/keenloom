@@ -421,7 +421,6 @@ export interface HubWGASC {
 }
 
 export interface HubNodeMeta {
-	routerUptimeSec?: number;
 	model?: string;
 	osVersion?: string;
 	keenloomVer?: string;
@@ -456,21 +455,13 @@ export interface HubPendingTransport {
 }
 
 export interface NodeService {
-	id?: string;
 	target?: string;
 	name: string;
 	port: number;
 	ip?: string;
 }
 
-export interface HubAvailability {
-	start: number;
-	end: number;
-	hours: { observed: number; up: number; outages: number }[];
-}
-
 export interface HubNodeView {
-	availability?: string;
 	services?: NodeService[];
 	id: string;
 	name: string;
@@ -494,7 +485,6 @@ export interface HubNodeView {
 }
 
 export interface HubPublicView {
-	routerUptimeSec?: number;
 	name: string;
 	externalHost: string;
 	hubSubnet: string;

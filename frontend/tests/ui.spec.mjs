@@ -95,65 +95,8 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 			await checkRecording(page);
 			await checkWidth(page);
 		});
-		test('Дерево Хаба, история и каталог', async ({ page }) => {
-			const requests = [];
-			await page.route('**/nodes/*/availability', route => {
-				requests.push(route.request().url());
-				return route.fulfill({ json: {
-					start: 1700000100, end: 1700086200,
-					hours: Array.from({length: 24}, (_, i) => ({
-						observed: i < 2 ? 3000 : 0, up: i === 0 ? 3000 : i === 1 ? 2700 : 0, outages: i === 1 ? 1 : 0
-					}))
-				}});
-			});
-			await page.route('**/modules/hub/status', route => route.fulfill({ json: {
-				role: 'hub', hasWireGuard: true, localSubnets: [],
-				hub: { name: 'Дом', hubSubnet: '10.100.0.0/24', routerUptimeSec: 86400,
-					nodes: Array.from({length: 15}, (_, i) => ({
-						id: 'n-' + i, enabled: true, online: i !== 5, name: 'Узел ' + (i + 1),
-						profile: 'bidirectional', tunnelIp: '10.100.0.' + (i+2), availability: '+~' + '?'.repeat(22),
-						meta: {remoteAdmin: true, routerUptimeSec: 3600},
-						services: [{ id: 'camera', name: 'Камера', port: 8080 }, {id:'ssh', name:'Сервер', target:'ssh demo@host'}]
-					})) }
-			}}));
-			await page.goto('http://panel.test/hub');
-			const overview = page.getByRole('tab', {name:'Обзор'});
-			await expect(overview).toHaveAttribute('aria-selected','true');
-			await expect(page.locator('.limb')).toHaveCount(15);
-			await expect(page.locator('.strip.mini')).toHaveCount(15);
-			await expect(page.locator('.strip.mini [data-state="+"]').first()).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-			if (width === 1440) {
-				await expect(page.getByText('95%')).toBeVisible();
-				expect(requests).toHaveLength(1);
-			}
-			if (width === 390) {
-				expect(requests).toHaveLength(0);
-				await page.setViewportSize({width:320,height:740});
-			}
-			await page.getByRole('button',{name:/Узел 15/}).click();
-			await expect(page.getByText('95%')).toBeVisible();
-			await expect(page.getByText('1ч 0м')).toBeVisible();
-			await expect(page.locator('.leaves').getByRole('link',{name:/Открыть Камера/})).toHaveAttribute('href','http://10.100.0.16:8080');
-			await page.getByRole('slider').press('Home');
-			await expect(page.locator('#hour-detail')).toContainText('На связи');
-			await checkWidth(page);
-			await page.getByRole('searchbox').fill('Узел 6');
-			await expect(page.locator('.limb')).toHaveCount(1);
-			await overview.press('End');
-			await page.getByRole('searchbox').fill('камера узел 15');
-			await page.getByRole('button',{name:/Избранное · Камера/}).click();
-			await page.getByRole('button',{name:'Изменить', exact:true}).click();
-			await expect(page.getByPlaceholder('Имя ссылки').filter({visible:true})).toHaveValue('Камера');
-			await page.keyboard.press('Escape');
-			await page.reload();
-			await page.getByRole('tab',{name:'Сервисы'}).click();
-			await page.getByRole('combobox',{name:'Показать сервисы'}).selectOption('stars');
-			await expect(page.getByRole('article')).toHaveCount(1);
-			await checkWidth(page);
-		});
 		test('Сервисы узла и адреса устройств', async ({ page }) => {
 			await page.goto('http://panel.test/hub');
-			await page.getByRole('tab', { name: 'Подключения' }).click();
 			await page.locator('.kl-acc-bar').first().click();
 			const menu = page.locator('summary[aria-label^="Дополнительные сервисы"]:visible');
 			await expect(menu.locator('svg')).toHaveCSS('width', '16px');
@@ -192,6 +135,7 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 				['/vk-turn/accounts', 'Демонстрационный аккаунт']
 			]) {
 				await page.goto('http://panel.test' + path);
+				if (path === '/hub') await page.locator('.kl-acc-bar').first().click();
 				await expect(page.getByText(text).first()).toBeVisible();
 				await checkWidth(page);
 				if (path === '/vk-turn/clients' || path === '/vk-turn/servers') {

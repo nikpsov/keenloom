@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nikpsov/keenloom/internal/ndms"
 )
@@ -18,27 +17,10 @@ import (
 
 // NodeService хранится только на Хабе. Пустой IP означает сам узел.
 type NodeService struct {
-	ID     string `json:"id,omitempty"`
 	Target string `json:"target,omitempty"`
 	Name   string `json:"name"`
 	Port   int    `json:"port"`
 	IP     string `json:"ip,omitempty"`
-}
-
-// Only accept existing IDs from the same node. Older panels omit them.
-func serviceIDs(next, previous []NodeService) {
-	known := make(map[string]bool, len(previous))
-	for _, s := range previous {
-		if s.ID != "" {
-			known[s.ID] = true
-		}
-	}
-	for i := range next {
-		if !known[next[i].ID] {
-			next[i].ID = "s-" + randomHex(8)
-		}
-		delete(known, next[i].ID)
-	}
 }
 
 func validateServices(services []NodeService) error {
@@ -99,7 +81,6 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 	if err := validateServices(req.Services); err != nil {
 		return HubNode{}, "", err
 	}
-	serviceIDs(req.Services, nil)
 	node := HubNode{
 		Services:          req.Services,
 		ID:                "n-" + randomHex(4),
@@ -157,7 +138,6 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 			if err := validateServices(req.Services); err != nil {
 				return false, err
 			}
-			serviceIDs(req.Services, n.Services)
 			n.Services = req.Services
 		}
 		if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
@@ -192,9 +172,6 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 	})
 	if err != nil {
 		return HubNode{}, err
-	}
-	if req.Enabled != nil && !saved.Enabled {
-		m.setNodeRuntime(nodeID, nodeRuntimeState{disconnectedAt: time.Now()})
 	}
 	if networkChanged {
 		if err := m.applyHubRuntime(ctx); err != nil {
@@ -245,9 +222,6 @@ func (m *Manager) DeleteNode(ctx context.Context, nodeID string) error {
 	if err := m.store.Save(cfg); err != nil {
 		return err
 	}
-	m.rtMu.Lock()
-	delete(m.nodeRT, nodeID)
-	m.rtMu.Unlock()
 	if cfg.Hub.WG != nil && cfg.Hub.WG.NDMSIface != "" && removedPubKey != "" && m.pctx.OpkgTun != nil {
 		_ = m.pctx.OpkgTun.SyncWireGuardPeers(ctx, cfg.Hub.WG.NDMSIface, buildWGHubPeers(cfg.Hub), []string{removedPubKey})
 	}

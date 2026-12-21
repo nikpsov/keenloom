@@ -4,7 +4,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strconv"
 	"sync"
 
 	"github.com/nikpsov/keenloom/internal/config"
@@ -22,24 +21,7 @@ func NewStore(path string) (*Store, error) {
 	if _, err := config.ReadJSONFile(path, &s.cfg); err != nil {
 		return nil, err
 	}
-	// Give legacy links deterministic IDs in memory until the next normal save.
-	if s.cfg.Hub != nil {
-		for _, n := range s.cfg.Hub.Nodes {
-			for i := range n.Services {
-				if n.Services[i].ID == "" {
-					n.Services[i].ID = "legacy-" + strconv.Itoa(i)
-				}
-			}
-		}
-	}
 	return s, nil
-}
-
-// Avoid cloning keys, routes and every service just to read one history.
-func (s *Store) hasNode(id string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.cfg.Role == RoleHub && s.cfg.Hub != nil && findNodeIdx(s.cfg.Hub.Nodes, id) >= 0
 }
 
 func (s *Store) Get() Config {

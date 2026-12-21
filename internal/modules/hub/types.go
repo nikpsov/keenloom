@@ -115,15 +115,14 @@ type HubNode struct {
 }
 
 type NodeMeta struct {
-	RouterUptimeSec int64     `json:"routerUptimeSec,omitempty"`
-	Model           string    `json:"model,omitempty"`
-	OSVersion       string    `json:"osVersion,omitempty"`
-	KeenloomVer     string    `json:"keenloomVer,omitempty"`
-	KeenloomPort    int       `json:"keenloomPort,omitempty"`
-	NDMSHTTPPort    int       `json:"ndmsHttpPort,omitempty"`
-	RemoteAdmin     bool      `json:"remoteAdmin"`
-	LastCheckin     time.Time `json:"lastCheckin,omitempty"`
-	DisconnectedAt  time.Time `json:"disconnectedAt,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	OSVersion      string    `json:"osVersion,omitempty"`
+	KeenloomVer    string    `json:"keenloomVer,omitempty"`
+	KeenloomPort   int       `json:"keenloomPort,omitempty"`
+	NDMSHTTPPort   int       `json:"ndmsHttpPort,omitempty"`
+	RemoteAdmin    bool      `json:"remoteAdmin"`
+	LastCheckin    time.Time `json:"lastCheckin,omitempty"`
+	DisconnectedAt time.Time `json:"disconnectedAt,omitempty"`
 }
 
 // RemotePeerInfo — компактная информация о соседнем узле Spoke-to-Spoke для отображения на Узле.
@@ -276,7 +275,6 @@ func DecodeInvite(raw string) (*InvitePayload, error) {
 
 // CheckinRequest — запрос от узла к Control API Хаба.
 type CheckinRequest struct {
-	RouterUptimeSec     int64             `json:"routerUptimeSec,omitempty"`
 	Model               string            `json:"model,omitempty"`
 	OSVersion           string            `json:"osVersion,omitempty"`
 	KeenloomVer         string            `json:"keenloomVer,omitempty"`
@@ -313,7 +311,6 @@ type CheckinResponse struct {
 
 // NodeRuntimeView — безопасное представление узла для Web UI (без секретов).
 type NodeRuntimeView struct {
-	Availability        string            `json:"availability,omitempty"`
 	Services            []NodeService     `json:"services,omitempty"`
 	ID                  string            `json:"id"`
 	Name                string            `json:"name"`

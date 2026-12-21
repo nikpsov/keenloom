@@ -17,7 +17,6 @@
 	let {
 		open = $bindable(false),
 		node = null,
-		serviceIndex = -1,
 		allowSpokeToSpoke = false,
 		onCreated,
 		onSaved
@@ -25,7 +24,6 @@
 		open: boolean;
 		/** `null` = добавление нового узла, объект `HubNodeView` = редактирование. */
 		node: HubNodeView | null;
-		serviceIndex?: number;
 		allowSpokeToSpoke: boolean;
 		onCreated: (res: { node: HubNodeView; invite: string }) => Promise<void> | void;
 		onSaved: () => Promise<void> | void;
@@ -72,10 +70,9 @@
 		if (isOpen && !wasOpen) {
 			untrack(() => {
 				saving = false;
-				tab = serviceIndex >= 0 ? 1 : 0;
+				tab = 0;
+				editing = null;
 				services = (node?.services ?? []).map(service => ({ ...service, ip: service.ip ?? '' }));
-				editing = services[serviceIndex] ?? null;
-				if (editing) void tick().then(() => form?.querySelector<HTMLInputElement>(`#service-fields-${serviceIndex} input`)?.focus());
 				if (node) {
 					name = node.name;
 					profile =
