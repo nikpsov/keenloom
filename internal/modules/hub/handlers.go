@@ -197,6 +197,17 @@ func (h *apiHandlers) DeleteNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (h *apiHandlers) Availability(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.mgr.store.hasNode(id) {
+		writeError(w, http.StatusNotFound, ErrNodeNotFound.Error(), "NODE_NOT_FOUND")
+		return
+	}
+	var view availabilityView
+	h.mgr.nodeAvailability(id, &view)
+	writeJSON(w, http.StatusOK, view)
+}
+
 func (h *apiHandlers) NodeInvite(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	invite, err := h.mgr.NodeInvite(id)

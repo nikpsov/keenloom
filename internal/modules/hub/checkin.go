@@ -168,6 +168,7 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 	}
 
 	req := CheckinRequest{
+		RouterUptimeSec: routerUptimeSec(),
 		KeenloomVer:     version.Version,
 		RemoteAdmin:     sp.AllowRemoteAdmin,
 		ReportedSubnets: sp.LocalSubnets,
@@ -319,7 +320,6 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		snapCfg       Config
 		snapNode      HubNode
 	)
-	now := time.Now()
 	_ = m.store.Update(func(cfg *Config) (bool, error) {
 		if cfg.Role != RoleHub || cfg.Hub == nil {
 			statusCode = http.StatusServiceUnavailable
@@ -420,7 +420,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		return nil, statusCode, respErr
 	}
 
-	m.setNodeRuntime(snapNode.ID, nodeRuntimeState{lastCheckin: now})
+	m.setNodeRuntime(snapNode.ID, nodeRuntimeState{lastCheckin: time.Now(), routerUptimeSec: req.RouterUptimeSec})
 	m.logf("входящий check-in от узла %s (%s): model=%s reported=%v virt=%s", snapNode.Name, snapNode.TunnelIP, req.Model, safeReported, snapNode.VirtualSubnet)
 	if routesChanged {
 		if err := m.applyHubRuntime(ctx); err != nil {

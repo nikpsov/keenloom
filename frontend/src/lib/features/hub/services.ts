@@ -58,3 +58,10 @@ export function serviceLink(node: HubNodeView, service: NodeService) {
 		return { error: 'Проверьте адрес узла и порт сервиса.' };
 	return { href: `http://${host}:${service.port}` };
 }
+
+export function serviceBlock(node: HubNodeView): string {
+	if (!node.enabled) return 'Узел выключен';
+	if (!node.online) return 'Нет связи с узлом';
+	if (node.meta?.remoteAdmin === false) return 'Удалённое управление отключено';
+	return '';
+}

@@ -33,6 +33,13 @@
 		| 'key'
 		| 'upload'
 		| 'download'
+		| 'router'
+		| 'tree'
+		| 'office'
+		| 'garage'
+		| 'camera'
+		| 'storage'
+		| 'grid'
 		| 'plug'
 		| 'user';
 
@@ -172,6 +179,20 @@
 			<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
 			<polyline points="7 10 12 15 17 10" />
 			<line x1="12" y1="15" x2="12" y2="3" />
+		{:else if name === 'router'}
+			<path d="M3 14h18v6H3z M6 17h1m3 0h1m6-3V9M9 10a5 5 0 0 1 6 0M6 7a9 9 0 0 1 12 0" />
+		{:else if name === 'tree'}
+			<path d="M12 3 3 14h5l-3 4h14l-3-4h5zM12 18v4" />
+		{:else if name === 'office'}
+			<path d="M5 21V3h14v18zM9 7h1m4 0h1M9 11h1m4 0h1m-6 4h1m4 0h1M11 21v-3h2v3" />
+		{:else if name === 'garage'}
+			<path d="M3 21V8l9-5 9 5v13M6 21V10h12v11M6 14h12M6 18h12" />
+		{:else if name === 'camera'}
+			<path d="M3 6h12v12H3zM15 10l6-3v10l-6-3z" />
+		{:else if name === 'storage'}
+			<path d="M3 4h18v7H3zM3 14h18v6H3zM6 7h1m-1 10h1" />
+		{:else if name === 'grid'}
+			<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
 		{:else if name === 'plug'}
 			<path d="M12 22v-5" />
 			<path d="M9 8V2M15 8V2" />

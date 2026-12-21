@@ -21,6 +21,7 @@ type HubStatusView struct {
 }
 
 type HubPublicView struct {
+	RouterUptimeSec    int64              `json:"routerUptimeSec,omitempty"`
 	Name               string             `json:"name"`
 	ExternalHost       string             `json:"externalHost"`
 	HubSubnet          string             `json:"hubSubnet"`
@@ -108,6 +109,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 		for _, n := range h.Nodes {
 			n = m.nodeWithRuntime(n)
 			nv := NodeRuntimeView{
+				Availability:        m.nodeAvailability(n.ID, nil),
 				Services:            n.Services,
 				ID:                  n.ID,
 				Name:                n.Name,
@@ -146,6 +148,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			nodes = append(nodes, nv)
 		}
 		hp := &HubPublicView{
+			RouterUptimeSec:    routerUptimeSec(),
 			Name:               h.Name,
 			ExternalHost:       h.ExternalHost,
 			HubSubnet:          h.HubSubnet,

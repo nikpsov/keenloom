@@ -10,10 +10,12 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LiveLogModal from '$lib/components/ui/LiveLogModal.svelte';
 	import MoreMenu from '$lib/components/ui/MoreMenu.svelte';
+	import HubOverview from '$lib/features/hub/HubOverview.svelte';
+	import HubServices from '$lib/features/hub/HubServices.svelte';
 	import HubFormModal from '$lib/features/hub/HubFormModal.svelte';
 	import HubNodeModal from '$lib/features/hub/HubNodeModal.svelte';
 	import InviteModal from '$lib/features/hub/InviteModal.svelte';
-	import { virtualSource } from '$lib/features/hub/services';
+	import { serviceBlock, virtualSource } from '$lib/features/hub/services';
 	import RemoteAdminLinks from '$lib/features/hub/RemoteAdminLinks.svelte';
 	import SpokeFormModal from '$lib/features/hub/SpokeFormModal.svelte';
 	import SubnetList from '$lib/features/hub/SubnetList.svelte';
@@ -124,12 +126,16 @@
 		spokeModalOpen = true;
 	}
 
+	let serviceIndex = $state(-1);
+
 	function openAddNode() {
+		serviceIndex = -1;
 		editingNode = null;
 		nodeModalOpen = true;
 	}
 
-	function openEditNode(node: HubNodeView) {
+	function openEditNode(node: HubNodeView, index = -1) {
+		serviceIndex = index;
 		editingNode = node;
 		nodeModalOpen = true;
 	}
@@ -258,6 +264,26 @@
 			void app.refreshComponents();
 		});
 	}
+
+	const tabs = ['Обзор', 'Подключения', 'Сервисы'];
+	let tab = $state(0);
+	const buttons: HTMLButtonElement[] = [];
+
+	function selectTab(index: number) {
+		tab = index;
+		buttons[index]?.focus();
+	}
+
+	function navigate(event: KeyboardEvent, index: number) {
+		const next: Record<string, number> = {
+			ArrowRight: (index + 1) % tabs.length,
+			ArrowLeft: (index + tabs.length - 1) % tabs.length,
+			Home: 0, End: tabs.length - 1
+		};
+		if (!Object.hasOwn(next, event.key)) return;
+		event.preventDefault();
+		selectTab(next[event.key]);
+	}
 </script>
 
 <ComponentGuard id="hub" name="Хаб">
@@ -307,6 +333,19 @@
 			{@const hub = status.hub}
 			{@const onlineNodes = hub.nodes.filter((n) => n.online).length}
 			{@const ascActive = isAscActive(hub.wgAsc)}
+			<div class="kl-tablist" role="tablist" aria-label="Разделы Хаба">
+				{#each tabs as title, i}
+					<button type="button" class="kl-tab" role="tab" id="hub-tab-{i}"
+						aria-selected={tab === i} aria-controls="hub-content" tabindex={tab === i ? 0 : -1}
+						bind:this={buttons[i]} onclick={() => selectTab(i)} onkeydown={e => navigate(e, i)}>{title}</button>
+				{/each}
+			</div>
+			<div class="kl-tabpanel-body" id="hub-content" role="tabpanel" aria-labelledby="hub-tab-{tab}">
+			{#if tab === 0}
+				<HubOverview {hub} edit={openEditNode} add={openAddNode} connections={() => selectTab(1)} />
+			{:else if tab === 2}
+				<HubServices {hub} edit={openEditNode} connections={() => selectTab(1)} />
+			{:else}
 
 			<div class="kl-toolbar-c kl-summary-strip">
 				<div class="kl-summary-chips">
@@ -549,7 +588,7 @@
 
 								<!-- Desktop actions -->
 								<div class="kl-hub-only-desktop flex items-center gap-1 justify-end">
-									{#if node.online && node.meta?.remoteAdmin !== false}
+									{#if !serviceBlock(node)}
 										<RemoteAdminLinks
 											{node}
 											ip={node.tunnelIp}
@@ -598,7 +637,7 @@
 
 								<!-- Mobile actions -->
 								<div class="kl-hub-only-mobile kl-mob-actions flex-wrap">
-									{#if node.online && node.meta?.remoteAdmin !== false}
+									{#if !serviceBlock(node)}
 										<RemoteAdminLinks
 											{node}
 											ip={node.tunnelIp}
@@ -651,6 +690,8 @@
 					{/if}
 				{/if}
 			</article>
+		{/if}
+			</div>
 		{:else if status.role === 'spoke' && status.spoke}
 			{@const sp = status.spoke}
 			{@const spAscActive = isAscActive(sp.asc)}
@@ -974,6 +1015,7 @@
 <HubNodeModal
 	bind:open={nodeModalOpen}
 	node={editingNode}
+	{serviceIndex}
 	allowSpokeToSpoke={Boolean(status?.hub?.allowSpokeToSpoke)}
 	onCreated={handleNodeCreated}
 	onSaved={refreshSilent}

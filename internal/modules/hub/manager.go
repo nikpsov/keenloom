@@ -24,8 +24,10 @@ var (
 // nodeRuntimeState хранит часто обновляемые временные метки узлов в памяти,
 // чтобы check-in раз в 60 с не изнашивал flash роутера.
 type nodeRuntimeState struct {
-	lastCheckin    time.Time
-	disconnectedAt time.Time
+	history         *availability
+	routerUptimeSec int64
+	lastCheckin     time.Time
+	disconnectedAt  time.Time
 }
 
 const nodeOnlineTimeout = 150 * time.Second
@@ -78,6 +80,20 @@ func (m *Manager) setNodeRuntime(id string, st nodeRuntimeState) {
 	if m.nodeRT == nil {
 		m.nodeRT = make(map[string]nodeRuntimeState)
 	}
+	prev := m.nodeRT[id]
+	st.history = prev.history
+	if !st.lastCheckin.IsZero() {
+		if st.history == nil {
+			st.history = &availability{}
+		}
+		stamp := st.history.timestamp(st.lastCheckin)
+		st.history.advance(stamp)
+		st.history.deadline = stamp + int64(nodeOnlineTimeout/time.Second)
+	} else if st.history != nil {
+		st.history.advance(st.history.timestamp(st.disconnectedAt))
+		st.history.deadline = 0
+		st.routerUptimeSec = prev.routerUptimeSec
+	}
 	m.nodeRT[id] = st
 	m.rtMu.Unlock()
 }
@@ -93,6 +109,7 @@ func (m *Manager) nodeWithRuntime(n HubNode) HubNode {
 	if n.Meta != nil {
 		metaCopy = *n.Meta
 	}
+	metaCopy.RouterUptimeSec = rt.routerUptimeSec
 	metaCopy.LastCheckin = rt.lastCheckin
 	metaCopy.DisconnectedAt = rt.disconnectedAt
 	n.Meta = &metaCopy
@@ -191,6 +208,9 @@ func (m *Manager) Stop(ctx context.Context) error {
 		}
 	}
 
+	m.rtMu.Lock()
+	clear(m.nodeRT)
+	m.rtMu.Unlock()
 	if m.pctx.Firewall != nil {
 		_ = m.pctx.Firewall.ClearOwner(ModuleID)
 	}
@@ -208,9 +228,6 @@ func (m *Manager) PurgeAll(ctx context.Context) {
 			_ = m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, cfg.Spoke.NDMSIface)
 		}
 	}
-	m.rtMu.Lock()
-	clear(m.nodeRT)
-	m.rtMu.Unlock()
 	_ = m.store.Reset()
 }
 
