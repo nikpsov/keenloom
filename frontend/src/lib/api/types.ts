@@ -455,6 +455,7 @@ export interface HubPendingTransport {
 }
 
 export interface NodeService {
+	target?: string;
 	name: string;
 	port: number;
 	ip?: string;

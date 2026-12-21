@@ -465,7 +465,7 @@
 							<div>Режим доступа</div>
 							<div>Доступные сети</div>
 							<div>Трафик</div>
-							<div class="text-right">Управление</div>
+							<div class="flex gap-1 text-center"><span class="flex-1">Keenloom</span><span class="flex-1">Keenetic</span><span class="w-24">Управление</span></div>
 						</div>
 
 						{#each hub.nodes as node (node.id)}
@@ -558,14 +558,20 @@
 											targetName={node.name}
 										/>
 									{/if}
+									{#if !node.online}
 									<button type="button" class="kl-icon-btn" title="Ссылка-приглашение" aria-label="Ссылка подключения {node.name}" onclick={() => void openNodeInvite(node)}>
 										<Icon name="key" size={15} />
 									</button>
 									<button type="button" class="kl-icon-btn" title="Изменить" aria-label="Изменить {node.name}" onclick={() => openEditNode(node)}>
 										<Icon name="edit" size={15} />
 									</button>
+									{/if}
 									<MoreMenu label="Ещё действия для {node.name}">
 										{#snippet children(close)}
+											{#if node.online}
+												<button type="button" class="kl-more-menu-item" onclick={() => { close(); void openNodeInvite(node); }}>Ссылка-приглашение</button>
+												<button type="button" class="kl-more-menu-item" onclick={() => { close(); openEditNode(node); }}>Изменить</button>
+											{/if}
 											<button
 												type="button"
 												class="kl-more-menu-item is-danger"
@@ -601,13 +607,7 @@
 											targetName={node.name}
 											stretch
 										/>
-										<button type="button" class="kl-btn kl-btn-sm kl-btn-icon-only" title="Ссылка-приглашение" aria-label="Ссылка {node.name}" onclick={() => void openNodeInvite(node)}>
-											<Icon name="key" size={14} />
-										</button>
-										<button type="button" class="kl-btn kl-btn-sm kl-btn-icon-only" title="Изменить" aria-label="Изменить {node.name}" onclick={() => openEditNode(node)}>
-											<Icon name="edit" size={14} />
-										</button>
-									{:else}
+										{:else if !node.online}
 										<button type="button" class="kl-btn kl-btn-sm flex-1" onclick={() => void openNodeInvite(node)}>
 											<Icon name="key" size={14} />
 											Ссылка
@@ -619,6 +619,10 @@
 									{/if}
 									<MoreMenu label="Ещё действия для {node.name}" buttonClass="kl-btn kl-btn-sm kl-btn-icon-only">
 										{#snippet children(close)}
+											{#if node.online}
+												<button type="button" class="kl-more-menu-item" onclick={() => { close(); void openNodeInvite(node); }}>Ссылка-приглашение</button>
+												<button type="button" class="kl-more-menu-item" onclick={() => { close(); openEditNode(node); }}>Изменить</button>
+											{/if}
 											<button
 												type="button"
 												class="kl-more-menu-item is-danger"

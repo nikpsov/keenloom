@@ -110,7 +110,8 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 			await checkWidth(page);
 			await page.keyboard.press('Escape');
 			await expect(menu).toBeFocused();
-			await page.getByRole('button', { name: 'Изменить Офисный узел' }).click();
+			await page.locator('summary[aria-label="Ещё действия для Офисный узел"]:visible').click();
+			await page.getByRole('menu').getByRole('button', { name: 'Изменить', exact: true }).click();
 			await page.locator('#hubNodeVS').fill('10.100.7.0/24');
 			await page.getByRole('tab', { name: 'Общее' }).press('ArrowRight');
 			await expect(page.getByRole('tab', { name: /Ссылки/ })).toBeFocused();

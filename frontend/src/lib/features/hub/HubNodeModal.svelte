@@ -99,6 +99,11 @@
 			const ip = input.value.trim();
 			input.setCustomValidity(ip && ipv4(ip) === null ? 'Введите IP устройства, например 192.168.1.80' : '');
 		}
+		for (const input of form.querySelectorAll<HTMLInputElement>('[data-target]')) {
+			const target = input.value.trim();
+			const link = target && node ? serviceLink(node, { name: '', port: 0, target }) : null;
+			input.setCustomValidity(link?.error ?? '');
+		}
 		const invalid = form.querySelector<HTMLInputElement>('input:invalid');
 		if (invalid) {
 			const row = invalid.closest<HTMLElement>('[data-service]');
@@ -194,7 +199,7 @@
 								<Icon name={editing === service ? 'chevron-down' : 'chevron-right'} size={16} />
 								<span class="flex flex-col min-w-0 flex-1">
 									<span class="font-medium truncate">{service.name.trim() || 'Новая ссылка'}</span>
-									<span class="text-sm text-muted break-words">{link?.href ?? link?.error ?? `${service.ip || 'Сам узел'}:${service.port ?? ''}`}</span>
+									<span class="text-sm text-muted break-words">{link?.href ?? link?.copy ?? link?.error ?? `${service.ip || 'Сам узел'}:${service.port ?? ''}`}</span>
 								</span>
 							</button>
 							<MoreMenu label="Действия со ссылкой {service.name || i + 1}">
@@ -208,11 +213,17 @@
 								<label class="kl-label flex flex-col gap-1 min-w-0 flex-1 basis-32">Название
 									<input class="kl-input" required pattern=".*\S.*" placeholder="Имя ссылки" bind:value={service.name} />
 								</label>
+								{#if !service.target?.trim()}
 								<label class="kl-label flex flex-col gap-1 w-24">Порт
 									<input class="kl-input" type="number" min="1" max="65535" required bind:value={service.port} />
 								</label>
 								<label class="kl-label flex flex-col gap-1 flex-1 basis-40 min-w-0">IP устройства
 									<input class="kl-input" placeholder="Сам узел" inputmode="decimal" bind:value={service.ip} />
+								</label>
+								{/if}
+								<label class="kl-label flex flex-col gap-1 basis-full min-w-0">Свой адрес или команда
+									<input class="kl-input" data-target placeholder="ssh://root@10.100.0.2:222" bind:value={service.target} />
+									<span class="text-sm text-muted">Этот адрес заменит IP и порт. Для SSH нужна программа на вашем устройстве. Команду можно скопировать в терминал. Не вводите пароли.</span>
 								</label>
 							</div>
 						</div>

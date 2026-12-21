@@ -21,6 +21,16 @@ export function virtualSource(node: HubNodeView) {
 }
 
 export function serviceLink(node: HubNodeView, service: NodeService) {
+	const target = service.target?.trim();
+	if (target) {
+		// Only commands with arguments can be copied.
+		if (/^(https?|ssh|sftp|rdp|vnc):\/\/[^\s\\]+$/i.test(target) && URL.canParse(target)) {
+			const url = new URL(target);
+			if (url.hostname && !url.password) return { href: url.href };
+		}
+		if (/^[\w.-]+\s+\S/.test(target) && !/\.(lnk|cmd|bat|exe)$/i.test(target)) return { copy: target };
+		return { error: 'Укажите ссылку или команду с аргументами. Пути к файлам не поддерживаются.' };
+	}
 	let host = node.tunnelIp;
 	const ip = service.ip?.trim();
 	if (ip) {

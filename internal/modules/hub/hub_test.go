@@ -677,3 +677,15 @@ func TestUpdateNodeServicesSkipsNetworkApply(t *testing.T) {
 		t.Fatal("expected network apply for enabled change")
 	}
 }
+
+func TestCustomServiceTarget(t *testing.T) {
+	for _, target := range []string{"ssh://root@10.100.0.2:222", "ssh -p 222 root@10.100.0.2"} {
+		list := []NodeService{{Name: "SSH", Target: target, Port: 80, IP: "192.168.1.1"}}
+		if err := validateServices(list); err != nil || list[0] != (NodeService{Name: "SSH", Target: target}) {
+			t.Fatalf("target %q: %v, %v", target, list, err)
+		}
+	}
+	if validateServices([]NodeService{{Name: "SSH", Target: "one\ntwo"}}) == nil {
+		t.Fatal("accepted multiline target")
+	}
+}

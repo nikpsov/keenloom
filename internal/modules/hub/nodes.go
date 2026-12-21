@@ -17,9 +17,10 @@ import (
 
 // NodeService хранится только на Хабе. Пустой IP означает сам узел.
 type NodeService struct {
-	Name string `json:"name"`
-	Port int    `json:"port"`
-	IP   string `json:"ip,omitempty"`
+	Target string `json:"target,omitempty"`
+	Name   string `json:"name"`
+	Port   int    `json:"port"`
+	IP     string `json:"ip,omitempty"`
 }
 
 func validateServices(services []NodeService) error {
@@ -27,6 +28,14 @@ func validateServices(services []NodeService) error {
 		s := &services[i]
 		s.Name = strings.TrimSpace(s.Name)
 		s.IP = strings.TrimSpace(s.IP)
+		s.Target = strings.TrimSpace(s.Target)
+		if s.Target != "" {
+			if s.Name == "" || len(s.Target) > 2048 || strings.ContainsAny(s.Target, "\r\n\x00") {
+				return fmt.Errorf("сервис №%d: укажите название и адрес в одну строку до 2048 байт", i+1)
+			}
+			s.IP, s.Port = "", 0
+			continue
+		}
 		if s.Name == "" || s.Port < 1 || s.Port > 65535 {
 			return fmt.Errorf("сервис №%d: укажите название и порт от 1 до 65535", i+1)
 		}
