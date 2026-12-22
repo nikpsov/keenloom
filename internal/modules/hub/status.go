@@ -26,6 +26,7 @@ type HubPublicView struct {
 	HubSubnet          string             `json:"hubSubnet"`
 	ControlPort        int                `json:"controlPort"`
 	LocalSubnets       []string           `json:"localSubnets"`
+	Services           []NodeService      `json:"services,omitempty"`
 	AutoApproveSubnets bool               `json:"autoApproveSubnets"`
 	AllowSpokeToSpoke  bool               `json:"allowSpokeToSpoke"`
 	WGEnabled          bool               `json:"wgEnabled"`
@@ -62,6 +63,7 @@ type SpokePublicView struct {
 	AllowSpokeToSpoke bool               `json:"allowSpokeToSpoke"`
 	LocalSubnets      []string           `json:"localSubnets"`
 	HubSubnets        []string           `json:"hubSubnets"`
+	HubServices       []NodeService      `json:"hubServices,omitempty"`
 	HubSubnetNames    map[string]string  `json:"hubSubnetNames,omitempty"`
 	HubVirtualSubnet  string             `json:"hubVirtualSubnet,omitempty"`
 	RemoteNodeSubnets []string           `json:"remoteNodeSubnets"`
@@ -151,6 +153,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			HubSubnet:          h.HubSubnet,
 			ControlPort:        h.ControlPort,
 			LocalSubnets:       h.LocalSubnets,
+			Services:           h.Services,
 			AutoApproveSubnets: h.AutoApproveSubnets,
 			AllowSpokeToSpoke:  h.AllowSpokeToSpoke,
 			Nodes:              nodes,
@@ -224,6 +227,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			AllowSpokeToSpoke: sp.AllowSpokeToSpoke,
 			LocalSubnets:      sp.LocalSubnets,
 			HubSubnets:        sp.HubSubnets,
+			HubServices:       sp.HubServices,
 			HubSubnetNames:    sp.HubSubnetNames,
 			HubVirtualSubnet:  sp.HubVirtualSubnet,
 			RemoteNodeSubnets: sp.RemoteNodeSubnets,

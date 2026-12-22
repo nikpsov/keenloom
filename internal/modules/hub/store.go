@@ -72,6 +72,7 @@ func cloneConfig(in Config) Config {
 	out := Config{Role: in.Role, Hub: cloneValue(in.Hub), Spoke: cloneValue(in.Spoke)}
 	if h := out.Hub; h != nil {
 		h.LocalSubnets = slices.Clone(h.LocalSubnets)
+		h.Services = slices.Clone(h.Services)
 		h.WG = cloneValue(h.WG)
 		if w := h.WG; w != nil {
 			w.ASCEnabled = cloneValue(w.ASCEnabled)
@@ -99,6 +100,7 @@ func cloneConfig(in Config) Config {
 		s.PendingTransport = clonePending(s.PendingTransport)
 		s.LocalSubnets = slices.Clone(s.LocalSubnets)
 		s.HubSubnets = slices.Clone(s.HubSubnets)
+		s.HubServices = slices.Clone(s.HubServices)
 		s.HubSubnetNames = maps.Clone(s.HubSubnetNames)
 		s.RemoteNodeSubnets = slices.Clone(s.RemoteNodeSubnets)
 		s.AppliedRoutes = slices.Clone(s.AppliedRoutes)

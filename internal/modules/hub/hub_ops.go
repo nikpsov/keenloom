@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,6 +120,8 @@ type UpdateHubRequest struct {
 	ExternalHost       *string            `json:"externalHost,omitempty"`
 	LocalSubnets       []string           `json:"localSubnets,omitempty"`
 	HasLocalSubnets    bool               `json:"hasLocalSubnets,omitempty"`
+	Services           []NodeService      `json:"services,omitempty"`
+	HasServices        bool               `json:"hasServices,omitempty"`
 	AutoApproveSubnets *bool              `json:"autoApproveSubnets,omitempty"`
 	AllowSpokeToSpoke  *bool              `json:"allowSpokeToSpoke,omitempty"`
 	WGListenPort       *int               `json:"wgListenPort,omitempty"`
@@ -141,6 +144,12 @@ func (m *Manager) UpdateHub(ctx context.Context, req UpdateHubRequest) error {
 	}
 	if req.HasLocalSubnets || req.LocalSubnets != nil {
 		cfg.Hub.LocalSubnets = normalizeCIDRList(req.LocalSubnets)
+	}
+	if req.HasServices || req.Services != nil {
+		if err := validateServices(req.Services); err != nil {
+			return err
+		}
+		cfg.Hub.Services = slices.Clone(req.Services)
 	}
 	if req.AutoApproveSubnets != nil {
 		cfg.Hub.AutoApproveSubnets = *req.AutoApproveSubnets

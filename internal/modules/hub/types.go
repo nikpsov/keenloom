@@ -51,6 +51,7 @@ type HubConfig struct {
 	AutoApproveSubnets bool                `json:"autoApproveSubnets"`
 	AllowSpokeToSpoke  bool                `json:"allowSpokeToSpoke"`
 	WG                 *HubWGConfig        `json:"wg,omitempty"`
+	Services           []NodeService       `json:"services,omitempty"`
 	Nodes              []HubNode           `json:"nodes,omitempty"`
 	AppliedRoutes      map[string][]string `json:"appliedRoutes,omitempty"` // iface -> cidrs
 }
@@ -165,6 +166,7 @@ type SpokeConfig struct {
 	AllowSpokeToSpoke bool               `json:"allowSpokeToSpoke"`
 	LocalSubnets      []string           `json:"localSubnets,omitempty"`
 	HubSubnets        []string           `json:"hubSubnets,omitempty"`
+	HubServices       []NodeService      `json:"hubServices,omitempty"`
 	HubSubnetNames    map[string]string  `json:"hubSubnetNames,omitempty"`
 	HubVirtualSubnet  string             `json:"hubVirtualSubnet,omitempty"` // 10.100.1.0/24 (1:1 NETMAP Хаба при конфликте)
 	HubModel          string             `json:"hubModel,omitempty"`
@@ -299,6 +301,7 @@ type CheckinResponse struct {
 	Profile           string            `json:"profile"`
 	AllowSpokeToSpoke bool              `json:"allowSpokeToSpoke"`
 	HubSubnets        []string          `json:"hubSubnets,omitempty"`
+	HubServices       []NodeService     `json:"hubServices,omitempty"`
 	HubSubnetNames    map[string]string `json:"hubSubnetNames,omitempty"`
 	HubVirtualSubnet  string            `json:"hubVirtualSubnet,omitempty"`
 	RemoteNodeSubnets []string          `json:"remoteNodeSubnets,omitempty"`

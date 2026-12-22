@@ -21,6 +21,12 @@ type NodeService struct {
 	Name   string `json:"name"`
 	Port   int    `json:"port"`
 	IP     string `json:"ip,omitempty"`
+	Icon   string `json:"icon,omitempty"`
+}
+
+var allowedServiceIcons = map[string]bool{
+	"Камера": true, "Диск": true, "Дом": true, "Сервер": true,
+	"Принтер": true, "Облако": true, "Терминал": true,
 }
 
 func validateServices(services []NodeService) error {
@@ -29,6 +35,12 @@ func validateServices(services []NodeService) error {
 		s.Name = strings.TrimSpace(s.Name)
 		s.IP = strings.TrimSpace(s.IP)
 		s.Target = strings.TrimSpace(s.Target)
+		s.Icon = strings.TrimSpace(s.Icon)
+		if s.Icon == "Ссылка" {
+			s.Icon = ""
+		} else if s.Icon != "" && !allowedServiceIcons[s.Icon] {
+			return fmt.Errorf("сервис №%d: неизвестная иконка", i+1)
+		}
 		if s.Target != "" {
 			if s.Name == "" || len(s.Target) > 2048 || strings.ContainsAny(s.Target, "\r\n\x00") {
 				return fmt.Errorf("сервис №%d: укажите название и адрес в одну строку до 2048 байт", i+1)

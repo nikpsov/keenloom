@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -243,6 +244,10 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 		sp.HubSubnets = resp.HubSubnets
 		routesChanged = true
 	}
+	if !slices.Equal(sp.HubServices, resp.HubServices) {
+		sp.HubServices = slices.Clone(resp.HubServices)
+		metaChanged = true
+	}
 	if resp.HubVirtualSubnet != sp.HubVirtualSubnet {
 		sp.HubVirtualSubnet = resp.HubVirtualSubnet
 		routesChanged = true
@@ -480,6 +485,10 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 	if cfg.Hub.WG != nil && cfg.Hub.WG.Pending != nil {
 		pendingTr = cfg.Hub.WG.Pending
 	}
+	var hubServices []NodeService
+	if n.Profile == ProfileBidirectional {
+		hubServices = cfg.Hub.Services
+	}
 	return &CheckinResponse{
 		OK:                true,
 		HubName:           cfg.Hub.Name,
@@ -490,6 +499,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		Profile:           n.Profile,
 		AllowSpokeToSpoke: cfg.Hub.AllowSpokeToSpoke && n.AllowSpokeToSpoke,
 		HubSubnets:        cfg.Hub.LocalSubnets,
+		HubServices:       hubServices,
 		HubSubnetNames:    m.collectLANSubnetNames(ctx),
 		HubVirtualSubnet:  hubVirt,
 		RemoteNodeSubnets: remoteNodeSubnets,
