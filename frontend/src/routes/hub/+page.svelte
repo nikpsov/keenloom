@@ -15,6 +15,7 @@
 	import HubNodeModal from '$lib/features/hub/HubNodeModal.svelte';
 	import InviteModal from '$lib/features/hub/InviteModal.svelte';
 	import ServiceIcon from '$lib/features/hub/ServiceIcon.svelte';
+	import Uptime from '$lib/features/hub/Uptime.svelte';
 	import { serviceLink, virtualSource } from '$lib/features/hub/services';
 	import SpokeFormModal from '$lib/features/hub/SpokeFormModal.svelte';
 	import { isAscActive, profileLabel } from '$lib/features/hub/asc';
@@ -85,8 +86,21 @@
 	function formatOSVersion(raw?: string): string {
 		const text = raw?.trim();
 		if (!text) return '—';
-		const parts = text.match(/^(\d+)\.(\d+)\.C\.(\d+)\.0-0$/);
+		const parts = text.match(/^(\d+)\.(\d+)\.C\.(\d+)\.\d+-\d+$/);
 		return parts ? parts.slice(1).map(Number).join('.') : text;
+	}
+
+	function formatVersions(n: HubNodeView): string {
+		const parts: string[] = [];
+		if (n.meta?.keenloomVer?.trim()) parts.push(`[KL] ${n.meta.keenloomVer.trim()}`);
+		if (n.meta?.osVersion?.trim()) parts.push(`[OS] ${formatOSVersion(n.meta.osVersion)}`);
+		return parts.join(' · ');
+	}
+
+	function hasStandaloneVirtual(n: HubNodeView): boolean {
+		if (!n.virtualSubnet) return false;
+		const src = virtualSource(n);
+		return !src || !(n.approvedSubnets ?? []).includes(src);
 	}
 
 	function formatCheckinAge(iso?: string): string {
@@ -513,10 +527,11 @@
 {/snippet}
 
 {#snippet adminButtons(n: HubNodeView)}
+	{@const vers = formatVersions(n)}
 	{#if n.enabled && n.online && n.meta?.remoteAdmin !== false}
 		<div class="kl-hub-links">
 			<a
-				class="kl-btn kl-btn-sm kl-ver-btn no-underline"
+				class="kl-hub-link no-underline"
 				href="http://{stripMask(n.tunnelIp)}:{n.meta?.keenloomPort || 7780}"
 				target="_blank"
 				rel="noopener noreferrer"
@@ -525,7 +540,7 @@
 				[KL] {n.meta?.keenloomVer || '—'} <Icon name="external" size={12} />
 			</a>
 			<a
-				class="kl-btn kl-btn-sm kl-ver-btn no-underline"
+				class="kl-hub-link no-underline"
 				href="http://{stripMask(n.tunnelIp)}:{n.meta?.ndmsHttpPort || 80}"
 				target="_blank"
 				rel="noopener noreferrer"
@@ -536,7 +551,7 @@
 		</div>
 	{:else}
 		<span class="sub">{!n.enabled ? 'Узел выключен' : n.online ? 'Доступ закрыт' : 'Панели недоступны'}</span>
-		<span class="kl-hub-versions">[KL] {n.meta?.keenloomVer || '—'} · [OS] {formatOSVersion(n.meta?.osVersion)}</span>
+		{#if vers}<span class="kl-hub-versions">{vers}</span>{/if}
 	{/if}
 {/snippet}
 
@@ -544,6 +559,9 @@
 	{@const isHub = n.id === 'hub'}
 	{@const isSpokeRole = status?.role === 'spoke'}
 	{@const nets = n.profile === 'admin_only' ? [] : n.approvedSubnets ?? []}
+	{@const standaloneVirt = n.profile !== 'admin_only' && hasStandaloneVirtual(n)}
+	{@const netCount = nets.length + (standaloneVirt ? 1 : 0)}
+	{@const vers = formatVersions(n)}
 	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
 	{@const checkinAge = formatCheckinAge(n.meta?.lastCheckin)}
 	<div class="kl-hub-details">
@@ -587,9 +605,7 @@
 				{/if}
 			</div>
 			{#if n.meta?.model}<p class="sub">{n.meta.model}</p>{/if}
-			{#if n.meta?.keenloomVer || n.meta?.osVersion}
-				<p class="sub">[KL] {n.meta?.keenloomVer || '—'} · [OS] {formatOSVersion(n.meta?.osVersion)}</p>
-			{/if}
+			{#if vers}<p class="sub">{vers}</p>{/if}
 		{/if}
 
 		{#if !isSpokeRole && n.pendingSubnets?.length}
@@ -624,8 +640,18 @@
 			</dl>
 		{/if}
 
+		{#if !isHub}
+			{#key n.id}<Uptime values={n.minutesUp} detailed />{/key}
+		{/if}
+
 		<section class="kl-hub-networks">
-			<div class="kl-hub-line"><b>{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{nets.length}</span></div>
+			<div class="kl-hub-line"><b>{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
+			{#if standaloneVirt && n.virtualSubnet}
+				<div class="kl-hub-network mapped">
+					<span>{n.virtualSourceBridge || 'Лок. сеть'}</span>
+					<div class="kl-hub-via">Через Хаб · <CopyButton value={n.virtualSubnet} /></div>
+				</div>
+			{/if}
 			{#each nets as cidr}
 				{@const mapped = virtualSource(n) === cidr && n.virtualSubnet}
 				<div class="kl-hub-network" class:mapped={Boolean(mapped)}>
@@ -638,7 +664,9 @@
 					{/if}
 				</div>
 			{:else}
-				<p class="sub">{n.profile === 'admin_only' ? 'Разрешено только управление роутером.' : 'Нет разрешённых сетей'}</p>
+				{#if !standaloneVirt}
+					<p class="sub">{n.profile === 'admin_only' ? 'Разрешено только управление роутером.' : 'Нет разрешённых сетей'}</p>
+				{/if}
 			{/each}
 		</section>
 
@@ -674,6 +702,8 @@
 	{@const isSpokeRole = status?.role === 'spoke'}
 	{@const s2sActive = Boolean(status?.hub?.allowSpokeToSpoke && n.allowSpokeToSpoke && n.profile === 'bidirectional')}
 	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
+	{@const vers = formatVersions(n)}
+	{@const standaloneVirt = n.profile !== 'admin_only' && hasStandaloneVirtual(n)}
 	<div
 		class="kl-hub-record"
 		class:hub-record={isHub}
@@ -714,7 +744,7 @@
 					</button>
 					{#if tab === 2}
 						{#if n.meta?.model}<span class="sub">{n.meta.model}</span>{/if}
-						<span class="sub">[KL] {n.meta?.keenloomVer || '—'} · [OS] {formatOSVersion(n.meta?.osVersion)}</span>
+						{#if vers}<span class="sub">{vers}</span>{/if}
 					{/if}
 					<div class="kl-ip-copy"><CopyButton value={stripMask(n.tunnelIp)} muted /></div>
 				</span>
@@ -778,13 +808,19 @@
 				</button>
 			{:else}
 				<div class="kl-hub-entry kl-hub-subnets">
+					{#if standaloneVirt && n.virtualSubnet}
+						<div class="kl-subnet-item">
+							<span>{n.virtualSourceBridge || 'Лок. сеть'}</span>
+							<span class="sub mono">→ {n.virtualSubnet}</span>
+						</div>
+					{/if}
 					{#each n.profile === 'admin_only' ? [] : n.approvedSubnets ?? [] as cidr}
 						<div class="kl-subnet-item">
 							<span>{subnetTitle(n, cidr)}</span>
 							<span class="sub mono">{cidr}{#if virtualSource(n) === cidr && n.virtualSubnet} → {n.virtualSubnet}{/if}</span>
 						</div>
 					{:else}
-						Нет доступных сетей
+						{#if !standaloneVirt}Нет доступных сетей{/if}
 					{/each}
 				</div>
 				<div class="kl-hub-traffic tabular">
@@ -839,6 +875,9 @@
 				</div>
 			{/if}
 		</div>
+		{#if tab === 0 && !isHub}
+			<div class="kl-uptime-line"><Uptime values={n.minutesUp} /></div>
+		{/if}
 		{#if tab === 0 && expandedId === n.id}
 			<div class="kl-hub-compact">{@render detailsCard(n, true)}</div>
 		{/if}
@@ -1171,9 +1210,11 @@
 										{@render nodeRow(n, false)}
 									{:else}
 										<div class="kl-hub-empty">
-											{sp.allowSpokeToSpoke
-												? 'Других доступных узлов пока нет.'
-												: 'Общение с другими узлами отключено администратором Хаба.'}
+											{sp.profile !== 'bidirectional'
+												? `Режим этого узла — «${profileLabel(sp.profile)}». Чтобы видеть Хаб и другие узлы, переключите узел на «Обмен сетями» в настройках Хаба.`
+												: sp.allowSpokeToSpoke
+													? 'Других доступных узлов пока нет.'
+													: 'Общение с другими узлами отключено администратором Хаба.'}
 										</div>
 									{/each}
 								</div>
@@ -1195,7 +1236,7 @@
 											<span class="kl-hub-badge">{!sp.enabled ? 'Выключен' : sp.online ? 'Подключено' : 'Ожидание'}</span>
 										</span>
 										<span class="sub kl-hub-flags">
-											Отдаём сети: <span class="mono">{sp.localSubnets?.length ? sp.localSubnets.join(', ') : 'не открыты'}</span>
+											Отдаём сети: <span class="mono">{sp.localSubnets?.length ? sp.localSubnets.join(', ') : sp.virtualSubnet ? `${sp.virtualSubnet} (вирт.)` : 'не открыты'}</span>
 											· Удалённое управление (<b>{sp.allowRemoteAdmin ? 'вкл' : 'выкл'}</b>)
 										</span>
 									</span>
@@ -1207,7 +1248,9 @@
 									<button type="button" class="kl-icon-btn" title="Синхронизировать с Хабом" aria-label="Синхронизировать с Хабом" disabled={busy || !sp.enabled} onclick={() => void handleSpokeCheckin()}>
 										<Icon name="refresh" size={15} />
 									</button>
-									<button type="button" class="kl-btn kl-btn-sm" onclick={openEditSpoke}>Изменить</button>
+									<button type="button" class="kl-icon-btn" title="Изменить" aria-label="Настройки подключения" onclick={openEditSpoke}>
+										<Icon name="edit" size={15} />
+									</button>
 									<MoreMenu label="Ещё действия подключения">
 										{#snippet children(close)}
 											<button type="button" class="kl-more-menu-item is-danger" disabled={busy} onclick={() => { close(); void handleDisconnectSpoke(); }}>
@@ -1348,6 +1391,10 @@
 		justify-content: space-between;
 		gap: 12px;
 		padding: 14px;
+		min-height: 76px;
+	}
+	.kl-uptime-line {
+		padding: 0 14px 10px 14px;
 	}
 	.kl-hub-list {
 		min-width: 0;
@@ -1514,15 +1561,14 @@
 		text-decoration: underline;
 	}
 	.kl-hub-links {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 6px;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex-wrap: nowrap;
 	}
-	.kl-ver-btn {
+	.kl-hub-links .kl-hub-link {
 		white-space: nowrap;
-		gap: 4px;
-		font-variant-numeric: tabular-nums;
-		justify-content: center;
+		padding-block: 2px;
 	}
 	.kl-hub-versions {
 		display: block;
@@ -1937,9 +1983,6 @@
 		}
 		.kl-hub-links {
 			gap: 8px;
-		}
-		.kl-ver-btn {
-			font-size: 12px;
 		}
 		.kl-hub-split .kl-hub-entry {
 			grid-column: 1 / 3;

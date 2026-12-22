@@ -30,6 +30,17 @@ type nodeRuntimeState struct {
 
 const nodeOnlineTimeout = 150 * time.Second
 
+type uptimeSlot struct {
+	hour   int64
+	upSec  int
+	obsSec int
+}
+
+type nodeUptime struct {
+	lastSample time.Time
+	buckets    [24]uptimeSlot
+}
+
 type Manager struct {
 	mu       sync.Mutex
 	pctx     components.PlatformContext
@@ -51,6 +62,7 @@ type Manager struct {
 
 	rtMu   sync.RWMutex
 	nodeRT map[string]nodeRuntimeState
+	uptime map[string]*nodeUptime
 
 	peerStatus       statuscache.Cache[[]ndms.WireGuardPeerStats]
 	cachedLANSubnets []ndms.IfaceSubnet
@@ -70,7 +82,83 @@ func NewManager(pctx components.PlatformContext, store *Store, stateDir string) 
 		stateDir: stateDir,
 		rlog:     rlog,
 		nodeRT:   make(map[string]nodeRuntimeState),
+		uptime:   make(map[string]*nodeUptime),
 	}
+}
+
+func (m *Manager) recordUptime(id string, online bool, now time.Time) {
+	m.rtMu.Lock()
+	defer m.rtMu.Unlock()
+	if m.uptime == nil {
+		m.uptime = make(map[string]*nodeUptime)
+	}
+	u := m.uptime[id]
+	if u == nil {
+		u = &nodeUptime{lastSample: now}
+		m.uptime[id] = u
+		return
+	}
+	dt := int(now.Sub(u.lastSample).Seconds())
+	if dt < 0 {
+		dt = 0
+	}
+	if dt > 180 {
+		dt = 180
+	}
+	u.lastSample = now
+	if dt == 0 {
+		return
+	}
+	hr := now.Unix() / 3600
+	idx := int(hr % 24)
+	if idx < 0 {
+		idx += 24
+	}
+	slot := &u.buckets[idx]
+	if slot.hour != hr {
+		*slot = uptimeSlot{hour: hr}
+	}
+	slot.obsSec += dt
+	if online {
+		slot.upSec += dt
+	}
+}
+
+func (m *Manager) minutesUpSlice(id string, now time.Time) []*int {
+	m.rtMu.RLock()
+	u := m.uptime[id]
+	var snap [24]uptimeSlot
+	if u != nil {
+		snap = u.buckets
+	}
+	m.rtMu.RUnlock()
+	if u == nil {
+		return nil
+	}
+	curHr := now.Unix() / 3600
+	out := make([]*int, 24)
+	hasAny := false
+	for i := 0; i < 24; i++ {
+		hr := curHr - int64(23-i)
+		idx := int(hr % 24)
+		if idx < 0 {
+			idx += 24
+		}
+		slot := snap[idx]
+		if slot.hour == hr && slot.obsSec > 0 {
+			mins := (slot.upSec*60 + slot.obsSec/2) / slot.obsSec
+			if mins > 60 {
+				mins = 60
+			}
+			v := mins
+			out[i] = &v
+			hasAny = true
+		}
+	}
+	if !hasAny {
+		return nil
+	}
+	return out
 }
 
 func (m *Manager) setNodeRuntime(id string, st nodeRuntimeState) {

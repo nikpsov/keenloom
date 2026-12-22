@@ -334,6 +334,7 @@ type NodeRuntimeView struct {
 	TxBytes             int64             `json:"txBytes,omitempty"`
 	RemoteEndpoint      string            `json:"remoteEndpoint,omitempty"`
 	TransportReady      bool              `json:"transportReady,omitempty"`
+	MinutesUp           []*int            `json:"minutesUp,omitempty"`
 }
 
 func normalizeProfile(p string) string {

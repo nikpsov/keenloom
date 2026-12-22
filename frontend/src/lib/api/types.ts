@@ -483,6 +483,7 @@ export interface HubNodeView {
 	txBytes?: number;
 	remoteEndpoint?: string;
 	transportReady?: boolean;
+	minutesUp?: (number | null)[];
 }
 
 export interface HubPublicView {
