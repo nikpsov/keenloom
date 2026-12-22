@@ -205,8 +205,9 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 			req.SubnetNames = names
 		}
 	}
-	if info := m.cachedRouterInfo(ctx); info.Model != "" || info.Release != "" {
+	if info := m.cachedRouterInfo(ctx); info.Model != "" || info.DisplayModel != "" || info.Release != "" {
 		req.Model = info.Model
+		req.DisplayModel = info.DisplayModel
 		req.OSVersion = info.Release
 	}
 
@@ -262,10 +263,11 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 		sp.HubName = resp.HubName
 		metaChanged = true
 	}
-	if resp.HubModel != sp.HubModel || resp.HubOSVersion != sp.HubOSVersion ||
+	if resp.HubModel != sp.HubModel || resp.HubDisplayModel != sp.HubDisplayModel || resp.HubOSVersion != sp.HubOSVersion ||
 		resp.HubKeenloomVer != sp.HubKeenloomVer ||
 		resp.HubKeenloomPort != sp.HubKeenloomPort || resp.HubNDMSHTTPPort != sp.HubNDMSHTTPPort {
 		sp.HubModel = resp.HubModel
+		sp.HubDisplayModel = resp.HubDisplayModel
 		sp.HubOSVersion = resp.HubOSVersion
 		sp.HubKeenloomVer = resp.HubKeenloomVer
 		sp.HubKeenloomPort = resp.HubKeenloomPort
@@ -357,6 +359,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		dirty := false
 		nextMeta := NodeMeta{
 			Model:        strings.TrimSpace(req.Model),
+			DisplayModel: strings.TrimSpace(req.DisplayModel),
 			OSVersion:    strings.TrimSpace(req.OSVersion),
 			KeenloomVer:  strings.TrimSpace(req.KeenloomVer),
 			KeenloomPort: req.KeenloomPort,
@@ -365,6 +368,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		}
 		if n.Meta == nil ||
 			n.Meta.Model != nextMeta.Model ||
+			n.Meta.DisplayModel != nextMeta.DisplayModel ||
 			n.Meta.OSVersion != nextMeta.OSVersion ||
 			n.Meta.KeenloomVer != nextMeta.KeenloomVer ||
 			n.Meta.KeenloomPort != nextMeta.KeenloomPort ||
@@ -469,6 +473,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 			}
 			if otherRT.Meta != nil {
 				rp.Model = otherRT.Meta.Model
+				rp.DisplayModel = otherRT.Meta.DisplayModel
 				rp.OSVersion = otherRT.Meta.OSVersion
 				rp.KeenloomVer = otherRT.Meta.KeenloomVer
 				rp.RemoteAdmin = otherRT.Meta.RemoteAdmin
@@ -479,9 +484,10 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		}
 	}
 
-	var hubModel, hubOS string
-	if info := m.cachedRouterInfo(ctx); info.Model != "" || info.Release != "" {
+	var hubModel, hubDisplayModel, hubOS string
+	if info := m.cachedRouterInfo(ctx); info.Model != "" || info.DisplayModel != "" || info.Release != "" {
 		hubModel = info.Model
+		hubDisplayModel = info.DisplayModel
 		hubOS = info.Release
 	}
 	var hubKLPort, hubNDMSPort int
@@ -506,6 +512,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		OK:                true,
 		HubName:           cfg.Hub.Name,
 		HubModel:          hubModel,
+		HubDisplayModel:   hubDisplayModel,
 		HubOSVersion:      hubOS,
 		HubKeenloomVer:    version.Version,
 		HubKeenloomPort:   hubKLPort,

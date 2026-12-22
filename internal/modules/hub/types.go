@@ -112,12 +112,14 @@ type HubNode struct {
 	VirtualSubnet       string            `json:"virtualSubnet,omitempty"`       // 1:1 Prefix NAT при совпадении подсетей
 	VirtualSourceBridge string            `json:"virtualSourceBridge,omitempty"` // имя бриджа, смапленного в VirtualSubnet
 	VirtualSourceCIDR   string            `json:"virtualSourceCidr,omitempty"`   // исходный CIDR, смапленный в VirtualSubnet
+	ModelOverride       string            `json:"modelOverride,omitempty"`       // пользовательское название модели роутера
 	SyncedTransportVer  string            `json:"syncedTransportVer,omitempty"`  // версия PendingTransport, подтверждённая узлом
 	Meta                *NodeMeta         `json:"meta,omitempty"`
 }
 
 type NodeMeta struct {
 	Model          string    `json:"model,omitempty"`
+	DisplayModel   string    `json:"displayModel,omitempty"`
 	OSVersion      string    `json:"osVersion,omitempty"`
 	KeenloomVer    string    `json:"keenloomVer,omitempty"`
 	KeenloomPort   int       `json:"keenloomPort,omitempty"`
@@ -133,6 +135,7 @@ type RemotePeerInfo struct {
 	Name                string            `json:"name"`
 	TunnelIP            string            `json:"tunnelIp"`
 	Model               string            `json:"model,omitempty"`
+	DisplayModel        string            `json:"displayModel,omitempty"`
 	OSVersion           string            `json:"osVersion,omitempty"`
 	KeenloomVer         string            `json:"keenloomVer,omitempty"`
 	Online              bool              `json:"online"`
@@ -175,6 +178,7 @@ type SpokeConfig struct {
 	HubSubnetNames    map[string]string  `json:"hubSubnetNames,omitempty"`
 	HubVirtualSubnet  string             `json:"hubVirtualSubnet,omitempty"` // 10.100.1.0/24 (1:1 NETMAP Хаба при конфликте)
 	HubModel          string             `json:"hubModel,omitempty"`
+	HubDisplayModel   string             `json:"hubDisplayModel,omitempty"`
 	HubOSVersion      string             `json:"hubOsVersion,omitempty"`
 	HubKeenloomVer    string             `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int                `json:"hubKeenloomPort,omitempty"`
@@ -284,6 +288,7 @@ func DecodeInvite(raw string) (*InvitePayload, error) {
 // CheckinRequest — запрос от узла к Control API Хаба.
 type CheckinRequest struct {
 	Model               string            `json:"model,omitempty"`
+	DisplayModel        string            `json:"displayModel,omitempty"`
 	OSVersion           string            `json:"osVersion,omitempty"`
 	KeenloomVer         string            `json:"keenloomVer,omitempty"`
 	KeenloomPort        int               `json:"keenloomPort,omitempty"`
@@ -302,6 +307,7 @@ type CheckinResponse struct {
 	OK                bool              `json:"ok"`
 	HubName           string            `json:"hubName"`
 	HubModel          string            `json:"hubModel,omitempty"`
+	HubDisplayModel   string            `json:"hubDisplayModel,omitempty"`
 	HubOSVersion      string            `json:"hubOsVersion,omitempty"`
 	HubKeenloomVer    string            `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int               `json:"hubKeenloomPort,omitempty"`
@@ -336,6 +342,7 @@ type NodeRuntimeView struct {
 	VirtualSubnet       string            `json:"virtualSubnet,omitempty"`
 	VirtualSourceBridge string            `json:"virtualSourceBridge,omitempty"`
 	VirtualSourceCIDR   string            `json:"virtualSourceCidr,omitempty"`
+	ModelOverride       string            `json:"modelOverride,omitempty"`
 	Meta                *NodeMeta         `json:"meta,omitempty"`
 	Online              bool              `json:"online"`
 	LastHandshake       int64             `json:"lastHandshake,omitempty"`

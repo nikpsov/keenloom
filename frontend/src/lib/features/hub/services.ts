@@ -1,5 +1,15 @@
 import type { HubNodeView, NodeService } from '$lib/api';
 
+export function detectedModel(n: {
+	modelOverride?: string;
+	meta?: { model?: string; displayModel?: string };
+}): string {
+	if (n.modelOverride?.trim()) return n.modelOverride.trim();
+	const code = n.meta?.model?.trim();
+	const name = n.meta?.displayModel?.trim();
+	return name && code && !name.includes(code) ? `${name} (${code})` : name || code || '';
+}
+
 export function ipv4(value: string) {
 	const parts = value.split('.');
 	if (parts.length !== 4 || parts.some(p => !/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255)) return null;

@@ -422,6 +422,7 @@ export interface HubWGASC {
 
 export interface HubNodeMeta {
 	model?: string;
+	displayModel?: string;
 	osVersion?: string;
 	keenloomVer?: string;
 	keenloomPort?: number;
@@ -435,6 +436,7 @@ export interface HubRemotePeerInfo {
 	name: string;
 	tunnelIp: string;
 	model?: string;
+	displayModel?: string;
 	osVersion?: string;
 	keenloomVer?: string;
 	online: boolean;
@@ -481,6 +483,7 @@ export interface HubNodeView {
 	virtualSubnet?: string;
 	virtualSourceBridge?: string;
 	virtualSourceCidr?: string;
+	modelOverride?: string;
 	meta?: HubNodeMeta;
 	online: boolean;
 	lastHandshake?: number;
@@ -519,6 +522,7 @@ export interface HubSpokeView {
 	hubName: string;
 	hubHost: string;
 	hubModel?: string;
+	hubDisplayModel?: string;
 	hubOsVersion?: string;
 	hubKeenloomVer?: string;
 	hubKeenloomPort?: number;

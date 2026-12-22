@@ -16,7 +16,7 @@
 	import InviteModal from '$lib/features/hub/InviteModal.svelte';
 	import ServiceIcon from '$lib/features/hub/ServiceIcon.svelte';
 	import Uptime from '$lib/features/hub/Uptime.svelte';
-	import { serviceLink, virtualSource } from '$lib/features/hub/services';
+	import { detectedModel, serviceLink, virtualSource } from '$lib/features/hub/services';
 	import SpokeFormModal from '$lib/features/hub/SpokeFormModal.svelte';
 	import { isAscActive, profileLabel } from '$lib/features/hub/asc';
 	import { createPoller, createVisibleRefresh } from '$lib/utils/async';
@@ -390,6 +390,7 @@
 				services: sp.profile === 'bidirectional' ? sp.hubServices ?? [] : [],
 				meta: {
 					model: sp.hubModel,
+					displayModel: sp.hubDisplayModel,
 					osVersion: sp.hubOsVersion,
 					keenloomVer: sp.hubKeenloomVer,
 					keenloomPort: sp.hubKeenloomPort,
@@ -420,6 +421,7 @@
 			minutesUp: rp.minutesUp,
 			meta: {
 				model: rp.model,
+				displayModel: rp.displayModel,
 				osVersion: rp.osVersion,
 				keenloomVer: rp.keenloomVer,
 				remoteAdmin: rp.remoteAdmin,
@@ -542,6 +544,7 @@
 {/snippet}
 
 {#snippet adminButtons(n: HubNodeView)}
+	{@const modelLabel = detectedModel(n)}
 	{@const vers = formatVersions(n)}
 	{#if n.enabled && n.online && n.meta?.remoteAdmin !== false}
 		<div class="kl-hub-links">
@@ -576,6 +579,7 @@
 	{@const nets = n.profile === 'admin_only' ? [] : n.approvedSubnets ?? []}
 	{@const standaloneVirt = n.profile !== 'admin_only' && hasStandaloneVirtual(n)}
 	{@const netCount = nets.length + (standaloneVirt ? 1 : 0)}
+	{@const modelLabel = detectedModel(n)}
 	{@const vers = formatVersions(n)}
 	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
 	{@const checkinAge = formatCheckinAge(n.meta?.lastCheckin)}
@@ -584,7 +588,7 @@
 			<div class="kl-hub-line kl-compact-head">
 				<span class="sub kl-compact-meta">
 					{#if !isHub}{@render statusBadge(n)}{/if}
-					<span>{n.meta?.model || 'Модель неизвестна'}{#if !isHub} · {n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}{/if}</span>
+					<span>{modelLabel || 'Модель неизвестна'}{#if !isHub} · {n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}{/if}</span>
 				</span>
 				{#if !isSpokeRole || isHub}
 					<button
@@ -619,7 +623,7 @@
 					</button>
 				{/if}
 			</div>
-			{#if n.meta?.model}<p class="sub">{n.meta.model}</p>{/if}
+			{#if modelLabel}<p class="sub">{modelLabel}</p>{/if}
 			{#if vers}<p class="sub">{vers}</p>{/if}
 		{/if}
 
@@ -655,37 +659,39 @@
 			</dl>
 		{/if}
 
-		{#if !isHub}
+		{#if !isHub && n.enabled}
 			{#key n.id}<Uptime values={n.minutesUp} detailed />{/key}
 		{/if}
 
-		<section class="kl-hub-networks">
-			<div class="kl-hub-line"><b>{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
-			{#if standaloneVirt && n.virtualSubnet}
-				{@const srcCidr = resolvedVirtualSourceCidr(n)}
-				<div class="kl-hub-network mapped">
-					<span>{srcCidr ? subnetTitle(n, srcCidr) : n.virtualSourceBridge || 'Лок. сеть'}</span>
-					{#if srcCidr}<span class="sub">Исходная · {srcCidr}</span>{/if}
-					<div class="kl-hub-via">Через Хаб · <CopyButton value={n.virtualSubnet} /></div>
-				</div>
-			{/if}
-			{#each nets as cidr}
-				{@const mapped = virtualSource(n) === cidr && n.virtualSubnet}
-				<div class="kl-hub-network" class:mapped={Boolean(mapped)}>
-					<span>{subnetTitle(n, cidr)}</span>
-					{#if mapped}
-						<span class="sub">Исходная · {cidr}</span>
-						<div class="kl-hub-via">Через Хаб · <CopyButton value={mapped} /></div>
-					{:else}
-						<div><CopyButton value={cidr} /></div>
-					{/if}
-				</div>
-			{:else}
-				{#if !standaloneVirt}
-					<p class="sub">{n.profile === 'admin_only' ? 'Разрешено только управление роутером.' : 'Нет разрешённых сетей'}</p>
+		{#if n.enabled}
+			<section class="kl-hub-networks">
+				<div class="kl-hub-line"><b>{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
+				{#if standaloneVirt && n.virtualSubnet}
+					{@const srcCidr = resolvedVirtualSourceCidr(n)}
+					<div class="kl-hub-network mapped">
+						<span>{srcCidr ? subnetTitle(n, srcCidr) : n.virtualSourceBridge || 'Лок. сеть'}</span>
+						{#if srcCidr}<span class="sub">Исходная · {srcCidr}</span>{/if}
+						<div class="kl-hub-via">Через Хаб · <CopyButton value={n.virtualSubnet} /></div>
+					</div>
 				{/if}
-			{/each}
-		</section>
+				{#each nets as cidr}
+					{@const mapped = virtualSource(n) === cidr && n.virtualSubnet}
+					<div class="kl-hub-network" class:mapped={Boolean(mapped)}>
+						<span>{subnetTitle(n, cidr)}</span>
+						{#if mapped}
+							<span class="sub">Исходная · {cidr}</span>
+							<div class="kl-hub-via">Через Хаб · <CopyButton value={mapped} /></div>
+						{:else}
+							<div><CopyButton value={cidr} /></div>
+						{/if}
+					</div>
+				{:else}
+					{#if !standaloneVirt}
+						<p class="sub">{n.profile === 'admin_only' ? 'Разрешено только управление роутером.' : 'Нет разрешённых сетей'}</p>
+					{/if}
+				{/each}
+			</section>
+		{/if}
 
 		<div class="kl-hub-line">
 			<b>Ссылки</b>
@@ -719,6 +725,7 @@
 	{@const isSpokeRole = status?.role === 'spoke'}
 	{@const s2sActive = Boolean(status?.hub?.allowSpokeToSpoke && n.allowSpokeToSpoke && n.profile === 'bidirectional')}
 	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
+	{@const modelLabel = detectedModel(n)}
 	{@const vers = formatVersions(n)}
 	{@const standaloneVirt = n.profile !== 'admin_only' && hasStandaloneVirtual(n)}
 	<div
@@ -760,7 +767,7 @@
 						{/if}
 					</button>
 					{#if tab === 2}
-						{#if n.meta?.model}<span class="sub">{n.meta.model}</span>{/if}
+						{#if modelLabel}<span class="sub">{modelLabel}</span>{/if}
 						{#if vers}<span class="sub">{vers}</span>{/if}
 					{/if}
 					<div class="kl-ip-copy"><CopyButton value={stripMask(n.tunnelIp)} muted /></div>
@@ -893,7 +900,7 @@
 				</div>
 			{/if}
 		</div>
-		{#if tab === 0 && !isHub}
+		{#if tab === 0 && !isHub && n.enabled}
 			<div class="kl-uptime-line"><Uptime values={n.minutesUp} /></div>
 		{/if}
 		{#if tab === 0 && expandedId === n.id}
@@ -1579,13 +1586,16 @@
 		text-decoration: underline;
 	}
 	.kl-hub-links {
-		display: flex;
+		display: grid;
+		grid-template-columns: 1.35fr 0.85fr;
 		align-items: center;
-		gap: 12px;
-		flex-wrap: nowrap;
+		gap: 10px;
 	}
 	.kl-hub-links .kl-hub-link {
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		min-width: 0;
 		padding-block: 2px;
 	}
 	.kl-hub-versions {
@@ -1607,14 +1617,14 @@
 	}
 	.kl-split-head, .kl-hub-split .kl-hub-row {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 155px 212px 32px;
+		grid-template-columns: minmax(0, 1fr) 155px 240px 32px;
 		align-items: center;
 		gap: 16px;
 	}
 	.kl-split-panels {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 6px;
+		grid-template-columns: 1.35fr 0.85fr;
+		gap: 10px;
 	}
 	.kl-hub-split .kl-hub-condition {
 		min-width: 0;
@@ -1624,7 +1634,7 @@
 	}
 	.kl-hub-split .kl-hub-entry {
 		flex: none;
-		width: 212px;
+		width: 240px;
 	}
 	.kl-manage-head, .kl-hub-manage .kl-hub-row {
 		display: grid;

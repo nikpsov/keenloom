@@ -125,6 +125,7 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 type UpdateNodeRequest struct {
 	Services          []NodeService `json:"services,omitempty"`
 	Name              *string       `json:"name,omitempty"`
+	ModelOverride     *string       `json:"modelOverride,omitempty"`
 	Enabled           *bool         `json:"enabled,omitempty"`
 	Profile           *string       `json:"profile,omitempty"`
 	AllowSpokeToSpoke *bool         `json:"allowSpokeToSpoke,omitempty"`
@@ -154,6 +155,9 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 		}
 		if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
 			n.Name = strings.TrimSpace(*req.Name)
+		}
+		if req.ModelOverride != nil {
+			n.ModelOverride = strings.TrimSpace(*req.ModelOverride)
 		}
 		if req.Enabled != nil {
 			n.Enabled = *req.Enabled

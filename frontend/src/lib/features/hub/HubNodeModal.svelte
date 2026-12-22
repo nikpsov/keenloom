@@ -8,7 +8,7 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { ui } from '$lib/ui.svelte';
-	import { ipv4, serviceLink } from './services';
+	import { detectedModel, ipv4, serviceLink } from './services';
 	import { PROFILE_TIP } from './asc';
 
 	/**
@@ -40,6 +40,7 @@
 	const isEdit = $derived(node !== null);
 
 	let name = $state('');
+	let modelOverride = $state('');
 	let profile = $state<HubNodeProfile>('bidirectional');
 	let allowS2S = $state(false);
 	let virtualSubnet = $state('');
@@ -115,6 +116,7 @@
 				services = sourceServices.map((service) => ({ ...service, ip: service.ip ?? '' }));
 				if (node) {
 					name = node.name;
+					modelOverride = node.modelOverride ?? '';
 					profile =
 						node.profile === 'admin_only' || node.profile === 'hub_to_spoke' || node.profile === 'bidirectional'
 							? node.profile
@@ -123,6 +125,7 @@
 					virtualSubnet = node.virtualSubnet || '';
 				} else {
 					name = '';
+					modelOverride = '';
 					profile = 'bidirectional';
 					allowS2S = allowSpokeToSpoke;
 					virtualSubnet = '';
@@ -177,6 +180,7 @@
 				await api.hubUpdateNode(node.id, {
 					services: cleanedServices,
 					name: name.trim() !== node.name ? name.trim() : undefined,
+					modelOverride: modelOverride.trim() !== (node.modelOverride ?? '') ? modelOverride.trim() : undefined,
 					profile: profile !== node.profile ? profile : undefined,
 					allowSpokeToSpoke: allowS2S !== node.allowSpokeToSpoke ? allowS2S : undefined,
 					virtualSubnet: virtualSubnet.trim() !== (node.virtualSubnet ?? '') ? virtualSubnet.trim() : undefined
@@ -238,6 +242,19 @@
 						<label class="flex flex-col gap-1.5 kl-label">
 							Имя узла
 							<input class="kl-input" type="text" placeholder="Роутер-2" bind:value={name} required />
+						</label>
+						<label class="flex flex-col gap-1.5 kl-label">
+							Модель роутера
+							<input
+								class="kl-input"
+								type="text"
+								maxlength="80"
+								placeholder={(node && detectedModel({ meta: node.meta })) || 'Определится при подключении'}
+								bind:value={modelOverride}
+							/>
+							<span class="text-[12px] font-normal text-muted">
+								Оставьте поле пустым для автоматического определения модели.
+							</span>
 						</label>
 						<FormField for="hubNodeProf" label="Доступ узла" hint={PROFILE_TIP}>
 							<select id="hubNodeProf" class="kl-select" bind:value={profile}>
