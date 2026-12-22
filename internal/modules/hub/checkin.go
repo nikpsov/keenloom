@@ -186,15 +186,17 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 	if subs := m.cachedLAN(ctx); len(subs) > 0 {
 		names := map[string]string{}
 		for _, s := range subs {
-			names[s.CIDR] = s.Name
+			names[s.CIDR] = subnetLabel(s)
 			if sp.VirtualSubnet != "" && req.VirtualSourceBridge == "" && overlapsAny(s.CIDR, sp.HubSubnets) {
-				req.VirtualSourceBridge = s.Name
+				req.VirtualSourceBridge = subnetLabel(s)
+				req.VirtualSourceCIDR = s.CIDR
 			}
 		}
 		if sp.VirtualSubnet != "" && req.VirtualSourceBridge == "" {
 			for _, s := range subs {
 				if s.Name == "Bridge0" {
-					req.VirtualSourceBridge = s.Name
+					req.VirtualSourceBridge = subnetLabel(s)
+					req.VirtualSourceCIDR = s.CIDR
 					break
 				}
 			}
@@ -261,9 +263,11 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 		metaChanged = true
 	}
 	if resp.HubModel != sp.HubModel || resp.HubOSVersion != sp.HubOSVersion ||
+		resp.HubKeenloomVer != sp.HubKeenloomVer ||
 		resp.HubKeenloomPort != sp.HubKeenloomPort || resp.HubNDMSHTTPPort != sp.HubNDMSHTTPPort {
 		sp.HubModel = resp.HubModel
 		sp.HubOSVersion = resp.HubOSVersion
+		sp.HubKeenloomVer = resp.HubKeenloomVer
 		sp.HubKeenloomPort = resp.HubKeenloomPort
 		sp.HubNDMSHTTPPort = resp.HubNDMSHTTPPort
 		metaChanged = true
@@ -410,6 +414,10 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 				dirty = true
 			}
 		}
+		if vsc := strings.TrimSpace(req.VirtualSourceCIDR); vsc != "" && n.VirtualSourceCIDR != vsc {
+			n.VirtualSourceCIDR = vsc
+			dirty = true
+		}
 		if cfg.Hub.WG != nil && cfg.Hub.WG.Pending != nil &&
 			req.SyncedTransportVer == cfg.Hub.WG.Pending.Version &&
 			n.SyncedTransportVer != req.SyncedTransportVer {
@@ -426,6 +434,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 	}
 
 	m.setNodeRuntime(snapNode.ID, nodeRuntimeState{lastCheckin: now})
+	m.recordUptime(snapNode.ID, true, now)
 	m.logf("входящий check-in от узла %s (%s): model=%s reported=%v virt=%s", snapNode.Name, snapNode.TunnelIP, req.Model, safeReported, snapNode.VirtualSubnet)
 	if routesChanged {
 		if err := m.applyHubRuntime(ctx); err != nil {
@@ -450,14 +459,18 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 				Name:                otherRT.Name,
 				TunnelIP:            otherRT.TunnelIP,
 				Online:              isNodeMetaOnline(otherRT),
+				Services:            otherRT.Services,
 				Subnets:             otherRT.ApprovedSubnets,
 				SubnetNames:         otherRT.SubnetNames,
 				VirtualSubnet:       otherRT.VirtualSubnet,
 				VirtualSourceBridge: otherRT.VirtualSourceBridge,
+				VirtualSourceCIDR:   otherRT.VirtualSourceCIDR,
+				MinutesUp:           m.minutesUpSlice(otherRT.ID, now),
 			}
 			if otherRT.Meta != nil {
 				rp.Model = otherRT.Meta.Model
 				rp.OSVersion = otherRT.Meta.OSVersion
+				rp.KeenloomVer = otherRT.Meta.KeenloomVer
 				rp.RemoteAdmin = otherRT.Meta.RemoteAdmin
 				rp.KeenloomPort = otherRT.Meta.KeenloomPort
 				rp.NDMSHTTPPort = otherRT.Meta.NDMSHTTPPort
@@ -494,6 +507,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		HubName:           cfg.Hub.Name,
 		HubModel:          hubModel,
 		HubOSVersion:      hubOS,
+		HubKeenloomVer:    version.Version,
 		HubKeenloomPort:   hubKLPort,
 		HubNDMSHTTPPort:   hubNDMSPort,
 		Profile:           n.Profile,

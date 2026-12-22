@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/ndms"
@@ -71,6 +72,13 @@ func (m *Manager) cachedNDMSHTTPPort(ctx context.Context) int {
 	return 0
 }
 
+func subnetLabel(s ndms.IfaceSubnet) string {
+	if desc := strings.TrimSpace(s.Description); desc != "" {
+		return desc
+	}
+	return s.Name
+}
+
 func (m *Manager) collectLANSubnetNames(ctx context.Context) map[string]string {
 	subs := m.cachedLAN(ctx)
 	if len(subs) == 0 {
@@ -78,7 +86,7 @@ func (m *Manager) collectLANSubnetNames(ctx context.Context) map[string]string {
 	}
 	out := make(map[string]string, len(subs))
 	for _, s := range subs {
-		out[s.CIDR] = s.Name
+		out[s.CIDR] = subnetLabel(s)
 	}
 	return out
 }

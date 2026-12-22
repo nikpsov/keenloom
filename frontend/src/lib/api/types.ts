@@ -436,14 +436,18 @@ export interface HubRemotePeerInfo {
 	tunnelIp: string;
 	model?: string;
 	osVersion?: string;
+	keenloomVer?: string;
 	online: boolean;
 	remoteAdmin: boolean;
 	keenloomPort?: number;
 	ndmsHttpPort?: number;
+	services?: NodeService[];
 	subnets?: string[];
 	subnetNames?: Record<string, string>;
 	virtualSubnet?: string;
 	virtualSourceBridge?: string;
+	virtualSourceCidr?: string;
+	minutesUp?: (number | null)[];
 }
 
 export interface HubPendingTransport {
@@ -476,6 +480,7 @@ export interface HubNodeView {
 	subnetNames?: Record<string, string>;
 	virtualSubnet?: string;
 	virtualSourceBridge?: string;
+	virtualSourceCidr?: string;
 	meta?: HubNodeMeta;
 	online: boolean;
 	lastHandshake?: number;
@@ -515,6 +520,7 @@ export interface HubSpokeView {
 	hubHost: string;
 	hubModel?: string;
 	hubOsVersion?: string;
+	hubKeenloomVer?: string;
 	hubKeenloomPort?: number;
 	hubNdmsHttpPort?: number;
 	viaExitIface?: string;

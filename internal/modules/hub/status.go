@@ -47,6 +47,7 @@ type SpokePublicView struct {
 	HubHost           string             `json:"hubHost"`
 	HubModel          string             `json:"hubModel,omitempty"`
 	HubOSVersion      string             `json:"hubOsVersion,omitempty"`
+	HubKeenloomVer    string             `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int                `json:"hubKeenloomPort,omitempty"`
 	HubNDMSHTTPPort   int                `json:"hubNdmsHttpPort,omitempty"`
 	ViaExitIface      string             `json:"viaExitIface,omitempty"`
@@ -123,6 +124,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 				SubnetNames:         n.SubnetNames,
 				VirtualSubnet:       n.VirtualSubnet,
 				VirtualSourceBridge: n.VirtualSourceBridge,
+				VirtualSourceCIDR:   n.VirtualSourceCIDR,
 				Meta:                n.Meta,
 			}
 			// Если узел прислал штатный goodbye, игнорируем старый WG handshake до следующего check-in.
@@ -214,6 +216,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			HubHost:           sp.HubHost,
 			HubModel:          sp.HubModel,
 			HubOSVersion:      sp.HubOSVersion,
+			HubKeenloomVer:    sp.HubKeenloomVer,
 			HubKeenloomPort:   sp.HubKeenloomPort,
 			HubNDMSHTTPPort:   sp.HubNDMSHTTPPort,
 			ViaExitIface:      sp.ViaExitIface,

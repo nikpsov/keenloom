@@ -111,6 +111,7 @@ type HubNode struct {
 	SubnetNames         map[string]string `json:"subnetNames,omitempty"`         // CIDR -> BridgeN
 	VirtualSubnet       string            `json:"virtualSubnet,omitempty"`       // 1:1 Prefix NAT при совпадении подсетей
 	VirtualSourceBridge string            `json:"virtualSourceBridge,omitempty"` // имя бриджа, смапленного в VirtualSubnet
+	VirtualSourceCIDR   string            `json:"virtualSourceCidr,omitempty"`   // исходный CIDR, смапленный в VirtualSubnet
 	SyncedTransportVer  string            `json:"syncedTransportVer,omitempty"`  // версия PendingTransport, подтверждённая узлом
 	Meta                *NodeMeta         `json:"meta,omitempty"`
 }
@@ -133,14 +134,18 @@ type RemotePeerInfo struct {
 	TunnelIP            string            `json:"tunnelIp"`
 	Model               string            `json:"model,omitempty"`
 	OSVersion           string            `json:"osVersion,omitempty"`
+	KeenloomVer         string            `json:"keenloomVer,omitempty"`
 	Online              bool              `json:"online"`
 	RemoteAdmin         bool              `json:"remoteAdmin"`
 	KeenloomPort        int               `json:"keenloomPort,omitempty"`
 	NDMSHTTPPort        int               `json:"ndmsHttpPort,omitempty"`
+	Services            []NodeService     `json:"services,omitempty"`
 	Subnets             []string          `json:"subnets,omitempty"`
 	SubnetNames         map[string]string `json:"subnetNames,omitempty"`
 	VirtualSubnet       string            `json:"virtualSubnet,omitempty"`
 	VirtualSourceBridge string            `json:"virtualSourceBridge,omitempty"`
+	VirtualSourceCIDR   string            `json:"virtualSourceCidr,omitempty"`
+	MinutesUp           []*int            `json:"minutesUp,omitempty"`
 	SyncedTransportVer  string            `json:"syncedTransportVer,omitempty"`
 }
 
@@ -171,6 +176,7 @@ type SpokeConfig struct {
 	HubVirtualSubnet  string             `json:"hubVirtualSubnet,omitempty"` // 10.100.1.0/24 (1:1 NETMAP Хаба при конфликте)
 	HubModel          string             `json:"hubModel,omitempty"`
 	HubOSVersion      string             `json:"hubOsVersion,omitempty"`
+	HubKeenloomVer    string             `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int                `json:"hubKeenloomPort,omitempty"`
 	HubNDMSHTTPPort   int                `json:"hubNdmsHttpPort,omitempty"`
 	RemoteNodeSubnets []string           `json:"remoteNodeSubnets,omitempty"`
@@ -287,6 +293,7 @@ type CheckinRequest struct {
 	SubnetNames         map[string]string `json:"subnetNames,omitempty"`
 	VirtualSubnet       string            `json:"virtualSubnet,omitempty"`
 	VirtualSourceBridge string            `json:"virtualSourceBridge,omitempty"`
+	VirtualSourceCIDR   string            `json:"virtualSourceCidr,omitempty"`
 	SyncedTransportVer  string            `json:"syncedTransportVer,omitempty"`
 }
 
@@ -296,6 +303,7 @@ type CheckinResponse struct {
 	HubName           string            `json:"hubName"`
 	HubModel          string            `json:"hubModel,omitempty"`
 	HubOSVersion      string            `json:"hubOsVersion,omitempty"`
+	HubKeenloomVer    string            `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int               `json:"hubKeenloomPort,omitempty"`
 	HubNDMSHTTPPort   int               `json:"hubNdmsHttpPort,omitempty"`
 	Profile           string            `json:"profile"`
@@ -327,6 +335,7 @@ type NodeRuntimeView struct {
 	SubnetNames         map[string]string `json:"subnetNames,omitempty"`
 	VirtualSubnet       string            `json:"virtualSubnet,omitempty"`
 	VirtualSourceBridge string            `json:"virtualSourceBridge,omitempty"`
+	VirtualSourceCIDR   string            `json:"virtualSourceCidr,omitempty"`
 	Meta                *NodeMeta         `json:"meta,omitempty"`
 	Online              bool              `json:"online"`
 	LastHandshake       int64             `json:"lastHandshake,omitempty"`

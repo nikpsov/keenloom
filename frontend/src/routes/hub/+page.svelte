@@ -76,7 +76,8 @@
 	let logOpen = $state(false);
 
 	function localBridgeName(cidr: string): string {
-		return status?.localSubnets?.find((s) => s.cidr === cidr)?.name || '';
+		const sub = status?.localSubnets?.find((s) => s.cidr === cidr);
+		return sub?.description?.trim() || sub?.name || '';
 	}
 
 	function conflictLocalBridge(hubSubnets: string[]): string {
@@ -97,9 +98,18 @@
 		return parts.join(' · ');
 	}
 
+	function resolvedVirtualSourceCidr(n: HubNodeView): string {
+		if (n.virtualSourceCidr) return n.virtualSourceCidr;
+		if (n.virtualSourceBridge && n.subnetNames) {
+			const match = Object.entries(n.subnetNames).find(([, name]) => name === n.virtualSourceBridge);
+			if (match) return match[0];
+		}
+		return '';
+	}
+
 	function hasStandaloneVirtual(n: HubNodeView): boolean {
 		if (!n.virtualSubnet) return false;
-		const src = virtualSource(n);
+		const src = virtualSource(n) || resolvedVirtualSourceCidr(n);
 		return !src || !(n.approvedSubnets ?? []).includes(src);
 	}
 
@@ -381,6 +391,7 @@
 				meta: {
 					model: sp.hubModel,
 					osVersion: sp.hubOsVersion,
+					keenloomVer: sp.hubKeenloomVer,
 					keenloomPort: sp.hubKeenloomPort,
 					ndmsHttpPort: sp.hubNdmsHttpPort,
 					remoteAdmin: sp.profile === 'bidirectional'
@@ -400,13 +411,17 @@
 			tunnelIp: stripMask(rp.tunnelIp),
 			profile: 'bidirectional',
 			allowSpokeToSpoke: true,
+			services: rp.services ?? [],
 			approvedSubnets: rp.subnets ?? [],
 			subnetNames: rp.subnetNames,
 			virtualSubnet: rp.virtualSubnet,
 			virtualSourceBridge: rp.virtualSourceBridge,
+			virtualSourceCidr: rp.virtualSourceCidr,
+			minutesUp: rp.minutesUp,
 			meta: {
 				model: rp.model,
 				osVersion: rp.osVersion,
+				keenloomVer: rp.keenloomVer,
 				remoteAdmin: rp.remoteAdmin,
 				keenloomPort: rp.keenloomPort,
 				ndmsHttpPort: rp.ndmsHttpPort
@@ -647,8 +662,10 @@
 		<section class="kl-hub-networks">
 			<div class="kl-hub-line"><b>{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
 			{#if standaloneVirt && n.virtualSubnet}
+				{@const srcCidr = resolvedVirtualSourceCidr(n)}
 				<div class="kl-hub-network mapped">
-					<span>{n.virtualSourceBridge || 'Лок. сеть'}</span>
+					<span>{srcCidr ? subnetTitle(n, srcCidr) : n.virtualSourceBridge || 'Лок. сеть'}</span>
+					{#if srcCidr}<span class="sub">Исходная · {srcCidr}</span>{/if}
 					<div class="kl-hub-via">Через Хаб · <CopyButton value={n.virtualSubnet} /></div>
 				</div>
 			{/if}
@@ -809,9 +826,10 @@
 			{:else}
 				<div class="kl-hub-entry kl-hub-subnets">
 					{#if standaloneVirt && n.virtualSubnet}
+						{@const srcCidr = resolvedVirtualSourceCidr(n)}
 						<div class="kl-subnet-item">
-							<span>{n.virtualSourceBridge || 'Лок. сеть'}</span>
-							<span class="sub mono">→ {n.virtualSubnet}</span>
+							<span>{srcCidr ? subnetTitle(n, srcCidr) : n.virtualSourceBridge || 'Лок. сеть'}</span>
+							<span class="sub mono">{srcCidr ? `${srcCidr} → ${n.virtualSubnet}` : `→ ${n.virtualSubnet}`}</span>
 						</div>
 					{/if}
 					{#each n.profile === 'admin_only' ? [] : n.approvedSubnets ?? [] as cidr}
