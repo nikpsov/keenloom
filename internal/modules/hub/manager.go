@@ -146,11 +146,15 @@ func (m *Manager) minutesUpSlice(id string, now time.Time) []*int {
 		}
 		slot := snap[idx]
 		if slot.hour == hr && slot.obsSec > 0 {
-			mins := (slot.upSec*60 + slot.obsSec/2) / slot.obsSec
-			if mins > 60 {
-				mins = 60
+			downSec := slot.obsSec - slot.upSec
+			if downSec < 0 {
+				downSec = 0
 			}
-			v := mins
+			downMins := (downSec + 30) / 60
+			if downMins > 60 {
+				downMins = 60
+			}
+			v := 60 - downMins
 			out[i] = &v
 			hasAny = true
 		}
