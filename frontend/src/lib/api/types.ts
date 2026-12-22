@@ -459,6 +459,7 @@ export interface NodeService {
 	name: string;
 	port: number;
 	ip?: string;
+	icon?: string;
 }
 
 export interface HubNodeView {
@@ -501,6 +502,7 @@ export interface HubPublicView {
 	wgAsc?: HubWGASC;
 	wgSavedAsc?: HubWGASC;
 	pendingTransport?: HubPendingTransport;
+	services?: NodeService[];
 	nodes: HubNodeView[];
 }
 
@@ -528,6 +530,7 @@ export interface HubSpokeView {
 	allowSpokeToSpoke: boolean;
 	localSubnets: string[];
 	hubSubnets: string[];
+	hubServices?: NodeService[];
 	hubSubnetNames?: Record<string, string>;
 	hubVirtualSubnet?: string;
 	remoteNodeSubnets: string[];

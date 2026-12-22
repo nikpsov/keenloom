@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { api, type HubNodeView } from '$lib/api';
+	import { api, type HubNodeView, type HubRemotePeerInfo, type NodeService } from '$lib/api';
 	import { app } from '$lib/app.svelte';
+	import { copyText } from '$lib/clipboard';
 	import { hubStore } from '$lib/hub.svelte';
 	import { ui } from '$lib/ui.svelte';
 	import ComponentGuard from '$lib/components/ComponentGuard.svelte';
@@ -13,24 +14,46 @@
 	import HubFormModal from '$lib/features/hub/HubFormModal.svelte';
 	import HubNodeModal from '$lib/features/hub/HubNodeModal.svelte';
 	import InviteModal from '$lib/features/hub/InviteModal.svelte';
-	import { virtualSource } from '$lib/features/hub/services';
-	import RemoteAdminLinks from '$lib/features/hub/RemoteAdminLinks.svelte';
+	import ServiceIcon from '$lib/features/hub/ServiceIcon.svelte';
+	import { serviceLink, virtualSource } from '$lib/features/hub/services';
 	import SpokeFormModal from '$lib/features/hub/SpokeFormModal.svelte';
-	import SubnetList from '$lib/features/hub/SubnetList.svelte';
 	import { isAscActive, profileLabel } from '$lib/features/hub/asc';
 	import { createPoller, createVisibleRefresh } from '$lib/utils/async';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { formatBytes, stripMask } from '$lib/utils/format';
 
 	let busy = $state(false);
-	import { expandedList } from '$lib/expanded.svelte';
-	const expanded = expandedList('hub');
-	const nodesExpanded = $derived(expanded.has('nodes'));
-	const peersExpanded = $derived(expanded.has('peers'));
-
 	const status = $derived(hubStore.status);
 	const suggest = $derived(hubStore.suggest);
 	const initialLoading = $derived(!hubStore.loaded);
+
+	// Навигация и фильтры нового рабочего пространства
+	const tabs = ['Моя сеть', 'Ссылки', 'Управление'];
+	let tab = $state(0);
+	let selectedId = $state('');
+	let expandedId = $state('');
+	let query = $state('');
+	let linkFilter = $state<'Все' | 'Избранное' | 'Нужна настройка'>('Все');
+	let attentionOnly = $state(false);
+	let favorites = $state<string[]>(loadFavorites());
+
+	function loadFavorites(): string[] {
+		try {
+			const raw = localStorage.getItem('kl_hub_fav_links');
+			return raw ? JSON.parse(raw) : [];
+		} catch {
+			return [];
+		}
+	}
+
+	function toggleFavorite(key: string) {
+		favorites = favorites.includes(key) ? favorites.filter((k) => k !== key) : [...favorites, key];
+		try {
+			localStorage.setItem('kl_hub_fav_links', JSON.stringify(favorites));
+		} catch {
+			// игнорируем ошибки storage
+		}
+	}
 
 	// Состояние модалок (логика форм вынесена в lib/features/hub/*)
 	let hubModalOpen = $state(false);
@@ -41,6 +64,9 @@
 
 	let nodeModalOpen = $state(false);
 	let editingNode = $state<HubNodeView | null>(null);
+	let editingHubLinks = $state<{ name: string; services: NodeService[]; tunnelIp: string } | null>(null);
+	let nodeModalTab = $state<0 | 1>(0);
+	let nodeModalAddOnOpen = $state(false);
 
 	let inviteOpen = $state(false);
 	let inviteTitle = $state('');
@@ -54,6 +80,29 @@
 
 	function conflictLocalBridge(hubSubnets: string[]): string {
 		return status?.localSubnets?.find((s) => hubSubnets.includes(s.cidr))?.name || 'Bridge0';
+	}
+
+	function formatOSVersion(raw?: string): string {
+		const text = raw?.trim();
+		if (!text) return '—';
+		const parts = text.match(/^(\d+)\.(\d+)\.C\.(\d+)\.0-0$/);
+		return parts ? parts.slice(1).map(Number).join('.') : text;
+	}
+
+	function formatCheckinAge(iso?: string): string {
+		if (!iso) return '';
+		const ts = Date.parse(iso);
+		if (!Number.isFinite(ts)) return '';
+		const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+		if (diffSec < 60) return `${diffSec} с назад`;
+		const mins = Math.floor(diffSec / 60);
+		if (mins < 60) return `${mins} мин назад`;
+		const hrs = Math.floor(mins / 60);
+		return `${hrs} ч назад`;
+	}
+
+	function subnetTitle(n: HubNodeView, cidr: string): string {
+		return n.subnetNames?.[cidr] || (n.id === 'hub' ? localBridgeName(cidr) : '') || 'Сеть узла';
 	}
 
 	/** Обёртка для асинхронных действий с общим флагом `busy` и уведомлением об ошибке. */
@@ -125,12 +174,30 @@
 	}
 
 	function openAddNode() {
+		editingHubLinks = null;
 		editingNode = null;
+		nodeModalTab = 0;
+		nodeModalAddOnOpen = false;
 		nodeModalOpen = true;
 	}
 
-	function openEditNode(node: HubNodeView) {
+	function openEditNode(node: HubNodeView, initialTab: 0 | 1 = 0, addLink = false) {
+		if (node.id === 'hub' && status?.hub) {
+			editingNode = null;
+			editingHubLinks = {
+				name: status.hub.name,
+				services: status.hub.services ?? [],
+				tunnelIp: stripMask(status.hub.hubSubnet)
+			};
+			nodeModalTab = 1;
+			nodeModalAddOnOpen = addLink;
+			nodeModalOpen = true;
+			return;
+		}
+		editingHubLinks = null;
 		editingNode = node;
+		nodeModalTab = initialTab;
+		nodeModalAddOnOpen = addLink;
 		nodeModalOpen = true;
 	}
 
@@ -175,14 +242,14 @@
 		await runBusy(async () => {
 			const next = await api.hubCancelPendingTransport();
 			hubStore.setStatus(next);
-			app.notify('Подготовленный переход транспорта отменён');
+			app.notify('Запланированный переход транспорта отменён');
 		});
 	}
 
 	async function handleDeleteHub() {
 		const ok = await ui.confirm({
-			title: 'Удалить Хаб?',
-			message: 'Будут удалены Хаб, все его узлы, интерфейс WireGuard и маршруты Хаба на этом роутере.',
+			title: 'Удалить хаб?',
+			message: 'Все подключённые узлы потеряют связь с Хабом. Интерфейс WireGuard и маршруты Хаба будут удалены.',
 			confirmLabel: 'Удалить хаб',
 			danger: true
 		});
@@ -198,22 +265,22 @@
 	async function handleApproveSubnets(node: HubNodeView, approve: boolean) {
 		await runBusy(async () => {
 			await api.hubApproveNodeSubnets(node.id, approve);
-			app.notifySuccess(approve ? 'Подсети одобрены' : 'Запрос отклонён');
+			app.notifySuccess(approve ? `Подсети узла «${node.name}» одобрены` : `Запрос узла «${node.name}» отклонён`);
 			await refreshSilent();
 		});
 	}
 
 	async function handleDeleteNode(node: HubNodeView) {
 		const ok = await ui.confirm({
-			title: 'Удалить узел?',
-			message: `Узел «${node.name}» (${node.tunnelIp}) будет удалён с Хаба.`,
+			title: `Удалить узел «${node.name}»?`,
+			message: 'Узел будет отключён от Хаба, а его маршруты — удалены.',
 			confirmLabel: 'Удалить',
 			danger: true
 		});
 		if (!ok) return;
 		await runBusy(async () => {
 			await api.hubDeleteNode(node.id);
-			app.notifySuccess('Узел удалён');
+			app.notifySuccess(`Узел «${node.name}» удалён`);
 			await refreshSilent();
 		});
 	}
@@ -258,12 +325,530 @@
 			void app.refreshComponents();
 		});
 	}
+
+	// Представление узла «Дом» (Хаб) для списка «Моя сеть»
+	const hubAsNode = $derived.by<HubNodeView | null>(() => {
+		if (status?.role === 'hub' && status.hub) {
+			const h = status.hub;
+			const names: Record<string, string> = {};
+			for (const cidr of h.localSubnets ?? []) {
+				const br = localBridgeName(cidr);
+				if (br) names[cidr] = br;
+			}
+			return {
+				id: 'hub',
+				name: h.name,
+				enabled: true,
+				online: true,
+				transport: isAscActive(h.wgAsc) ? 'AWG' : 'WG',
+				tunnelIp: stripMask(h.hubSubnet),
+				profile: 'bidirectional',
+				allowSpokeToSpoke: h.allowSpokeToSpoke,
+				approvedSubnets: h.localSubnets ?? [],
+				subnetNames: names,
+				services: h.services ?? []
+			};
+		}
+		if (status?.role === 'spoke' && status.spoke) {
+			const sp = status.spoke;
+			return {
+				id: 'hub',
+				name: sp.hubName,
+				enabled: sp.enabled,
+				online: sp.enabled && sp.online,
+				transport: sp.transport,
+				tunnelIp: stripMask(sp.hubTunIp),
+				profile: sp.profile,
+				allowSpokeToSpoke: sp.allowSpokeToSpoke,
+				approvedSubnets: sp.profile === 'bidirectional' ? sp.hubSubnets ?? [] : [],
+				subnetNames: sp.hubSubnetNames,
+				virtualSubnet: sp.hubVirtualSubnet,
+				services: sp.profile === 'bidirectional' ? sp.hubServices ?? [] : [],
+				meta: {
+					model: sp.hubModel,
+					osVersion: sp.hubOsVersion,
+					keenloomPort: sp.hubKeenloomPort,
+					ndmsHttpPort: sp.hubNdmsHttpPort,
+					remoteAdmin: sp.profile === 'bidirectional'
+				}
+			};
+		}
+		return null;
+	});
+
+	function peerToNode(rp: HubRemotePeerInfo, spOnline: boolean): HubNodeView {
+		return {
+			id: rp.id,
+			name: rp.name,
+			enabled: true,
+			online: spOnline && rp.online,
+			transport: 'wg',
+			tunnelIp: stripMask(rp.tunnelIp),
+			profile: 'bidirectional',
+			allowSpokeToSpoke: true,
+			approvedSubnets: rp.subnets ?? [],
+			subnetNames: rp.subnetNames,
+			virtualSubnet: rp.virtualSubnet,
+			virtualSourceBridge: rp.virtualSourceBridge,
+			meta: {
+				model: rp.model,
+				osVersion: rp.osVersion,
+				remoteAdmin: rp.remoteAdmin,
+				keenloomPort: rp.keenloomPort,
+				ndmsHttpPort: rp.ndmsHttpPort
+			}
+		};
+	}
+
+	const spokeNodes = $derived.by<HubNodeView[]>(() => {
+		if (status?.role === 'hub' && status.hub) return status.hub.nodes;
+		if (status?.role === 'spoke' && status.spoke) {
+			const sp = status.spoke;
+			if (!sp.allowSpokeToSpoke || sp.profile !== 'bidirectional') return [];
+			const spOnline = sp.enabled && sp.online;
+			return (sp.remotePeers ?? []).map((rp) => peerToNode(rp, spOnline));
+		}
+		return [];
+	});
+
+	function needsAttention(n: HubNodeView): boolean {
+		return Boolean(n.pendingSubnets?.length) || (n.enabled && !n.online);
+	}
+
+	const issues = $derived(status?.role === 'hub' ? spokeNodes.filter(needsAttention) : []);
+	const visibleNodes = $derived(attentionOnly ? issues : spokeNodes);
+	const listNodes = $derived(tab === 0 && !attentionOnly && hubAsNode ? [hubAsNode, ...visibleNodes] : visibleNodes);
+	const current = $derived(listNodes.find((n) => n.id === selectedId) ?? visibleNodes[0] ?? listNodes[0]);
+	const onlineCount = $derived(spokeNodes.filter((n) => n.enabled && n.online).length);
+
+	const catalogNodes = $derived.by<HubNodeView[]>(() => {
+		if (status?.role === 'spoke' && status.spoke?.profile !== 'bidirectional') return [];
+		return hubAsNode ? [hubAsNode, ...spokeNodes] : spokeNodes;
+	});
+
+	const allServices = $derived(
+		catalogNodes.flatMap((node) =>
+			(node.services ?? []).map((service, index) => {
+				const link = serviceLink(node, service);
+				const key = JSON.stringify([node.id, index, service.name]);
+				return { node, service, key, link, starred: favorites.includes(key) };
+			})
+		)
+	);
+
+	const matchedServices = $derived(
+		allServices.filter(({ node, service, starred, link }) => {
+			const haystack = `${node.name} ${service.name}`.toLowerCase();
+			const qMatch = query
+				.trim()
+				.toLowerCase()
+				.split(/\s+/)
+				.every((word) => haystack.includes(word));
+			return qMatch && (linkFilter === 'Все' || (linkFilter === 'Избранное' ? starred : Boolean(link.error)));
+		})
+	);
+
+	function selectNode(n: HubNodeView) {
+		selectedId = n.id;
+		expandedId = expandedId === n.id ? '' : n.id;
+	}
+
+	function handleTabKey(e: KeyboardEvent, index: number) {
+		const next = ({ ArrowLeft: (index + 2) % 3, ArrowRight: (index + 1) % 3, Home: 0, End: 2 } as Record<string, number>)[e.key];
+		if (next === undefined) return;
+		e.preventDefault();
+		tab = next;
+		(e.currentTarget as HTMLElement).parentElement?.querySelectorAll('button')[next]?.focus();
+	}
+
+	async function openServiceAction(node: HubNodeView, service: NodeService) {
+		const link = serviceLink(node, service);
+		if (link.error) {
+			if (status?.role === 'hub') {
+				openEditNode(node, 1);
+			} else {
+				app.notifyError(link.error);
+			}
+			return;
+		}
+		if (!node.enabled || !node.online) {
+			app.notifyError(!node.enabled ? 'Узел отключён' : 'Нет связи с узлом');
+			return;
+		}
+		if (link.copy) {
+			if (await copyText(link.copy)) app.notifySuccess(`Скопировано: ${link.copy}`);
+			else app.notifyError('Не удалось скопировать команду');
+			return;
+		}
+		if (link.href) {
+			window.open(link.href, '_blank', 'noopener,noreferrer');
+		}
+	}
 </script>
 
+{#snippet routerGlyph()}
+	<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<rect x="2" y="12" width="20" height="8" rx="2" /><path d="M5 12V4m14 8V4M6 16h.1m3.9 0h.1M15 16h3" />
+	</svg>
+{/snippet}
+
+{#snippet accessIcon(profile?: string)}
+	{#if profile === 'admin_only'}
+		<Icon name="settings" size={14} />
+	{:else if profile === 'bidirectional'}
+		<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<path d="M7 16l-4-4 4-4m10 8l4-4-4-4M3 12h18" />
+		</svg>
+	{:else}
+		<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<path d="M5 12h14m-5-5 5 5-5 5" />
+		</svg>
+	{/if}
+{/snippet}
+
+{#snippet statusBadge(n: HubNodeView)}
+	<span class="kl-node-state" class:up={n.enabled && n.online} class:down={n.enabled && !n.online}>
+		{!n.enabled ? 'Отключён' : n.online ? 'В сети' : 'Не в сети'}
+	</span>
+{/snippet}
+
+{#snippet adminButtons(n: HubNodeView)}
+	{#if n.enabled && n.online && n.meta?.remoteAdmin !== false}
+		<div class="kl-hub-links">
+			<a
+				class="kl-btn kl-btn-sm kl-ver-btn no-underline"
+				href="http://{stripMask(n.tunnelIp)}:{n.meta?.keenloomPort || 7780}"
+				target="_blank"
+				rel="noopener noreferrer"
+				title="Открыть keenloom на {n.name}"
+			>
+				[KL] {n.meta?.keenloomVer || '—'} <Icon name="external" size={12} />
+			</a>
+			<a
+				class="kl-btn kl-btn-sm kl-ver-btn no-underline"
+				href="http://{stripMask(n.tunnelIp)}:{n.meta?.ndmsHttpPort || 80}"
+				target="_blank"
+				rel="noopener noreferrer"
+				title="Открыть Keenetic на {n.name}"
+			>
+				[OS] {formatOSVersion(n.meta?.osVersion)} <Icon name="external" size={12} />
+			</a>
+		</div>
+	{:else}
+		<span class="sub">{!n.enabled ? 'Узел выключен' : n.online ? 'Доступ закрыт' : 'Панели недоступны'}</span>
+		<span class="kl-hub-versions">[KL] {n.meta?.keenloomVer || '—'} · [OS] {formatOSVersion(n.meta?.osVersion)}</span>
+	{/if}
+{/snippet}
+
+{#snippet detailsCard(n: HubNodeView, isCompact = false)}
+	{@const isHub = n.id === 'hub'}
+	{@const isSpokeRole = status?.role === 'spoke'}
+	{@const nets = n.profile === 'admin_only' ? [] : n.approvedSubnets ?? []}
+	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
+	{@const checkinAge = formatCheckinAge(n.meta?.lastCheckin)}
+	<div class="kl-hub-details">
+		{#if isCompact}
+			<div class="kl-hub-line kl-compact-head">
+				<span class="sub kl-compact-meta">
+					{#if !isHub}{@render statusBadge(n)}{/if}
+					<span>{n.meta?.model || 'Модель неизвестна'}{#if !isHub} · {n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}{/if}</span>
+				</span>
+				{#if !isSpokeRole || isHub}
+					<button
+						type="button"
+						class="kl-icon-btn"
+						aria-label="Изменить узел {n.name}"
+						onclick={() => (isSpokeRole ? openEditSpoke() : isHub ? openEditHub() : openEditNode(n))}
+					>
+						<Icon name="edit" />
+					</button>
+				{/if}
+			</div>
+		{:else}
+			<div class="kl-hub-line">
+				<div class="kl-hub-heading">
+					<span class="kl-card-icon">
+						{#if isHub}<Icon name="hub" size={19} />{:else}{@render routerGlyph()}{/if}
+					</span>
+					<div>
+						<strong>{n.name}{#if isHub} <span class="kl-hub-badge">Хаб</span>{/if}</strong><br />
+						{@render statusBadge(n)}
+					</div>
+				</div>
+				{#if !isSpokeRole || isHub}
+					<button
+						type="button"
+						class="kl-icon-btn"
+						aria-label="Изменить узел {n.name}"
+						onclick={() => (isSpokeRole ? openEditSpoke() : isHub ? openEditHub() : openEditNode(n))}
+					>
+						<Icon name="edit" />
+					</button>
+				{/if}
+			</div>
+			{#if n.meta?.model}<p class="sub">{n.meta.model}</p>{/if}
+			{#if n.meta?.keenloomVer || n.meta?.osVersion}
+				<p class="sub">[KL] {n.meta?.keenloomVer || '—'} · [OS] {formatOSVersion(n.meta?.osVersion)}</p>
+			{/if}
+		{/if}
+
+		{#if !isSpokeRole && n.pendingSubnets?.length}
+			<div class="kl-hub-request-box">
+				<div class="text-[12.5px] font-semibold">
+					Новые сети ({n.pendingSubnets.length}): <span class="mono">{n.pendingSubnets.join(', ')}</span>
+				</div>
+				<div class="flex gap-2 mt-2">
+					<button type="button" class="kl-btn kl-btn-sm kl-btn-primary" disabled={busy} onclick={() => void handleApproveSubnets(n, true)}>Одобрить</button>
+					<button type="button" class="kl-btn kl-btn-sm" disabled={busy} onclick={() => void handleApproveSubnets(n, false)}>Отклонить</button>
+				</div>
+			</div>
+		{/if}
+
+		{#if !isHub && (!n.online || !n.enabled || n.meta?.remoteAdmin === false)}
+			<p class="kl-hub-notice">
+				{!n.enabled
+					? 'Включите узел в разделе «Управление».'
+					: !n.online
+						? 'Нет свежих данных. Проверьте питание и интернет на удалённом роутере.'
+						: 'Чтобы открыть панели, разрешите удалённый доступ на этом роутере.'}
+			</p>
+		{/if}
+
+		{#if !isCompact}
+			<dl class="kl-hub-dl">
+				<div><dt>Адрес узла</dt><dd><CopyButton value={stripMask(n.tunnelIp)} /></dd></div>
+				<div><dt>Подключение</dt><dd>{isHub ? (isSpokeRole ? 'Главный хаб' : 'Локальный узел') : n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}</dd></div>
+				{#if !isHub}<div><dt>Доступ узла</dt><dd>{profileLabel(n.profile)}</dd></div>{/if}
+				{#if checkinAge}<div><dt>Последний обмен</dt><dd>{checkinAge}</dd></div>{/if}
+				{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
+			</dl>
+		{/if}
+
+		<section class="kl-hub-networks">
+			<div class="kl-hub-line"><b>{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{nets.length}</span></div>
+			{#each nets as cidr}
+				{@const mapped = virtualSource(n) === cidr && n.virtualSubnet}
+				<div class="kl-hub-network" class:mapped={Boolean(mapped)}>
+					<span>{subnetTitle(n, cidr)}</span>
+					{#if mapped}
+						<span class="sub">Исходная · {cidr}</span>
+						<div class="kl-hub-via">Через Хаб · <CopyButton value={mapped} /></div>
+					{:else}
+						<div><CopyButton value={cidr} /></div>
+					{/if}
+				</div>
+			{:else}
+				<p class="sub">{n.profile === 'admin_only' ? 'Разрешено только управление роутером.' : 'Нет разрешённых сетей'}</p>
+			{/each}
+		</section>
+
+		<div class="kl-hub-line">
+			<b>Ссылки</b>
+			{#if (n.services ?? []).length > 0}
+				<button type="button" class="kl-hub-link" onclick={() => { tab = 1; query = n.name; linkFilter = 'Все'; }}>
+					В каталоге <Icon name="chevron-right" size={13} />
+				</button>
+			{/if}
+		</div>
+		{#each n.services ?? [] as s}
+			{@const link = serviceLink(n, s)}
+			<button type="button" class="kl-hub-service" onclick={() => void openServiceAction(n, s)}>
+				<ServiceIcon icon={s.icon} />
+				<span>{s.name}</span>
+				{#if link.error}
+					<small>Настроить</small>
+				{:else}
+					<Icon name={link.copy ? 'copy' : 'external'} size={15} />
+				{/if}
+			</button>
+		{:else}
+			<p class="sub">Ссылок пока нет.</p>
+		{/each}
+		{#if !isSpokeRole}
+			<button type="button" class="kl-hub-link" onclick={() => openEditNode(n, 1, true)}>+ Добавить ссылку</button>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet nodeRow(n: HubNodeView, isHub = false)}
+	{@const isSpokeRole = status?.role === 'spoke'}
+	{@const s2sActive = Boolean(status?.hub?.allowSpokeToSpoke && n.allowSpokeToSpoke && n.profile === 'bidirectional')}
+	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
+	<div
+		class="kl-hub-record"
+		class:hub-record={isHub}
+		class:active={tab === 0 && n.id === current?.id}
+		class:expanded={expandedId === n.id}
+	>
+		<div class="kl-hub-row">
+			<div class="kl-hub-identity">
+				<button
+					type="button"
+					class="kl-identity-hit"
+					aria-label="Узел {n.name}"
+					onclick={() => (tab === 0 ? selectNode(n) : isHub ? openEditHub() : openEditNode(n))}
+				>
+					<span
+						class="kl-card-icon"
+						class:up={n.enabled && n.online}
+						class:down={n.enabled && !n.online}
+						class:off={!n.enabled}
+						title={!n.enabled ? 'Отключён' : n.online ? 'В сети' : 'Не в сети'}
+					>
+						{#if isHub}<Icon name="hub" size={19} />{:else}{@render routerGlyph()}{/if}
+					</span>
+				</button>
+				<span class="kl-id-text">
+					<button
+						type="button"
+						class="kl-name-row"
+						onclick={() => (tab === 0 ? selectNode(n) : isHub ? openEditHub() : openEditNode(n))}
+					>
+						<b title={n.name}>{n.name}</b>
+						{#if isHub}<span class="kl-hub-badge">Хаб</span>{/if}
+						{#if status?.hub?.pendingTransport && !isHub}
+							<span class="kl-badge {n.transportReady ? 'kl-badge-ok' : 'kl-badge-warn'}">
+								{n.transportReady ? '✓ Готов' : 'Sync'}
+							</span>
+						{/if}
+					</button>
+					{#if tab === 2}
+						{#if n.meta?.model}<span class="sub">{n.meta.model}</span>{/if}
+						<span class="sub">[KL] {n.meta?.keenloomVer || '—'} · [OS] {formatOSVersion(n.meta?.osVersion)}</span>
+					{/if}
+					<div class="kl-ip-copy"><CopyButton value={stripMask(n.tunnelIp)} muted /></div>
+				</span>
+			</div>
+
+			<div class="kl-hub-condition">
+				{#if tab === 2}
+					<input
+						type="checkbox"
+						switch
+						class="kl-mob-switch"
+						checked={n.enabled}
+						disabled={busy}
+						title={n.enabled ? 'Отключить узел' : 'Включить узел'}
+						aria-label="Переключить узел {n.name}"
+						onchange={() => void handleToggleNodeEnabled(n)}
+					/>
+				{/if}
+				<span class="sub kl-access-label">
+					{#if isHub}
+						{isSpokeRole ? 'Главный хаб' : 'Локальный узел'}
+					{:else}
+						{@render accessIcon(n.profile)}
+						<span>{profileLabel(n.profile)}</span>
+						{#if s2sActive}
+							<span class="inline-flex items-center text-accent" title="Видит другие узлы хаба">
+								<Icon name="network" size={13} />
+							</span>
+						{/if}
+					{/if}
+				</span>
+				{#if !isSpokeRole && n.pendingSubnets?.length}
+					{#if tab === 2}
+						<div class="kl-hub-pending-actions">
+							<span class="kl-hub-pending">Новые сети · {n.pendingSubnets.length}</span>
+							<div class="flex gap-1.5 mt-1">
+								<button type="button" class="kl-btn kl-btn-sm kl-btn-primary" disabled={busy} onclick={() => void handleApproveSubnets(n, true)}>Одобрить</button>
+								<button type="button" class="kl-btn kl-btn-sm" disabled={busy} onclick={() => void handleApproveSubnets(n, false)}>Отклонить</button>
+							</div>
+						</div>
+					{:else}
+						<button type="button" class="kl-hub-pending" onclick={() => selectNode(n)}>
+							Новые сети · {n.pendingSubnets.length}
+						</button>
+					{/if}
+				{/if}
+			</div>
+
+			{#if tab === 0}
+				<div class="kl-hub-entry">
+					{#if isHub && !isSpokeRole}
+						<span class="sub">Текущий роутер</span>
+					{:else if isHub && isSpokeRole && status?.spoke?.profile !== 'bidirectional'}
+						<span class="sub">Доступ к сетям Хаба закрыт</span>
+					{:else}
+						{@render adminButtons(n)}
+					{/if}
+				</div>
+				<button type="button" class="kl-icon-btn kl-hub-arrow" aria-label="Сведения · {n.name}" onclick={() => selectNode(n)}>
+					<Icon name="chevron-right" />
+				</button>
+			{:else}
+				<div class="kl-hub-entry kl-hub-subnets">
+					{#each n.profile === 'admin_only' ? [] : n.approvedSubnets ?? [] as cidr}
+						<div class="kl-subnet-item">
+							<span>{subnetTitle(n, cidr)}</span>
+							<span class="sub mono">{cidr}{#if virtualSource(n) === cidr && n.virtualSubnet} → {n.virtualSubnet}{/if}</span>
+						</div>
+					{:else}
+						Нет доступных сетей
+					{/each}
+				</div>
+				<div class="kl-hub-traffic tabular">
+					{#if hasTraffic}
+						<span class="sub">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</span>
+					{:else}
+						<span class="sub">—</span>
+					{/if}
+				</div>
+				<div class="kl-hub-actions">
+					<button
+						type="button"
+						class="kl-icon-btn kl-act-btn"
+						title="Ссылка-приглашение"
+						aria-label="Ссылка подключения · {n.name}"
+						onclick={() => void openNodeInvite(n)}
+					>
+						<Icon name="key" size={15} /><span class="kl-mob-btn-label">Ссылка</span>
+					</button>
+					<button
+						type="button"
+						class="kl-icon-btn kl-act-btn"
+						title="Изменить"
+						aria-label="Изменить · {n.name}"
+						onclick={() => openEditNode(n)}
+					>
+						<Icon name="edit" size={15} /><span class="kl-mob-btn-label">Изменить</span>
+					</button>
+					<MoreMenu label="Ещё · {n.name}">
+						{#snippet children(close)}
+							<button type="button" class="kl-more-menu-item" onclick={() => { close(); void openNodeInvite(n); }}>
+								Ссылка-приглашение
+							</button>
+							<button type="button" class="kl-more-menu-item" onclick={() => { close(); void handleToggleNodeEnabled(n); }}>
+								{n.enabled ? 'Отключить узел' : 'Включить узел'}
+							</button>
+							<button type="button" class="kl-more-menu-item is-danger" onclick={() => { close(); void handleDeleteNode(n); }}>
+								Удалить узел
+							</button>
+						{/snippet}
+					</MoreMenu>
+					<input
+						type="checkbox"
+						switch
+						class="kl-row-switch"
+						checked={n.enabled}
+						disabled={busy}
+						title={n.enabled ? 'Отключить узел' : 'Включить узел'}
+						aria-label="Переключить узел {n.name}"
+						onchange={() => void handleToggleNodeEnabled(n)}
+					/>
+				</div>
+			{/if}
+		</div>
+		{#if tab === 0 && expandedId === n.id}
+			<div class="kl-hub-compact">{@render detailsCard(n, true)}</div>
+		{/if}
+	</div>
+{/snippet}
+
 <ComponentGuard id="hub" name="Хаб">
-	<div class="flex flex-col gap-4">
+	<div class="kl-hub-workspace" data-hub-workspace>
 		{#if initialLoading}
-			<div class="kl-card p-6 text-center kl-hint">Загрузка состояния Хаба…</div>
+			<div class="kl-card p-6 text-center kl-hint" role="status">Загрузка состояния Хаба…</div>
 		{:else if !status?.role}
 			<!-- Выбор роли -->
 			<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -303,668 +888,359 @@
 					</button>
 				</div>
 			</div>
-		{:else if status.role === 'hub' && status.hub}
-			{@const hub = status.hub}
-			{@const onlineNodes = hub.nodes.filter((n) => n.online).length}
-			{@const ascActive = isAscActive(hub.wgAsc)}
-
-			<div class="kl-toolbar-c kl-summary-strip">
-				<div class="kl-summary-chips">
-					<span class="kl-summary-chip">
-						<span class="kl-status-dot" class:up={onlineNodes > 0}></span>
-						<span>В сети</span>
-						<strong class="tabular">{onlineNodes} из {hub.nodes.length}</strong>
-					</span>
-					<span class="kl-summary-chip">
-						<span>Внешний хост</span>
-						<CopyButton value={hub.externalHost} sensitive class="font-semibold" />
-					</span>
-					<span class="kl-summary-chip">
-						<span>IP хаба</span>
-						<CopyButton value={stripMask(hub.hubSubnet)} class="font-semibold" />
-					</span>
-					<span class="kl-summary-chip">
-						<span>Протокол</span>
-						<strong class="tabular">{ascActive ? 'AWG' : 'WG'} · :{hub.wgListenPort}</strong>
-					</span>
-				</div>
-				<button type="button" class="kl-btn kl-btn-primary" onclick={openAddNode}>
-					+ Добавить узел
-				</button>
-			</div>
-
-			<article class="kl-card" class:kl-has-services={hub.nodes.some(n => n.services?.length)}>
-				<div class="px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-4">
-					<div class="space-y-1 min-w-0">
-						<div class="flex items-center gap-2 min-w-0">
-							<span class="kl-status-dot up shrink-0" title="Хаб активен"></span>
-							<h2 class="text-[15px] font-semibold m-0 truncate min-w-0" title={hub.name}>{hub.name}</h2>
-							<span class="kl-badge kl-badge-ok shrink-0">Активен</span>
-						</div>
-						<div class="pl-4 flex flex-col md:flex-row md:flex-wrap md:items-center gap-y-0.5 gap-x-2 text-[12px] text-faint">
-							<span>
-								Домашняя сеть:
-								{#if (hub.localSubnets ?? []).length > 0}
-									{#each hub.localSubnets ?? [] as hs, i (hs)}
-										{#if i > 0}, {/if}
-										<CopyButton value={hs} class="font-medium" />
-									{/each}
-								{:else}
-									<span class="text-muted">не выбрана</span>
-								{/if}
-							</span>
-							<span class="kl-hub-only-desktop" aria-hidden="true">·</span>
-							<span>Общение узлов ({hub.allowSpokeToSpoke ? 'вкл' : 'выкл'})</span>
-						</div>
-					</div>
-
-					<!-- Desktop actions -->
-					<div class="kl-hub-only-desktop flex items-center gap-0.5 shrink-0">
-						<button type="button" class="kl-icon-btn" title="Логи Хаба" aria-label="Логи Хаба" onclick={() => (logOpen = true)}>
-							<Icon name="terminal" size={15} />
-						</button>
-						<button type="button" class="kl-icon-btn" title="Обновить статус" aria-label="Обновить статус Хаба" disabled={busy} onclick={() => void refreshSilent()}>
-							<Icon name="refresh" size={15} />
-						</button>
-						<button type="button" class="kl-icon-btn" title="Изменить" aria-label="Настройки Хаба" onclick={openEditHub}>
-							<Icon name="edit" size={15} />
-						</button>
-						<MoreMenu label="Ещё действия Хаба">
-							{#snippet children(close)}
-								<button
-									type="button"
-									class="kl-more-menu-item is-danger"
-									disabled={busy}
-									onclick={() => {
-										close();
-										void handleDeleteHub();
-									}}
-								>
-									Удалить хаб
-								</button>
-							{/snippet}
-						</MoreMenu>
-					</div>
-
-					<!-- Mobile actions -->
-					<div class="kl-hub-only-mobile kl-mob-actions">
-						<button type="button" class="kl-btn kl-btn-sm flex-1" onclick={() => (logOpen = true)}>
-							<Icon name="terminal" size={14} />
-							Лог
-						</button>
-						<button type="button" class="kl-btn kl-btn-sm flex-1" onclick={openEditHub}>
-							<Icon name="edit" size={14} />
-							Изменить
-						</button>
-						<button type="button" class="kl-btn kl-btn-sm kl-btn-icon-only" title="Обновить" aria-label="Обновить статус" disabled={busy} onclick={() => void refreshSilent()}>
-							<Icon name="refresh" size={14} />
-						</button>
-						<MoreMenu label="Ещё действия Хаба" buttonClass="kl-btn kl-btn-sm kl-btn-icon-only">
-							{#snippet children(close)}
-								<button
-									type="button"
-									class="kl-more-menu-item is-danger"
-									disabled={busy}
-									onclick={() => {
-										close();
-										void handleDeleteHub();
-									}}
-								>
-									Удалить хаб
-								</button>
-							{/snippet}
-						</MoreMenu>
-					</div>
-				</div>
-
-				{#if hub.pendingTransport}
-					{@const pt = hub.pendingTransport}
-					{@const readyNodes = hub.nodes.filter((n) => n.transportReady).length}
-					<div class="px-4 py-3 border-t border-border bg-subpanel flex flex-wrap items-center justify-between gap-3">
-						<div class="flex flex-col gap-0.5 text-[13px] min-w-0">
-							<div class="font-semibold flex items-center gap-2 flex-wrap">
-								<span>Подготовлен переход транспорта:</span>
-								<span class="kl-proto-tag">{pt.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</span>
-								<span class="tabular">:{pt.listenPort}</span>
-								<span class="kl-badge {readyNodes === hub.nodes.length ? 'kl-badge-ok' : 'kl-badge-warn'}">
-									Готово узлов: {readyNodes} / {hub.nodes.length}
-								</span>
-							</div>
-							<div class="text-[12px] text-muted">
-								Онлайн-узлы получают новые параметры через check-in. После нажатия «Применить переход» они переподключатся автоматически.
-							</div>
-						</div>
-						<div class="flex items-center gap-2 shrink-0">
-							<button type="button" class="kl-btn kl-btn-sm" disabled={busy} onclick={() => void handleCancelPendingTransport()}>Отменить</button>
-							<button type="button" class="kl-btn kl-btn-sm kl-btn-primary" disabled={busy} onclick={() => void handleApplyPendingTransport()}>Применить переход</button>
-						</div>
-					</div>
-				{/if}
-
-				<button type="button" class="kl-acc-bar" aria-expanded={nodesExpanded} onclick={() => expanded.toggle('nodes')}>
-					<span class="inline-flex items-center gap-2 font-medium">
-						<span class="inline-flex transition-transform duration-150" style="transform: rotate({nodesExpanded ? '0' : '-90'}deg);">
-							<Icon name="chevron-down" size={13} />
-						</span>
-						<span>Узлы ({hub.nodes.length})</span>
-						{#if onlineNodes > 0}
-							<span class="text-ok">· {onlineNodes} в сети</span>
-						{/if}
-					</span>
-					<span class="text-faint">{nodesExpanded ? 'Свернуть' : 'Развернуть'}</span>
-				</button>
-
-				{#if nodesExpanded}
-					{#if hub.nodes.length === 0}
-						<div class="px-4 py-4 text-center kl-hint border-t border-border">
-							Узлов нет. Нажмите <strong>«+ Добавить узел»</strong>, чтобы создать ссылку подключения.
-						</div>
-					{:else}
-						<div class="kl-col-head-bar kl-cols-hub-nodes">
-							<div>Устройство</div>
-							<div>Режим доступа</div>
-							<div>Доступные сети</div>
-							<div>Трафик</div>
-							<div class="flex gap-1 text-center"><span class="flex-1">Keenloom</span><span class="flex-1">Keenetic</span><span class="w-24">Управление</span></div>
-						</div>
-
-						{#each hub.nodes as node (node.id)}
-							{@const origConflict = virtualSource(node) || node.virtualSourceBridge || 'Лок. сеть'}
-							{@const hasTraffic = (node.rxBytes ?? 0) > 0 || (node.txBytes ?? 0) > 0}
-							{@const s2sActive = Boolean(hub.allowSpokeToSpoke && node.allowSpokeToSpoke && node.profile === 'bidirectional')}
-
-							<div class="kl-entity-row kl-cols-hub-nodes">
-								<!-- Устройство (+ mobile switch) -->
-								<div class="flex items-start justify-between gap-2 min-w-0">
-									<div class="space-y-0.5 min-w-0 flex-1">
-										<div class="flex items-center gap-2 min-w-0">
-											<span class="kl-status-dot shrink-0" class:up={node.online} title={node.online ? 'В сети' : 'Не в сети'}></span>
-											<strong class="text-[14px] font-semibold truncate min-w-0" title={node.name}>{node.name}</strong>
-											<span class="kl-hub-only-mobile shrink-0 whitespace-nowrap text-[12px] {node.online ? 'text-ok' : 'text-faint'}">
-												{node.online ? 'В сети' : 'Не в сети'}
-											</span>
-											{#if hub.pendingTransport}
-												<span class="kl-badge shrink-0 {node.transportReady ? 'kl-badge-ok' : 'kl-badge-warn'}">
-													{node.transportReady ? '✓ Готов' : 'Sync'}
-												</span>
-											{/if}
-										</div>
-										<div class="pl-4 text-[12px] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-											<CopyButton value={node.tunnelIp} />
-											<span class="kl-hub-only-mobile text-faint">·</span>
-											<span class="kl-hub-only-mobile text-muted">{profileLabel(node.profile)}</span>
-											{#if s2sActive}
-												<span
-													class="kl-hub-only-mobile inline-flex items-center text-accent shrink-0"
-													title="Видит другие узлы хаба"
-													aria-label="Видит другие узлы хаба"
-												>
-													<Icon name="network" size={13} />
-												</span>
-											{/if}
-										</div>
-									</div>
-									<input
-										type="checkbox"
-										switch
-										class="kl-hub-only-mobile shrink-0"
-										checked={node.enabled}
-										disabled={busy}
-										aria-label="Переключить узел {node.name}"
-										onchange={() => void handleToggleNodeEnabled(node)}
-									/>
-								</div>
-
-								<!-- Режим доступа (desktop) -->
-								<div class="kl-hub-only-desktop flex items-center gap-1.5 min-w-0">
-									<span class="kl-badge">{profileLabel(node.profile)}</span>
-									{#if s2sActive}
-										<span
-											class="inline-flex items-center text-accent shrink-0"
-											title="Видит другие узлы хаба"
-											aria-label="Видит другие узлы хаба"
-										>
-											<Icon name="network" size={14} />
-										</span>
-									{/if}
-								</div>
-
-								<!-- Доступные сети -->
-								<div class="pl-4 md:pl-0">
-									<SubnetList
-										subnets={node.approvedSubnets ?? []}
-										virtualSubnet={node.virtualSubnet ?? ''}
-										conflictSource={origConflict}
-									/>
-								</div>
-
-								<!-- Трафик -->
-								<div class="text-[12px] tabular pl-4 md:pl-0">
-									{#if hasTraffic}
-										<span class="text-muted">↓ {formatBytes(node.rxBytes)} · ↑ {formatBytes(node.txBytes)}</span>
-									{:else}
-										<span class="text-faint">—</span>
-									{/if}
-								</div>
-
-								<!-- Desktop actions -->
-								<div class="kl-hub-only-desktop flex items-center gap-1 justify-end">
-									{#if node.online && node.meta?.remoteAdmin !== false}
-										<RemoteAdminLinks
-											{node}
-											ip={node.tunnelIp}
-											keenloomPort={node.meta?.keenloomPort}
-											ndmsPort={node.meta?.ndmsHttpPort}
-											targetName={node.name}
-										/>
-									{/if}
-									{#if !node.online}
-									<button type="button" class="kl-icon-btn" title="Ссылка-приглашение" aria-label="Ссылка подключения {node.name}" onclick={() => void openNodeInvite(node)}>
-										<Icon name="key" size={15} />
-									</button>
-									<button type="button" class="kl-icon-btn" title="Изменить" aria-label="Изменить {node.name}" onclick={() => openEditNode(node)}>
-										<Icon name="edit" size={15} />
-									</button>
-									{/if}
-									<MoreMenu label="Ещё действия для {node.name}">
-										{#snippet children(close)}
-											{#if node.online}
-												<button type="button" class="kl-more-menu-item" onclick={() => { close(); void openNodeInvite(node); }}>Ссылка-приглашение</button>
-												<button type="button" class="kl-more-menu-item" onclick={() => { close(); openEditNode(node); }}>Изменить</button>
-											{/if}
-											<button
-												type="button"
-												class="kl-more-menu-item is-danger"
-												onclick={() => {
-													close();
-													void handleDeleteNode(node);
-												}}
-											>
-												Удалить узел
-											</button>
-										{/snippet}
-									</MoreMenu>
-									<input
-										type="checkbox"
-										switch
-										class="ml-1"
-										checked={node.enabled}
-										disabled={busy}
-										title={node.enabled ? `Выключить ${node.name}` : `Включить ${node.name}`}
-										aria-label="Переключить узел {node.name}"
-										onchange={() => void handleToggleNodeEnabled(node)}
-									/>
-								</div>
-
-								<!-- Mobile actions -->
-								<div class="kl-hub-only-mobile kl-mob-actions flex-wrap">
-									{#if node.online && node.meta?.remoteAdmin !== false}
-										<RemoteAdminLinks
-											{node}
-											ip={node.tunnelIp}
-											keenloomPort={node.meta?.keenloomPort}
-											ndmsPort={node.meta?.ndmsHttpPort}
-											targetName={node.name}
-											stretch
-										/>
-										{:else if !node.online}
-										<button type="button" class="kl-btn kl-btn-sm flex-1" onclick={() => void openNodeInvite(node)}>
-											<Icon name="key" size={14} />
-											Ссылка
-										</button>
-										<button type="button" class="kl-btn kl-btn-sm flex-1" onclick={() => openEditNode(node)}>
-											<Icon name="edit" size={14} />
-											Изменить
-										</button>
-									{/if}
-									<MoreMenu label="Ещё действия для {node.name}" buttonClass="kl-btn kl-btn-sm kl-btn-icon-only">
-										{#snippet children(close)}
-											{#if node.online}
-												<button type="button" class="kl-more-menu-item" onclick={() => { close(); void openNodeInvite(node); }}>Ссылка-приглашение</button>
-												<button type="button" class="kl-more-menu-item" onclick={() => { close(); openEditNode(node); }}>Изменить</button>
-											{/if}
-											<button
-												type="button"
-												class="kl-more-menu-item is-danger"
-												onclick={() => {
-													close();
-													void handleDeleteNode(node);
-												}}
-											>
-												Удалить узел
-											</button>
-										{/snippet}
-									</MoreMenu>
-								</div>
-							</div>
-
-							{#if node.pendingSubnets && node.pendingSubnets.length > 0}
-								<div class="px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-sm border-t border-border bg-warn-soft text-warn">
-									<span>Запрос на добавление подсетей: <span class="tabular">{node.pendingSubnets.join(', ')}</span></span>
-									<div class="flex gap-2">
-										<button type="button" class="kl-btn kl-btn-sm kl-btn-primary" onclick={() => void handleApproveSubnets(node, true)}>Одобрить</button>
-										<button type="button" class="kl-btn kl-btn-sm" onclick={() => void handleApproveSubnets(node, false)}>Отклонить</button>
-									</div>
-								</div>
-							{/if}
-						{/each}
-					{/if}
-				{/if}
-			</article>
-		{:else if status.role === 'spoke' && status.spoke}
-			{@const sp = status.spoke}
-			{@const spAscActive = isAscActive(sp.asc)}
-			{@const remotePeers = sp.allowSpokeToSpoke ? (sp.remotePeers ?? []) : []}
-			{@const availCount = 1 + remotePeers.length}
-			{@const onlineAvailCount = (sp.online ? 1 : 0) + remotePeers.filter((p) => sp.online && p.online).length}
-			{@const conflictBr = conflictLocalBridge(sp.hubSubnets ?? [])}
-			{@const localCidrs = (status.localSubnets ?? []).map((ls) => ls.cidr)}
-			{@const spokeEndpoint = sp.effectiveEndpoint || (sp.viaExitIface && sp.endpointOverride ? `${sp.endpointOverride}:${sp.port}` : `${sp.hubHost}:${sp.port}`)}
-			{@const spokeTransport = `${sp.viaExitIface ? `Через ${sp.viaExitName || sp.viaExitIface}` : 'Напрямую'} · ${spAscActive ? 'AWG' : 'WG'}`}
-
-			<div class="kl-toolbar-c kl-summary-strip">
-				<div class="kl-summary-chips">
-					<span class="kl-summary-chip">
-						<span class="kl-status-dot" class:up={sp.enabled && sp.online} class:warn={sp.enabled && !sp.online}></span>
-						<span>Подключение</span>
-						<strong>{!sp.enabled ? 'Выключен' : sp.online ? 'В сети' : 'Ожидание связи'}</strong>
-					</span>
-					<span class="kl-summary-chip">
-						<span>Мой IP в хабе</span>
-						<CopyButton value={stripMask(sp.nodeTunIp)} class="font-semibold" />
-					</span>
-					<span class="kl-summary-chip">
-						<span>Адрес хаба</span>
-						<CopyButton value={spokeEndpoint} sensitive class="font-semibold" />
-					</span>
-					<span class="kl-summary-chip">
-						<span>Способ</span>
-						<strong>{spokeTransport}</strong>
-					</span>
-				</div>
-			</div>
-
-			<article class="kl-card">
-				<div class="px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-4">
-					<div class="space-y-1 min-w-0">
-						<div class="flex items-center justify-between gap-2 min-w-0">
-							<div class="flex items-center gap-2 min-w-0 flex-1">
-								<span class="kl-status-dot shrink-0" class:up={sp.enabled && sp.online} class:warn={sp.enabled && !sp.online}></span>
-								<h2 class="text-[15px] font-semibold m-0 truncate min-w-0" title={sp.hubName}>{sp.hubName}</h2>
-								{#if !sp.enabled}
-									<span class="kl-badge kl-badge-warn shrink-0">Выключен</span>
-								{:else if sp.online}
-									<span class="kl-badge kl-badge-ok shrink-0">Подключено</span>
-								{:else}
-									<span class="kl-badge kl-badge-warn shrink-0">Ожидание</span>
-								{/if}
-							</div>
-							<input
-								type="checkbox"
-								switch
-								class="kl-hub-only-mobile shrink-0"
-								checked={sp.enabled}
-								disabled={busy}
-								aria-label="Переключить подключение к Хабу"
-								onchange={() => void handleToggleSpoke(!sp.enabled)}
-							/>
-						</div>
-
-						<div class="pl-4 flex flex-col md:flex-row md:flex-wrap md:items-center gap-y-0.5 gap-x-2 text-[12px] text-faint">
-							<span>
-								Отдаём сети:
-								{#if (sp.localSubnets ?? []).length > 0}
-									{#each sp.localSubnets ?? [] as ls, i (ls)}
-										{@const isConf = Boolean(conflictBr && sp.virtualSubnet && localBridgeName(ls) === conflictBr)}
-										{#if i > 0}, {/if}
-										<CopyButton
-											value={ls}
-											title={isConf ? `В хабе доступна как ${sp.virtualSubnet}` : undefined}
-											class="font-medium"
-										/>
-									{/each}
-								{:else}
-									<span class="text-muted">не открыты</span>
-								{/if}
-							</span>
-							<span class="kl-hub-only-desktop" aria-hidden="true">·</span>
-							<span>Удалённое управление ({sp.allowRemoteAdmin ? 'вкл' : 'выкл'})</span>
-						</div>
-					</div>
-
-					<!-- Desktop actions -->
-					<div class="kl-hub-only-desktop flex items-center gap-0.5 shrink-0">
-						<button type="button" class="kl-icon-btn" title="Живой лог" aria-label="Живой лог" onclick={() => (logOpen = true)}>
-							<Icon name="terminal" size={15} />
-						</button>
-						<button type="button" class="kl-icon-btn" title="Синхронизировать с Хабом" aria-label="Синхронизировать с Хабом" disabled={busy || !sp.enabled} onclick={() => void handleSpokeCheckin()}>
-							<Icon name="refresh" size={15} />
-						</button>
-						<button type="button" class="kl-icon-btn" title="Изменить" aria-label="Настройки подключения" onclick={openEditSpoke}>
-							<Icon name="edit" size={15} />
-						</button>
-						<MoreMenu label="Ещё действия подключения">
-							{#snippet children(close)}
-								<button
-									type="button"
-									class="kl-more-menu-item is-danger"
-									disabled={busy}
-									onclick={() => {
-										close();
-										void handleDisconnectSpoke();
-									}}
-								>
-									Удалить подключение
-								</button>
-							{/snippet}
-						</MoreMenu>
-						<input
-							type="checkbox"
-							switch
-							class="ml-1.5"
-							checked={sp.enabled}
-							disabled={busy}
-							title={sp.enabled ? 'Приостановить туннель (без удаления настроек)' : 'Включить туннель'}
-							aria-label="Переключить подключение к Хабу"
-							onchange={() => void handleToggleSpoke(!sp.enabled)}
-						/>
-					</div>
-
-					<!-- Mobile actions -->
-					<div class="kl-hub-only-mobile kl-mob-actions">
-						<button type="button" class="kl-btn kl-btn-sm flex-1" onclick={() => (logOpen = true)}>
-							<Icon name="terminal" size={14} />
-							Лог
-						</button>
-						<button type="button" class="kl-btn kl-btn-sm flex-1" onclick={openEditSpoke}>
-							<Icon name="edit" size={14} />
-							Изменить
-						</button>
-						<button type="button" class="kl-btn kl-btn-sm kl-btn-icon-only" title="Синхронизировать" aria-label="Синхронизировать" disabled={busy || !sp.enabled} onclick={() => void handleSpokeCheckin()}>
-							<Icon name="refresh" size={14} />
-						</button>
-						<MoreMenu label="Ещё действия подключения" buttonClass="kl-btn kl-btn-sm kl-btn-icon-only">
-							{#snippet children(close)}
-								<button
-									type="button"
-									class="kl-more-menu-item is-danger"
-									disabled={busy}
-									onclick={() => {
-										close();
-										void handleDisconnectSpoke();
-									}}
-								>
-									Удалить подключение
-								</button>
-							{/snippet}
-						</MoreMenu>
-					</div>
-				</div>
-
-				{#if sp.pendingTransport}
-					<div class="px-4 py-2 text-[13px] border-t border-border bg-subpanel flex items-center gap-2 flex-wrap">
-						<span class="kl-badge kl-badge-ok">✓ Готов к переходу</span>
-						<span>
-							Хаб готовит переход на <strong>{sp.pendingTransport.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</strong>
-							(<span class="tabular">:{sp.pendingTransport.listenPort}</span>) — узел переключится автоматически после применения на Хабе.
-						</span>
-					</div>
-				{/if}
-
-				{#if sp.enabled && sp.lastError}
-					<div class="px-4 py-2 text-[13px] border-t border-border bg-err-soft text-err">
-						Ошибка синхронизации: {sp.lastError}
-					</div>
-				{/if}
-
-				<div class="kl-acc-wrap">
+		{:else}
+			<div class="kl-tablist mb-4" role="tablist" aria-label="Разделы Хаба">
+				{#each tabs as label, i}
 					<button
 						type="button"
-						class="kl-acc-bar"
-						aria-expanded={peersExpanded}
-						onclick={() => expanded.toggle('peers')}
+						role="tab"
+						id="hub-tab-{i}"
+						aria-controls="hub-panel"
+						aria-selected={tab === i}
+						tabindex={tab === i ? 0 : -1}
+						class="kl-tab"
+						onclick={() => (tab = i)}
+						onkeydown={(e) => handleTabKey(e, i)}
 					>
-						<span class="inline-flex items-center gap-2 font-medium flex-wrap">
-							<span class="inline-flex transition-transform duration-150" style="transform: rotate({peersExpanded ? '0' : '-90'}deg);">
-								<Icon name="chevron-down" size={13} />
-							</span>
-							<span>Доступные устройства ({availCount})</span>
-							{#if onlineAvailCount > 0}
-								<span class="text-ok">· {onlineAvailCount} в сети</span>
-							{/if}
-						</span>
-						<span class="text-faint">{peersExpanded ? 'Свернуть' : 'Развернуть'}</span>
+						{label}
 					</button>
-					<div class="pr-4 flex items-center">
-						<InfoTip text="Список формируется на стороне Хаба. Доступ к другим узлам появляется, если администратор Хаба включил общение узлов." />
-					</div>
-				</div>
+				{/each}
+			</div>
 
-				{#if peersExpanded}
-					<div class="kl-col-head-bar kl-cols-node-peers">
-						<div>Устройство</div>
-						<div>Роль</div>
-						<div>Доступные сети</div>
-						<div class="text-right">Управление</div>
-					</div>
-
-					<!-- Строка 1: сам Хаб -->
-					{@const hubOnline = sp.enabled && sp.online}
-					<div class="kl-entity-row kl-cols-node-peers">
-						<div class="space-y-0.5 min-w-0">
-							<div class="flex items-center gap-2 min-w-0">
-								<span class="kl-status-dot shrink-0" class:up={hubOnline}></span>
-								<strong class="text-[14px] font-semibold truncate min-w-0" title={sp.hubName}>{sp.hubName}</strong>
-								<span class="kl-hub-only-mobile shrink-0 whitespace-nowrap text-[12px] {hubOnline ? 'text-ok' : 'text-faint'}">
-									{hubOnline ? 'В сети' : 'Не в сети'}
-								</span>
-							</div>
-							<div class="pl-4 text-[12px] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-								<CopyButton value={sp.hubTunIp} />
-								<span class="kl-hub-only-mobile text-faint">·</span>
-								<span class="kl-hub-only-mobile text-muted">Главный хаб</span>
-							</div>
+			<div id="hub-panel" role="tabpanel" aria-labelledby="hub-tab-{tab}">
+				{#if tab === 1}
+					<!-- Каталог ссылок -->
+					<div class="kl-hub-tools">
+						<label class="kl-hub-search">
+							<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+							</svg>
+							<input
+								type="search"
+								class="kl-input"
+								placeholder="Найти ссылку или узел"
+								aria-label="Найти ссылку или узел"
+								bind:value={query}
+							/>
+						</label>
+						<div class="kl-hub-filters">
+							{#each ['Все', 'Избранное', 'Нужна настройка'] as const as f}
+								<button type="button" aria-pressed={linkFilter === f} onclick={() => (linkFilter = f)}>{f}</button>
+							{/each}
 						</div>
-
-						<div class="kl-hub-only-desktop"><span class="kl-badge">Главный хаб</span></div>
-
-						<div class="pl-4 md:pl-0">
-							{#if sp.profile === 'bidirectional'}
-								<SubnetList
-									subnets={sp.hubSubnets ?? []}
-									virtualSubnet={sp.hubVirtualSubnet ?? ''}
-									conflictCidrs={localCidrs}
-								/>
-							{:else}
-								<span class="text-[12px] text-faint">—</span>
-							{/if}
-						</div>
-
-						<div class="kl-hub-only-desktop flex items-center gap-1.5 justify-end">
-							{#if hubOnline && sp.profile === 'bidirectional'}
-								<RemoteAdminLinks
-									ip={sp.hubTunIp}
-									keenloomPort={sp.hubKeenloomPort}
-									ndmsPort={sp.hubNdmsHttpPort}
-									targetName="Хабе"
-								/>
-							{:else}
-								<span class="text-[12px] text-faint">—</span>
-							{/if}
-						</div>
-
-						{#if hubOnline && sp.profile === 'bidirectional'}
-							<div class="kl-hub-only-mobile kl-mob-actions">
-								<RemoteAdminLinks
-									ip={sp.hubTunIp}
-									keenloomPort={sp.hubKeenloomPort}
-									ndmsPort={sp.hubNdmsHttpPort}
-									targetName="Хабе"
-									stretch
-								/>
-							</div>
-						{/if}
 					</div>
 
-					<!-- Строки 2..N: соседние узлы Spoke-to-Spoke -->
-					{#each remotePeers as rp (rp.id)}
-						{@const rpOnline = sp.enabled && sp.online && rp.online}
-						{@const rpOrigConflict = localCidrs[0] || rp.virtualSourceBridge || 'Лок. сеть'}
-
-						<div class="kl-entity-row kl-cols-node-peers">
-							<div class="space-y-0.5 min-w-0">
-								<div class="flex items-center gap-2 min-w-0">
-									<span class="kl-status-dot shrink-0" class:up={rpOnline}></span>
-									<strong class="text-[14px] font-semibold truncate min-w-0" title={rp.name}>{rp.name}</strong>
-									<span class="kl-hub-only-mobile shrink-0 whitespace-nowrap text-[12px] {rpOnline ? 'text-ok' : 'text-faint'}">
-										{rpOnline ? 'В сети' : 'Не в сети'}
+					<div class="kl-hub-catalog">
+						{#each matchedServices as item (item.key)}
+							<article class="kl-card">
+								<button type="button" class="kl-hub-launch" onclick={() => void openServiceAction(item.node, item.service)}>
+									<span class="kl-card-icon"><ServiceIcon icon={item.service.icon} /></span>
+									<span><b>{item.service.name}</b><span class="sub">{item.node.name}</span></span>
+								</button>
+								<button
+									type="button"
+									class="kl-icon-btn kl-hub-star"
+									aria-label="Избранное · {item.service.name} · {item.node.name}"
+									aria-pressed={item.starred}
+									onclick={() => toggleFavorite(item.key)}
+								>
+									<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z" />
+									</svg>
+								</button>
+								<div class="kl-hub-line">
+									<span class="sub" class:kl-hub-problem={Boolean(item.link.error) || !item.node.enabled || !item.node.online}>
+										{item.link.error
+											? 'Нужна настройка'
+											: !item.node.enabled || !item.node.online
+												? 'Не в сети'
+												: item.link.copy
+													? 'Команда'
+													: item.link.href
+														? new URL(item.link.href).host
+														: 'Ссылка'}
 									</span>
+									<button type="button" class="kl-hub-link" onclick={() => void openServiceAction(item.node, item.service)}>
+										{item.link.error || !item.node.enabled || !item.node.online
+											? 'Подробнее'
+											: item.link.copy
+												? 'Копировать'
+												: 'Открыть'}
+										<Icon
+											name={item.link.error || !item.node.enabled || !item.node.online ? 'chevron-right' : item.link.copy ? 'copy' : 'external'}
+											size={14}
+										/>
+									</button>
 								</div>
-								<div class="pl-4 text-[12px] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-									<CopyButton value={rp.tunnelIp} />
-									<span class="kl-hub-only-mobile text-faint">·</span>
-									<span class="kl-hub-only-mobile text-muted">Узел</span>
-								</div>
-							</div>
-
-							<div class="kl-hub-only-desktop"><span class="kl-badge">Узел</span></div>
-
-							<div class="pl-4 md:pl-0">
-								<SubnetList
-									subnets={rp.subnets ?? []}
-									virtualSubnet={rp.virtualSubnet ?? ''}
-									conflictSource={rpOrigConflict}
-								/>
-							</div>
-
-							<div class="kl-hub-only-desktop flex items-center gap-1.5 justify-end">
-								{#if rpOnline && rp.remoteAdmin}
-									<RemoteAdminLinks
-										ip={rp.tunnelIp}
-										keenloomPort={rp.keenloomPort}
-										ndmsPort={rp.ndmsHttpPort}
-										targetName={rp.name}
-									/>
-								{:else}
-									<span class="text-[12px] text-faint">—</span>
+							</article>
+						{:else}
+							<div class="kl-card kl-hub-empty">
+								{status.role === 'spoke' && status.spoke?.profile !== 'bidirectional'
+									? 'Доступ от этого узла к сетям Хаба не открыт.'
+									: !allServices.length
+										? 'Пока нет ссылок.'
+										: linkFilter === 'Избранное' && !query
+											? 'Нажмите звезду рядом со ссылкой, чтобы добавить её сюда.'
+											: 'Ничего не найдено.'}
+								{#if query || linkFilter !== 'Все'}
+									<button type="button" class="kl-hub-link" onclick={() => { linkFilter = 'Все'; query = ''; }}>
+										Сбросить фильтры
+									</button>
 								{/if}
 							</div>
+						{/each}
+					</div>
+				{:else if status.role === 'hub' && status.hub}
+					{@const hub = status.hub}
+					{@const ascActive = isAscActive(hub.wgAsc)}
+					<div class="kl-hub-tools">
+						<div class="kl-hub-summary">
+							<div class="kl-summary-chips">
+								<span class="kl-summary-chip">
+									<span class="kl-status-dot" class:up={onlineCount > 0}></span>
+									<span>В сети</span>
+									<strong class="tabular">{onlineCount} из {spokeNodes.length}</strong>
+								</span>
+								{#if tab === 2}
+									<span class="kl-summary-chip">
+										<span>Внешний хост</span>
+										<CopyButton value={hub.externalHost} sensitive class="font-semibold" />
+									</span>
+									<span class="kl-summary-chip">
+										<span>IP хаба</span>
+										<CopyButton value={stripMask(hub.hubSubnet)} class="font-semibold" />
+									</span>
+									<span class="kl-summary-chip">
+										<span>Протокол</span>
+										<strong class="tabular">{ascActive ? 'AWG' : 'WG'} · :{hub.wgListenPort}</strong>
+									</span>
+								{/if}
+							</div>
+							{#if issues.length || attentionOnly}
+								<button
+									type="button"
+									class="kl-hub-attention"
+									aria-pressed={attentionOnly}
+									onclick={() => (attentionOnly = !attentionOnly)}
+								>
+									{attentionOnly ? 'Все узлы' : `Требуют внимания · ${issues.length}`}
+								</button>
+							{/if}
+						</div>
+						<div class="kl-hub-tools-right">
+							<button type="button" class="kl-btn kl-btn-primary" onclick={openAddNode}>
+								<Icon name="plus" />Добавить узел
+							</button>
+						</div>
+					</div>
 
-							{#if rpOnline && rp.remoteAdmin}
-								<div class="kl-hub-only-mobile kl-mob-actions">
-									<RemoteAdminLinks
-										ip={rp.tunnelIp}
-										keenloomPort={rp.keenloomPort}
-										ndmsPort={rp.ndmsHttpPort}
-										targetName={rp.name}
-										stretch
+					<div class:kl-hub-split={tab === 0 && current !== undefined} class:kl-hub-manage={tab === 2}>
+						<div class="kl-hub-stack">
+							{#if tab === 0 && !attentionOnly && hubAsNode}
+								<div class="kl-card kl-hub-card">{@render nodeRow(hubAsNode, true)}</div>
+							{/if}
+
+							{#if tab === 2}
+								<div class="kl-card kl-hub-card kl-hub-manage-card">
+									<div class="kl-hub-manage-row">
+										<div class="kl-hub-identity">
+											<span class="kl-card-icon up"><Icon name="hub" size={19} /></span>
+											<span class="kl-id-text">
+												<span class="kl-name-row"><b>{hub.name}</b><span class="kl-hub-badge">Хаб</span></span>
+												<span class="sub kl-hub-flags">
+													Домашняя сеть: <span class="mono">{hub.localSubnets?.length ? hub.localSubnets.join(', ') : 'не выбрана'}</span>
+													· Автоматически принимать сети от узлов: <b>{hub.autoApproveSubnets ? 'вкл' : 'выкл'}</b>
+													· Общение узлов между собой: <b>{hub.allowSpokeToSpoke ? 'вкл' : 'выкл'}</b>
+												</span>
+											</span>
+										</div>
+										<div class="kl-hub-head-actions">
+											<button type="button" class="kl-icon-btn" title="Логи Хаба" aria-label="Логи Хаба" onclick={() => (logOpen = true)}>
+												<Icon name="terminal" size={15} />
+											</button>
+											<button type="button" class="kl-icon-btn" title="Обновить статус" aria-label="Обновить статус Хаба" disabled={busy} onclick={() => void refreshSilent()}>
+												<Icon name="refresh" size={15} />
+											</button>
+											<button type="button" class="kl-icon-btn" title="Настройки Хаба" aria-label="Настройки Хаба" onclick={openEditHub}>
+												<Icon name="edit" size={15} />
+											</button>
+											<MoreMenu label="Ещё действия Хаба">
+												{#snippet children(close)}
+													<button type="button" class="kl-more-menu-item is-danger" disabled={busy} onclick={() => { close(); void handleDeleteHub(); }}>
+														Удалить хаб
+													</button>
+												{/snippet}
+											</MoreMenu>
+										</div>
+									</div>
+
+									{#if hub.pendingTransport}
+										{@const pt = hub.pendingTransport}
+										{@const readyNodes = hub.nodes.filter((n) => n.transportReady).length}
+										<div class="px-4 py-3 border-t border-border bg-subpanel flex flex-wrap items-center justify-between gap-3">
+											<div class="flex flex-col gap-0.5 text-[13px] min-w-0">
+												<div class="font-semibold flex items-center gap-2 flex-wrap">
+													<span>Подготовлен переход транспорта:</span>
+													<span class="kl-proto-tag">{pt.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</span>
+													<span class="tabular">:{pt.listenPort}</span>
+													<span class="kl-badge {readyNodes === hub.nodes.length ? 'kl-badge-ok' : 'kl-badge-warn'}">
+														Готово узлов: {readyNodes} / {hub.nodes.length}
+													</span>
+												</div>
+												<div class="text-[12px] text-muted">
+													Онлайн-узлы получают новые параметры через check-in. После нажатия «Применить переход» они переподключатся автоматически.
+												</div>
+											</div>
+											<div class="flex items-center gap-2 shrink-0">
+												<button type="button" class="kl-btn kl-btn-sm" disabled={busy} onclick={() => void handleCancelPendingTransport()}>Отменить</button>
+												<button type="button" class="kl-btn kl-btn-sm kl-btn-primary" disabled={busy} onclick={() => void handleApplyPendingTransport()}>Применить переход</button>
+											</div>
+										</div>
+									{/if}
+								</div>
+							{/if}
+
+							<div class="kl-card kl-hub-list">
+								{#if tab === 0 && visibleNodes.length}
+									<div class="kl-split-head" aria-hidden="true">
+										<span>Узел</span><span>Доступ</span><span class="kl-split-panels"><span>Keenloom</span><span>Keenetic</span></span><span></span>
+									</div>
+								{/if}
+								{#if tab === 2 && visibleNodes.length}
+									<div class="kl-manage-head" aria-hidden="true">
+										<span>Узел</span><span>Доступ</span><span>Доступные сети</span><span>Трафик</span><span>Управление</span>
+									</div>
+								{/if}
+								{#each visibleNodes as n (n.id)}
+									{@render nodeRow(n, false)}
+								{:else}
+									<div class="kl-hub-empty">{attentionOnly ? 'Все вопросы решены.' : 'Добавьте узел, чтобы подключить другой роутер.'}</div>
+								{/each}
+							</div>
+						</div>
+
+						{#if tab === 0 && current}
+							<aside class="kl-card">{@render detailsCard(current)}</aside>
+						{/if}
+					</div>
+				{:else if status.role === 'spoke' && status.spoke}
+					{@const sp = status.spoke}
+					{@const spAscActive = isAscActive(sp.asc)}
+					{@const spokeEndpoint = sp.effectiveEndpoint || (sp.viaExitIface && sp.endpointOverride ? `${sp.endpointOverride}:${sp.port}` : `${sp.hubHost}:${sp.port}`)}
+					{@const spokeTransport = `${sp.viaExitIface ? `Через ${sp.viaExitName || sp.viaExitIface}` : 'Напрямую'} · ${spAscActive ? 'AWG' : 'WG'}`}
+
+					<div class="kl-hub-tools">
+						<div class="kl-hub-summary">
+							<div class="kl-summary-chips">
+								<span class="kl-summary-chip">
+									<span class="kl-status-dot" class:up={sp.enabled && sp.online} class:warn={sp.enabled && !sp.online}></span>
+									<span>Подключение</span>
+									<strong>{!sp.enabled ? 'Выключен' : sp.online ? 'В сети' : 'Ожидание связи'}</strong>
+								</span>
+								<span class="kl-summary-chip">
+									<span>Мой IP в хабе</span>
+									<CopyButton value={stripMask(sp.nodeTunIp)} class="font-semibold" />
+								</span>
+								{#if tab === 2}
+									<span class="kl-summary-chip">
+										<span>Адрес хаба</span>
+										<CopyButton value={spokeEndpoint} sensitive class="font-semibold" />
+									</span>
+								{/if}
+								<span class="kl-summary-chip">
+									<span>Способ</span>
+									<strong>{spokeTransport}</strong>
+								</span>
+							</div>
+						</div>
+					</div>
+
+					{#if tab === 0}
+						<div class:kl-hub-split={current !== undefined}>
+							<div class="kl-hub-stack">
+								{#if hubAsNode}
+									<div class="kl-card kl-hub-card">{@render nodeRow(hubAsNode, true)}</div>
+								{/if}
+								<div class="kl-card kl-hub-list">
+									{#if visibleNodes.length}
+										<div class="kl-split-head" aria-hidden="true">
+											<span>Узел</span><span>Доступ</span><span class="kl-split-panels"><span>Keenloom</span><span>Keenetic</span></span><span></span>
+										</div>
+									{/if}
+									{#each visibleNodes as n (n.id)}
+										{@render nodeRow(n, false)}
+									{:else}
+										<div class="kl-hub-empty">
+											{sp.allowSpokeToSpoke
+												? 'Других доступных узлов пока нет.'
+												: 'Общение с другими узлами отключено администратором Хаба.'}
+										</div>
+									{/each}
+								</div>
+							</div>
+							{#if current}
+								<aside class="kl-card">{@render detailsCard(current)}</aside>
+							{/if}
+						</div>
+					{:else}
+						<div class="kl-card kl-hub-card kl-hub-manage-card">
+							<div class="kl-hub-manage-row">
+								<div class="kl-hub-identity">
+									<span class="kl-card-icon" class:up={sp.enabled && sp.online} class:down={sp.enabled && !sp.online} class:off={!sp.enabled}>
+										<Icon name="hub" size={19} />
+									</span>
+									<span class="kl-id-text">
+										<span class="kl-name-row">
+											<b>{sp.hubName}</b>
+											<span class="kl-hub-badge">{!sp.enabled ? 'Выключен' : sp.online ? 'Подключено' : 'Ожидание'}</span>
+										</span>
+										<span class="sub kl-hub-flags">
+											Отдаём сети: <span class="mono">{sp.localSubnets?.length ? sp.localSubnets.join(', ') : 'не открыты'}</span>
+											· Удалённое управление (<b>{sp.allowRemoteAdmin ? 'вкл' : 'выкл'}</b>)
+										</span>
+									</span>
+								</div>
+								<div class="kl-hub-head-actions">
+									<button type="button" class="kl-icon-btn" title="Живой лог" aria-label="Живой лог" onclick={() => (logOpen = true)}>
+										<Icon name="terminal" size={15} />
+									</button>
+									<button type="button" class="kl-icon-btn" title="Синхронизировать с Хабом" aria-label="Синхронизировать с Хабом" disabled={busy || !sp.enabled} onclick={() => void handleSpokeCheckin()}>
+										<Icon name="refresh" size={15} />
+									</button>
+									<button type="button" class="kl-btn kl-btn-sm" onclick={openEditSpoke}>Изменить</button>
+									<MoreMenu label="Ещё действия подключения">
+										{#snippet children(close)}
+											<button type="button" class="kl-more-menu-item is-danger" disabled={busy} onclick={() => { close(); void handleDisconnectSpoke(); }}>
+												Удалить подключение
+											</button>
+										{/snippet}
+									</MoreMenu>
+									<input
+										type="checkbox"
+										switch
+										class="kl-row-switch"
+										checked={sp.enabled}
+										disabled={busy}
+										title={sp.enabled ? 'Приостановить туннель (без удаления настроек)' : 'Включить туннель'}
+										aria-label="Переключить подключение к Хабу"
+										onchange={() => void handleToggleSpoke(!sp.enabled)}
 									/>
+								</div>
+							</div>
+
+							{#if sp.pendingTransport}
+								<div class="px-4 py-2.5 border-t border-border bg-subpanel flex items-center gap-2 text-[12.5px]">
+									<span class="kl-badge kl-badge-warn">Смена транспорта</span>
+									<span>
+										Хаб готовит переход на <strong>{sp.pendingTransport.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</strong>
+										(<span class="tabular">:{sp.pendingTransport.listenPort}</span>) — узел переключится автоматически после применения на Хабе.
+									</span>
 								</div>
 							{/if}
 						</div>
-					{/each}
+					{/if}
 				{/if}
-			</article>
+			</div>
 		{/if}
 	</div>
 </ComponentGuard>
@@ -974,6 +1250,9 @@
 <HubNodeModal
 	bind:open={nodeModalOpen}
 	node={editingNode}
+	hubLinks={editingHubLinks}
+	initialTab={nodeModalTab}
+	addOnOpen={nodeModalAddOnOpen}
 	allowSpokeToSpoke={Boolean(status?.hub?.allowSpokeToSpoke)}
 	onCreated={handleNodeCreated}
 	onSaved={refreshSilent}
@@ -981,9 +1260,690 @@
 <InviteModal bind:open={inviteOpen} title={inviteTitle} invite={inviteText} />
 <LiveLogModal
 	bind:open={logOpen}
-	title="Живой лог: {status?.hub?.name || status?.spoke?.hubName || 'Хаб'}"
-	statusText={status?.role === 'hub' ? 'Активен' : status?.spoke?.online ? 'В сети' : ''}
-	statusVariant={status?.role === 'hub' || status?.spoke?.online ? 'ok' : status?.spoke?.lastError ? 'err' : 'neutral'}
-	pollIntervalMs={2000}
-	fetchLogs={async () => (await api.hubLogs(250)).lines ?? []}
+	title={status?.role === 'spoke' ? 'Логи подключения к Хабу' : 'Логи Хаба'}
+	fetchLogs={async () => (await api.hubLogs(200)).lines ?? []}
 />
+
+<style>
+	.kl-hub-workspace {
+		container: panel / inline-size;
+		overflow-wrap: anywhere;
+	}
+	.kl-hub-workspace :global(button:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.sub, dt, .kl-hub-entry, .kl-hub-notice, .kl-hub-traffic {
+		color: var(--text-muted);
+		font-size: var(--fs-sub);
+	}
+	.sub {
+		display: block;
+	}
+	.kl-hub-problem {
+		color: var(--warn);
+	}
+	.kl-hub-tools, .kl-hub-summary, .kl-hub-line, .kl-hub-row, .kl-hub-identity,
+	.kl-hub-actions, .kl-hub-condition, .kl-hub-service, .kl-hub-launch,
+	.kl-hub-filters, .kl-hub-link, .kl-node-state, .kl-hub-tools-right,
+	.kl-hub-head-actions, .kl-hub-dl > div {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.kl-hub-tools, .kl-hub-line, .kl-hub-dl > div {
+		justify-content: space-between;
+	}
+	.kl-hub-tools {
+		margin-bottom: 16px;
+		flex-wrap: wrap;
+	}
+	.kl-hub-summary {
+		flex-wrap: wrap;
+		gap: 8px 12px;
+	}
+	.kl-hub-tools-right, .kl-hub-filters {
+		flex-wrap: wrap;
+	}
+	.kl-hub-head-actions {
+		gap: 4px;
+		flex: none;
+	}
+	.kl-hub-flags b {
+		font-weight: 500;
+		color: var(--text);
+	}
+	.kl-hub-attention, .kl-hub-filters button {
+		font-size: var(--fs-sub);
+		font-weight: 550;
+		padding: 6px 10px;
+		border-radius: var(--radius-md);
+		cursor: pointer;
+	}
+	.kl-hub-attention {
+		color: var(--warn);
+		background: var(--warn-soft);
+	}
+	.kl-hub-attention:hover {
+		outline: 1px solid currentColor;
+	}
+	.kl-hub-split {
+		display: grid;
+		grid-template-columns: minmax(0, 1.9fr) minmax(290px, 1fr);
+		align-items: start;
+		gap: 16px;
+	}
+	.kl-hub-stack {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		min-width: 0;
+	}
+	.kl-hub-card {
+		border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+	}
+	.kl-hub-manage-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 14px;
+	}
+	.kl-hub-list {
+		min-width: 0;
+	}
+	.kl-hub-record {
+		border-inline-start: 3px solid transparent;
+	}
+	.kl-hub-record:first-child {
+		border-start-start-radius: inherit;
+		border-start-end-radius: inherit;
+	}
+	.kl-hub-record:last-child {
+		border-end-start-radius: inherit;
+		border-end-end-radius: inherit;
+	}
+	.kl-hub-record + .kl-hub-record, .kl-hub-compact, .kl-hub-dl, .kl-hub-service + .kl-hub-service {
+		border-top: 1px solid var(--border);
+	}
+	.kl-hub-row {
+		padding: 14px;
+		min-height: 76px;
+	}
+	.hub-record .kl-hub-row {
+		padding-block: 14px;
+	}
+	.kl-hub-identity, .kl-hub-launch {
+		text-align: left;
+		min-width: 0;
+		flex: 1;
+	}
+	.kl-identity-hit {
+		flex: none;
+		display: flex;
+		align-items: center;
+		cursor: pointer;
+	}
+	.kl-id-text {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		min-width: 0;
+		flex: 1;
+		align-items: flex-start;
+	}
+	.kl-id-text .sub {
+		margin-top: 0;
+		line-height: 1.3;
+	}
+	.kl-mob-switch, .kl-mob-btn-label {
+		display: none;
+	}
+	.kl-name-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		max-width: 100%;
+		text-align: left;
+		line-height: 1.25;
+		padding: 0;
+		cursor: pointer;
+	}
+	.kl-name-row b, .kl-hub-launch b {
+		font-size: 15px;
+		font-weight: 600;
+	}
+	.kl-name-row b {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		min-width: 0;
+	}
+	.kl-identity-hit:hover + .kl-id-text .kl-name-row b,
+	.kl-name-row:hover b,
+	.kl-hub-launch:hover b,
+	.kl-hub-link {
+		color: var(--accent-nav);
+	}
+	.kl-ip-copy {
+		font-size: var(--fs-sub);
+		line-height: 1.2;
+	}
+	.kl-hub-badge {
+		flex: none;
+		padding: 1px 6px;
+		border-radius: var(--radius-md);
+		background: var(--bg-subpanel);
+		color: var(--text-muted);
+		font-size: 11px;
+		font-weight: 600;
+	}
+	.kl-hub-identity .kl-card-icon {
+		background: var(--bg-subpanel);
+		color: var(--text-muted);
+		height: 36px;
+		width: 36px;
+	}
+	.kl-hub-identity .kl-card-icon.up {
+		color: color-mix(in srgb, var(--ok) 72%, var(--text-muted));
+		background: color-mix(in srgb, var(--ok) 12%, var(--bg-subpanel));
+	}
+	.kl-hub-identity .kl-card-icon.down {
+		color: color-mix(in srgb, var(--err) 78%, var(--text-muted));
+		background: color-mix(in srgb, var(--err) 12%, var(--bg-subpanel));
+	}
+	.kl-hub-identity .kl-card-icon.off {
+		color: var(--text-faint);
+		opacity: 0.7;
+	}
+	.kl-hub-record.active {
+		background: var(--accent-soft);
+		border-inline-start-color: var(--accent);
+	}
+	.kl-hub-record.active .kl-card-icon,
+	.kl-hub-record.active .kl-hub-arrow {
+		background: var(--surface);
+	}
+	.kl-hub-record.active .kl-hub-arrow {
+		color: var(--accent-nav);
+	}
+	.kl-hub-condition {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+		min-width: 116px;
+	}
+	.kl-access-label {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.kl-node-state {
+		gap: 6px;
+		font-size: var(--fs-sub);
+		color: var(--text-muted);
+		font-weight: 550;
+	}
+	.kl-node-state::before {
+		content: '';
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: currentColor;
+	}
+	.kl-node-state.up {
+		color: var(--ok);
+	}
+	.kl-node-state.down {
+		color: var(--err);
+	}
+	.kl-hub-pending, .kl-hub-service small {
+		color: var(--warn);
+		font-size: var(--fs-badge);
+		font-weight: 600;
+	}
+	.kl-hub-link {
+		font-size: var(--fs-sub);
+		font-weight: 600;
+		gap: 4px;
+		padding-block: 6px;
+		cursor: pointer;
+	}
+	.kl-hub-link:hover, .kl-hub-pending:hover {
+		text-decoration: underline;
+	}
+	.kl-hub-links {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 6px;
+	}
+	.kl-ver-btn {
+		white-space: nowrap;
+		gap: 4px;
+		font-variant-numeric: tabular-nums;
+		justify-content: center;
+	}
+	.kl-hub-versions {
+		display: block;
+		font-size: 12px;
+		overflow-wrap: anywhere;
+	}
+	.kl-hub-entry {
+		flex: 1;
+		min-width: 0;
+	}
+	.kl-split-head, .kl-manage-head {
+		padding: 10px 14px;
+		border-bottom: 1px solid var(--border);
+		font-size: var(--fs-badge);
+		font-weight: 600;
+		color: var(--text-muted);
+		text-align: left;
+	}
+	.kl-split-head, .kl-hub-split .kl-hub-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 155px 212px 32px;
+		align-items: center;
+		gap: 16px;
+	}
+	.kl-split-panels {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 6px;
+	}
+	.kl-hub-split .kl-hub-condition {
+		min-width: 0;
+		justify-self: start;
+		align-items: flex-start;
+		text-align: left;
+	}
+	.kl-hub-split .kl-hub-entry {
+		flex: none;
+		width: 212px;
+	}
+	.kl-manage-head, .kl-hub-manage .kl-hub-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 1.2fr) minmax(0, 0.75fr) 160px;
+		align-items: center;
+		gap: 16px;
+	}
+	.kl-hub-manage .kl-hub-actions {
+		justify-content: flex-start;
+		gap: 4px;
+	}
+	.kl-row-switch {
+		margin-inline-start: 8px;
+	}
+	.kl-hub-subnets {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		line-height: 1.4;
+	}
+	.kl-subnet-item {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+	.kl-subnet-item > span:first-child {
+		color: var(--text);
+	}
+	.kl-hub-compact {
+		display: none;
+	}
+	.kl-hub-details {
+		padding: 20px;
+		font-size: var(--fs-sub);
+	}
+	.kl-hub-details strong {
+		font-size: var(--fs-h2);
+		font-weight: 650;
+	}
+	.kl-hub-details b, .kl-hub-details dd, .kl-hub-service span {
+		font-weight: 500;
+	}
+	.kl-hub-heading {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.kl-hub-heading strong {
+		font-size: 16px;
+	}
+	.kl-hub-details > .kl-hub-line:first-child {
+		margin-bottom: 12px;
+	}
+	.kl-compact-head {
+		margin-bottom: 8px;
+		padding-bottom: 8px;
+		border-bottom: 1px solid var(--border);
+	}
+	.kl-compact-meta {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.kl-hub-request-box, .kl-hub-notice {
+		margin-top: 12px;
+		padding: 10px;
+		border-radius: var(--radius-md);
+		font-size: var(--fs-sub);
+	}
+	.kl-hub-request-box {
+		color: var(--warn);
+		background: var(--warn-soft);
+	}
+	.kl-hub-notice {
+		background: var(--bg-subpanel);
+	}
+	.kl-hub-dl {
+		margin: 16px 0 0;
+		padding: 16px 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.kl-hub-dl > div {
+		align-items: baseline;
+		flex-wrap: wrap;
+		padding: 4px 0;
+	}
+	.kl-hub-dl dd {
+		font-size: var(--fs-sub);
+		font-weight: 500;
+		text-align: end;
+	}
+	.kl-hub-networks {
+		padding: 16px 0;
+		border-bottom: 1px solid var(--border);
+		margin-bottom: 16px;
+	}
+	.kl-hub-network {
+		border-left: 2px solid var(--border);
+		margin-top: 12px;
+		padding-left: 10px;
+		line-height: 1.6;
+		overflow-wrap: anywhere;
+	}
+	.kl-hub-network.mapped {
+		border-color: var(--accent);
+	}
+	.kl-hub-via {
+		color: var(--accent-nav);
+	}
+	.kl-hub-service {
+		width: 100%;
+		padding-block: 12px;
+		color: var(--text-muted);
+		text-align: left;
+		cursor: pointer;
+	}
+	.kl-hub-service span {
+		flex: 1;
+		color: var(--text);
+		font-size: var(--fs-sub);
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+	.kl-hub-service:hover, .kl-hub-service:hover span {
+		color: var(--accent-nav);
+	}
+	.kl-hub-search {
+		position: relative;
+		flex: 1;
+		min-width: min(100%, 240px);
+		max-width: 460px;
+	}
+	.kl-hub-search svg {
+		position: absolute;
+		top: 50%;
+		left: 12px;
+		transform: translateY(-50%);
+		color: var(--text-faint);
+	}
+	.kl-hub-search input {
+		padding-left: 40px;
+		width: 100%;
+	}
+	.kl-hub-filters {
+		gap: 2px;
+	}
+	.kl-hub-filters button {
+		color: var(--text-muted);
+	}
+	.kl-hub-filters button[aria-pressed='true'],
+	.kl-hub-filters button:hover {
+		background: var(--accent-soft);
+		color: var(--accent-nav);
+	}
+	.kl-hub-catalog {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+		gap: 14px;
+	}
+	.kl-hub-catalog article {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 12px;
+		padding: 16px 16px 10px;
+	}
+	.kl-hub-catalog article .kl-hub-line {
+		grid-column: 1 / -1;
+		border-top: 1px solid var(--border);
+		padding-top: 6px;
+	}
+	.kl-hub-star[aria-pressed='true'] {
+		color: var(--warn);
+	}
+	.kl-hub-star[aria-pressed='true'] svg {
+		fill: currentColor;
+	}
+	.kl-hub-empty {
+		padding: 28px;
+		display: grid;
+		justify-items: center;
+		gap: 10px;
+		grid-column: 1 / -1;
+		color: var(--text-muted);
+	}
+
+	@container panel (max-width: 1000px) {
+		.kl-split-head, .kl-manage-head {
+			display: none;
+		}
+		.kl-hub-split .kl-hub-row {
+			display: grid;
+			grid-template-columns: 1fr auto auto;
+			gap: 4px 12px;
+		}
+		.kl-hub-split .kl-hub-condition {
+			justify-self: end;
+			align-items: flex-end;
+			text-align: end;
+		}
+		.kl-hub-split .kl-hub-entry {
+			grid-column: 1 / 3;
+			grid-row: 2;
+			margin-left: 46px;
+			width: auto;
+		}
+		.kl-hub-links {
+			display: flex;
+			flex-wrap: wrap;
+		}
+		.kl-hub-split .kl-hub-arrow {
+			grid-column: 3;
+			grid-row: 1 / 3;
+		}
+		.kl-hub-manage .kl-hub-row {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 8px 10px;
+			padding: 12px;
+		}
+		.kl-hub-manage .kl-hub-condition {
+			grid-column: 1 / -1;
+			grid-row: 2;
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: flex-start;
+			gap: 4px 12px;
+			min-width: 0;
+		}
+		.kl-hub-manage .kl-mob-switch {
+			display: inline-block;
+			order: 2;
+			margin-inline-start: auto;
+		}
+		.kl-hub-manage .kl-hub-condition .kl-access-label {
+			order: 1;
+		}
+		.kl-hub-manage .kl-hub-pending-actions {
+			order: 3;
+			flex-basis: 100%;
+			text-align: left;
+		}
+		.kl-hub-manage .kl-hub-entry {
+			grid-column: 1 / -1;
+			grid-row: 3;
+		}
+		.kl-hub-manage .kl-hub-traffic {
+			grid-column: 1 / -1;
+			grid-row: 4;
+		}
+		.kl-hub-manage .kl-hub-subnets {
+			gap: 6px;
+		}
+		.kl-hub-manage .kl-hub-actions {
+			grid-column: 1 / -1;
+			grid-row: 5;
+			justify-self: stretch;
+			gap: 8px;
+			padding-top: 8px;
+			margin-top: 2px;
+			border-top: 1px solid var(--border);
+		}
+		.kl-hub-manage .kl-hub-actions .kl-row-switch {
+			display: none;
+		}
+		.kl-hub-manage .kl-hub-actions .kl-act-btn {
+			flex: 1;
+			width: auto;
+			height: 32px;
+			padding: 0 10px;
+			border: 1px solid var(--border);
+			background: var(--surface);
+			border-radius: var(--radius-md);
+			gap: 6px;
+			font-size: 13px;
+			font-weight: 500;
+			color: var(--text);
+		}
+		.kl-hub-manage .kl-hub-actions .kl-mob-btn-label {
+			display: inline;
+		}
+	}
+
+	@container panel (max-width: 840px) {
+		.kl-hub-split {
+			display: block;
+		}
+		.kl-hub-split aside {
+			display: none;
+		}
+		.kl-hub-compact {
+			display: block;
+			background: var(--surface-2);
+			border-radius: 0 0 var(--radius-md) var(--radius-md);
+		}
+		.kl-hub-record.active:not(.expanded) {
+			background: transparent;
+			border-inline-start-color: transparent;
+		}
+		.kl-hub-record.active:not(.expanded) .kl-card-icon {
+			background: var(--bg-subpanel);
+		}
+		.kl-hub-record.expanded:has(.kl-hub-compact) {
+			background: var(--accent-soft);
+			border-inline-start-color: var(--accent);
+		}
+		.kl-hub-arrow {
+			transform: rotate(90deg);
+		}
+		.expanded .kl-hub-arrow {
+			transform: rotate(-90deg);
+		}
+		.kl-hub-split .kl-hub-row {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 5px 10px;
+		}
+		.kl-hub-split .kl-hub-entry {
+			grid-column: 1;
+			grid-row: 2;
+			margin-left: 0;
+		}
+		.kl-hub-split .kl-hub-arrow {
+			grid-column: 2;
+			grid-row: 2;
+			justify-self: end;
+			align-self: end;
+		}
+		.kl-hub-compact .kl-hub-details {
+			padding: 12px 16px;
+		}
+	}
+
+	@container panel (max-width: 540px) {
+		.kl-hub-tools {
+			gap: 12px;
+			align-items: stretch;
+		}
+		.kl-hub-tools-right, .kl-hub-summary, .kl-hub-search {
+			width: 100%;
+			max-width: none;
+		}
+		.kl-hub-tools-right > .kl-btn {
+			flex: 1;
+			justify-content: center;
+		}
+		.kl-hub-manage-row {
+			flex-wrap: wrap;
+			padding: 12px 10px;
+		}
+		.kl-hub-manage-row .kl-hub-head-actions {
+			width: 100%;
+			justify-content: flex-end;
+			padding-top: 6px;
+			border-top: 1px solid var(--border);
+		}
+		.kl-hub-row, .kl-hub-split .kl-hub-row {
+			padding: 12px 10px;
+			gap: 6px;
+		}
+		.kl-hub-identity {
+			gap: 8px;
+		}
+		.kl-hub-identity .kl-card-icon {
+			width: 30px;
+			height: 30px;
+		}
+		.kl-hub-filters button {
+			padding: 8px 6px;
+			font-size: 12px;
+		}
+		.kl-hub-links {
+			gap: 8px;
+		}
+		.kl-ver-btn {
+			font-size: 12px;
+		}
+		.kl-hub-split .kl-hub-entry {
+			grid-column: 1 / 3;
+			padding-right: 34px;
+		}
+	}
+</style>
