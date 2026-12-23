@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { api, type HubPublicView, type HubStatusView, type HubSuggestView, type HubWGASC } from '$lib/api';
+	import { api, type HubNodeView, type HubPublicView, type HubStatusView, type HubSuggestView, type HubWGASC, type NodeService } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { hubStore } from '$lib/hub.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -10,6 +10,8 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { ASC_FIELD_ROWS, generateClientASC, isAscActive, toggleSubnet, validateASC } from './asc';
+	import HubServicesEditor from './HubServicesEditor.svelte';
+	import { ipv4 } from './services';
 
 	/**
 	 * Единая 2-табовая модалка создания (`mode='create'`) и редактирования (`mode='edit'`) Хаба.
@@ -20,14 +22,12 @@
 		open = $bindable(false),
 		mode = 'create',
 		status = null,
-		suggest = null,
-		onOpenLinks
+		suggest = null
 	}: {
 		open: boolean;
 		mode: 'create' | 'edit';
 		status: HubStatusView | null;
 		suggest: HubSuggestView | null;
-		onOpenLinks?: () => void;
 	} = $props();
 
 	const isEdit = $derived(mode === 'edit');
@@ -35,9 +35,28 @@
 	const hostInfo = $derived(hubStore.hostInfo);
 	const detectedHubModel = $derived(app.systemInfo?.router?.displayModel || app.systemInfo?.router?.model || '');
 
-	let tab = $state<'main' | 'net'>('main');
+	let tab = $state<'main' | 'net' | 'links'>('main');
 	let name = $state('server-hub');
 	let modelOverride = $state('');
+	let services = $state<NodeService[]>([]);
+	let editingService = $state<NodeService | null>(null);
+
+	const hubPreviewNode = $derived<HubNodeView | null>(
+		hub
+			? {
+					id: 'hub',
+					name: hub.name,
+					enabled: true,
+					online: true,
+					transport: isAscActive(hub.wgAsc) ? 'AWG' : 'WG',
+					tunnelIp: hub.hubSubnet.split('/')[0],
+					profile: 'bidirectional',
+					allowSpokeToSpoke: hub.allowSpokeToSpoke,
+					approvedSubnets: hub.localSubnets ?? [],
+					services
+				}
+			: null
+	);
 	let host = $state('');
 	let subnet = $state('10.100.0.1/24');
 	let wgPort = $state(51820);
@@ -109,6 +128,8 @@
 			autoApprove = hub.autoApproveSubnets;
 			allowS2S = hub.allowSpokeToSpoke;
 			selectedSubnets = [...(hub.localSubnets ?? [])];
+			services = (hub.services ?? []).map((s) => ({ ...s }));
+			editingService = null;
 		} else {
 			name = 'server-hub';
 			modelOverride = '';
@@ -121,6 +142,8 @@
 			allowS2S = false;
 			const br0 = suggest?.localSubnets?.find((s) => s.name === 'Bridge0');
 			selectedSubnets = br0 ? [br0.cidr] : [];
+			services = [];
+			editingService = null;
 		}
 	}
 
@@ -150,6 +173,21 @@
 			}
 		}
 
+		if (isEdit) {
+			const badService = services.find((s) => {
+				if (!s.name.trim()) return true;
+				if (s.target?.trim()) return false;
+				const ip = s.ip?.trim();
+				return (ip && ipv4(ip) === null) || !s.port || s.port < 1 || s.port > 65535;
+			});
+			if (badService) {
+				editingService = badService;
+				tab = 'links';
+				app.notifyError('Проверьте название, адрес и порт ссылки');
+				return;
+			}
+		}
+
 		const hasNodes = (hub?.nodes.length ?? 0) > 0;
 		const useStaged = isEdit && transportChanged && hasNodes && stageTransport;
 
@@ -167,12 +205,21 @@
 		saving = true;
 		try {
 			if (isEdit) {
+				const cleanedServices = services.map((s) => ({
+					...s,
+					name: s.name.trim(),
+					ip: s.ip?.trim() || undefined,
+					target: s.target?.trim() || undefined,
+					icon: s.icon && s.icon !== 'Ссылка' ? s.icon : undefined
+				}));
 				const next = await api.hubUpdate({
 					name: name.trim(),
 					modelOverride: modelOverride.trim(),
 					externalHost: host.trim(),
 					localSubnets: selectedSubnets,
 					hasLocalSubnets: true,
+					services: cleanedServices,
+					hasServices: true,
 					autoApproveSubnets: autoApprove,
 					allowSpokeToSpoke: allowS2S,
 					wgListenPort: Number(wgPort),
@@ -222,9 +269,9 @@
 			<button type="button" role="tab" class="kl-tab" aria-selected={tab === 'net'} aria-controls="hub-panel-net" onclick={() => (tab = 'net')}>
 				Сеть и порты
 			</button>
-			{#if isEdit && onOpenLinks}
-				<button type="button" role="tab" class="kl-tab" aria-selected={false} onclick={() => { open = false; onOpenLinks(); }}>
-					Ссылки <span class="kl-tab-count">{hub?.services?.length ?? 0}</span>
+			{#if isEdit}
+				<button type="button" role="tab" class="kl-tab" aria-selected={tab === 'links'} aria-controls="hub-panel-links" onclick={() => (tab = 'links')}>
+					Ссылки <span class="kl-tab-count">{services.length}</span>
 				</button>
 			{/if}
 		</div>
@@ -339,7 +386,7 @@
 						</div>
 					</FormSection>
 				</div>
-			{:else}
+			{:else if tab === 'net'}
 				<div id="hub-panel-net" role="tabpanel" class="flex flex-col gap-3.5">
 					<div class="kl-section">
 						<div class="kl-section-head">
@@ -473,6 +520,10 @@
 							</div>
 						{/if}
 					</div>
+				</div>
+			{:else if tab === 'links'}
+				<div id="hub-panel-links" role="tabpanel">
+					<HubServicesEditor bind:services bind:editing={editingService} previewNode={hubPreviewNode} />
 				</div>
 			{/if}
 		</div>

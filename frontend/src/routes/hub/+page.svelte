@@ -392,6 +392,7 @@
 				tunnelIp: stripMask(sp.hubTunIp),
 				profile: sp.profile,
 				allowSpokeToSpoke: sp.allowSpokeToSpoke,
+				modelOverride: sp.hubModelOverride,
 				approvedSubnets: sp.profile === 'bidirectional' ? sp.hubSubnets ?? [] : [],
 				subnetNames: sp.hubSubnetNames,
 				virtualSubnet: sp.hubVirtualSubnet,
@@ -420,6 +421,7 @@
 			tunnelIp: stripMask(rp.tunnelIp),
 			profile: 'bidirectional',
 			allowSpokeToSpoke: true,
+			modelOverride: rp.modelOverride,
 			services: rp.services ?? [],
 			approvedSubnets: rp.subnets ?? [],
 			subnetNames: rp.subnetNames,
@@ -1337,15 +1339,7 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && mobileDetailOpen) mobileDetailOpen = false; }} />
 
-<HubFormModal
-	bind:open={hubModalOpen}
-	mode={hubModalMode}
-	{status}
-	{suggest}
-	onOpenLinks={() => {
-		if (hubAsNode) openEditNode(hubAsNode, 1);
-	}}
-/>
+<HubFormModal bind:open={hubModalOpen} mode={hubModalMode} {status} {suggest} />
 <SpokeFormModal bind:open={spokeModalOpen} mode={spokeModalMode} {status} />
 <HubNodeModal
 	bind:open={nodeModalOpen}
@@ -1995,7 +1989,7 @@
 		justify-content: flex-end;
 	}
 	.kl-hub-mobile-sheet-panel {
-		background: var(--bg-panel);
+		background: var(--surface);
 		border-top: 1px solid var(--border);
 		border-radius: var(--radius-lg, 14px) var(--radius-lg, 14px) 0 0;
 		max-height: 90dvh;

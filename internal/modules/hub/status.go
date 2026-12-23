@@ -48,6 +48,7 @@ type SpokePublicView struct {
 	HubHost           string             `json:"hubHost"`
 	HubModel          string             `json:"hubModel,omitempty"`
 	HubDisplayModel   string             `json:"hubDisplayModel,omitempty"`
+	HubModelOverride  string             `json:"hubModelOverride,omitempty"`
 	HubOSVersion      string             `json:"hubOsVersion,omitempty"`
 	HubKeenloomVer    string             `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int                `json:"hubKeenloomPort,omitempty"`
@@ -220,6 +221,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			HubHost:           sp.HubHost,
 			HubModel:          sp.HubModel,
 			HubDisplayModel:   sp.HubDisplayModel,
+			HubModelOverride:  sp.HubModelOverride,
 			HubOSVersion:      sp.HubOSVersion,
 			HubKeenloomVer:    sp.HubKeenloomVer,
 			HubKeenloomPort:   sp.HubKeenloomPort,

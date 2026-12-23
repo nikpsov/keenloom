@@ -184,7 +184,7 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 		networkChanged = before.Name != n.Name || before.Enabled != n.Enabled || before.Profile != n.Profile ||
 			before.AllowSpokeToSpoke != n.AllowSpokeToSpoke || before.VirtualSubnet != n.VirtualSubnet ||
 			!equalStringSlices(before.ApprovedSubnets, n.ApprovedSubnets)
-		return networkChanged || !slices.Equal(before.Services, n.Services), nil
+		return networkChanged || before.ModelOverride != n.ModelOverride || !slices.Equal(before.Services, n.Services), nil
 	})
 	if err != nil {
 		return HubNode{}, err

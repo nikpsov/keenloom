@@ -263,11 +263,13 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 		sp.HubName = resp.HubName
 		metaChanged = true
 	}
-	if resp.HubModel != sp.HubModel || resp.HubDisplayModel != sp.HubDisplayModel || resp.HubOSVersion != sp.HubOSVersion ||
+	if resp.HubModel != sp.HubModel || resp.HubDisplayModel != sp.HubDisplayModel ||
+		resp.HubModelOverride != sp.HubModelOverride || resp.HubOSVersion != sp.HubOSVersion ||
 		resp.HubKeenloomVer != sp.HubKeenloomVer ||
 		resp.HubKeenloomPort != sp.HubKeenloomPort || resp.HubNDMSHTTPPort != sp.HubNDMSHTTPPort {
 		sp.HubModel = resp.HubModel
 		sp.HubDisplayModel = resp.HubDisplayModel
+		sp.HubModelOverride = resp.HubModelOverride
 		sp.HubOSVersion = resp.HubOSVersion
 		sp.HubKeenloomVer = resp.HubKeenloomVer
 		sp.HubKeenloomPort = resp.HubKeenloomPort
@@ -480,9 +482,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 				rp.KeenloomPort = otherRT.Meta.KeenloomPort
 				rp.NDMSHTTPPort = otherRT.Meta.NDMSHTTPPort
 			}
-			if other.ModelOverride != "" {
-				rp.DisplayModel = other.ModelOverride
-			}
+			rp.ModelOverride = other.ModelOverride
 			remotePeers = append(remotePeers, rp)
 		}
 	}
@@ -492,9 +492,6 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		hubModel = info.Model
 		hubDisplayModel = info.DisplayModel
 		hubOS = info.Release
-	}
-	if cfg.Hub.ModelOverride != "" {
-		hubDisplayModel = cfg.Hub.ModelOverride
 	}
 	var hubKLPort, hubNDMSPort int
 	if m.pctx.Settings != nil {
@@ -519,6 +516,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		HubName:           cfg.Hub.Name,
 		HubModel:          hubModel,
 		HubDisplayModel:   hubDisplayModel,
+		HubModelOverride:  cfg.Hub.ModelOverride,
 		HubOSVersion:      hubOS,
 		HubKeenloomVer:    version.Version,
 		HubKeenloomPort:   hubKLPort,

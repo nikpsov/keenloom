@@ -137,6 +137,7 @@ type RemotePeerInfo struct {
 	TunnelIP            string            `json:"tunnelIp"`
 	Model               string            `json:"model,omitempty"`
 	DisplayModel        string            `json:"displayModel,omitempty"`
+	ModelOverride       string            `json:"modelOverride,omitempty"`
 	OSVersion           string            `json:"osVersion,omitempty"`
 	KeenloomVer         string            `json:"keenloomVer,omitempty"`
 	Online              bool              `json:"online"`
@@ -180,6 +181,7 @@ type SpokeConfig struct {
 	HubVirtualSubnet  string             `json:"hubVirtualSubnet,omitempty"` // 10.100.1.0/24 (1:1 NETMAP Хаба при конфликте)
 	HubModel          string             `json:"hubModel,omitempty"`
 	HubDisplayModel   string             `json:"hubDisplayModel,omitempty"`
+	HubModelOverride  string             `json:"hubModelOverride,omitempty"`
 	HubOSVersion      string             `json:"hubOsVersion,omitempty"`
 	HubKeenloomVer    string             `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int                `json:"hubKeenloomPort,omitempty"`
@@ -290,6 +292,7 @@ func DecodeInvite(raw string) (*InvitePayload, error) {
 type CheckinRequest struct {
 	Model               string            `json:"model,omitempty"`
 	DisplayModel        string            `json:"displayModel,omitempty"`
+	ModelOverride       string            `json:"modelOverride,omitempty"`
 	OSVersion           string            `json:"osVersion,omitempty"`
 	KeenloomVer         string            `json:"keenloomVer,omitempty"`
 	KeenloomPort        int               `json:"keenloomPort,omitempty"`
@@ -309,6 +312,7 @@ type CheckinResponse struct {
 	HubName           string            `json:"hubName"`
 	HubModel          string            `json:"hubModel,omitempty"`
 	HubDisplayModel   string            `json:"hubDisplayModel,omitempty"`
+	HubModelOverride  string            `json:"hubModelOverride,omitempty"`
 	HubOSVersion      string            `json:"hubOsVersion,omitempty"`
 	HubKeenloomVer    string            `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort   int               `json:"hubKeenloomPort,omitempty"`
