@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { api, type HubNodeView, type HubPublicView, type HubStatusView, type HubSuggestView, type HubWGASC, type NodeService } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { hubStore } from '$lib/hub.svelte';
@@ -21,11 +21,15 @@
 	let {
 		open = $bindable(false),
 		mode = 'create',
+		initialTab = 'main',
+		addLinkOnOpen = false,
 		status = null,
 		suggest = null
 	}: {
 		open: boolean;
 		mode: 'create' | 'edit';
+		initialTab?: 'main' | 'net' | 'links';
+		addLinkOnOpen?: boolean;
 		status: HubStatusView | null;
 		suggest: HubSuggestView | null;
 	} = $props();
@@ -40,6 +44,7 @@
 	let modelOverride = $state('');
 	let services = $state<NodeService[]>([]);
 	let editingService = $state<NodeService | null>(null);
+	let servicesEditor = $state<HubServicesEditor>();
 
 	const hubPreviewNode = $derived<HubNodeView | null>(
 		hub
@@ -112,7 +117,7 @@
 	}
 
 	function initForm() {
-		tab = 'main';
+		tab = isEdit ? initialTab : 'main';
 		draftAsc = null;
 		stageTransport = true;
 		saving = false;
@@ -130,6 +135,9 @@
 			selectedSubnets = [...(hub.localSubnets ?? [])];
 			services = (hub.services ?? []).map((s) => ({ ...s }));
 			editingService = null;
+			if (initialTab === 'links' && addLinkOnOpen) {
+				void tick().then(() => servicesEditor?.addService());
+			}
 		} else {
 			name = 'server-hub';
 			modelOverride = '';
@@ -552,7 +560,7 @@
 				</div>
 			{:else if tab === 'links'}
 				<div id="hub-panel-links" role="tabpanel">
-					<HubServicesEditor bind:services bind:editing={editingService} previewNode={hubPreviewNode} />
+					<HubServicesEditor bind:this={servicesEditor} bind:services bind:editing={editingService} previewNode={hubPreviewNode} />
 				</div>
 			{/if}
 		</div>

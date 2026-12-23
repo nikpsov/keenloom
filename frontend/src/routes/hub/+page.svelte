@@ -32,7 +32,7 @@
 	const tabs = ['Моя сеть', 'Ссылки', 'Управление'];
 	let tab = $state(0);
 	let selectedId = $state('');
-	let mobileDetailOpen = $state(false);
+	let expandedId = $state('');
 	let query = $state('');
 	let linkFilter = $state<'Все' | 'Избранное' | 'Нужна настройка'>('Все');
 	let attentionOnly = $state(false);
@@ -59,13 +59,14 @@
 	// Состояние модалок (логика форм вынесена в lib/features/hub/*)
 	let hubModalOpen = $state(false);
 	let hubModalMode = $state<'create' | 'edit'>('create');
+	let hubModalTab = $state<'main' | 'net' | 'links'>('main');
+	let hubModalAddLink = $state(false);
 
 	let spokeModalOpen = $state(false);
 	let spokeModalMode = $state<'join' | 'edit'>('join');
 
 	let nodeModalOpen = $state(false);
 	let editingNode = $state<HubNodeView | null>(null);
-	let editingHubLinks = $state<{ name: string; services: NodeService[]; tunnelIp: string; approvedSubnets: string[] } | null>(null);
 	let nodeModalTab = $state<0 | 1>(0);
 	let nodeModalAddOnOpen = $state(false);
 
@@ -179,11 +180,15 @@
 
 	function openCreateHub() {
 		hubModalMode = 'create';
+		hubModalTab = 'main';
+		hubModalAddLink = false;
 		hubModalOpen = true;
 	}
 
-	function openEditHub() {
+	function openEditHub(initialTab: 'main' | 'net' | 'links' = 'main', addLink = false) {
 		hubModalMode = 'edit';
+		hubModalTab = initialTab;
+		hubModalAddLink = addLink;
 		hubModalOpen = true;
 	}
 
@@ -198,7 +203,6 @@
 	}
 
 	function openAddNode() {
-		editingHubLinks = null;
 		editingNode = null;
 		nodeModalTab = 0;
 		nodeModalAddOnOpen = false;
@@ -207,19 +211,9 @@
 
 	function openEditNode(node: HubNodeView, initialTab: 0 | 1 = 0, addLink = false) {
 		if (node.id === 'hub' && status?.hub) {
-			editingNode = null;
-			editingHubLinks = {
-				name: status.hub.name,
-				services: status.hub.services ?? [],
-				tunnelIp: stripMask(status.hub.hubSubnet),
-				approvedSubnets: status.hub.localSubnets ?? []
-			};
-			nodeModalTab = 1;
-			nodeModalAddOnOpen = addLink;
-			nodeModalOpen = true;
+			openEditHub(initialTab === 1 ? 'links' : 'main', addLink);
 			return;
 		}
-		editingHubLinks = null;
 		editingNode = node;
 		nodeModalTab = initialTab;
 		nodeModalAddOnOpen = addLink;
@@ -492,13 +486,13 @@
 
 	function selectNode(n: HubNodeView) {
 		selectedId = n.id;
-		mobileDetailOpen = true;
+		expandedId = expandedId === n.id ? '' : n.id;
 	}
 
 	function handleRowClick(e: MouseEvent, n: HubNodeView) {
 		if (tab !== 0) return;
 		const target = e.target as HTMLElement | null;
-		if (target?.closest('a, button, input, .kl-ip-copy')) return;
+		if (target?.closest('a, button, input, .kl-ip-copy, .kl-hub-compact')) return;
 		selectNode(n);
 	}
 
@@ -542,22 +536,18 @@
 {/snippet}
 
 {#snippet accessIcon(profile?: string)}
-	{#if profile === 'admin_only'}
-		<Icon name="settings" size={14} />
-	{:else if profile === 'bidirectional'}
-		<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-			<path d="M7 16l-4-4 4-4m10 8l4-4-4-4M3 12h18" />
-		</svg>
-	{:else}
-		<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-			<path d="M5 12h14m-5-5 5 5-5 5" />
-		</svg>
-	{/if}
-{/snippet}
-
-{#snippet statusBadge(n: HubNodeView)}
-	<span class="kl-node-state" class:up={n.enabled && n.online} class:down={n.enabled && !n.online}>
-		{!n.enabled ? 'Отключён' : n.online ? 'В сети' : 'Не в сети'}
+	<span class="kl-access-ico">
+		{#if profile === 'admin_only'}
+			<Icon name="settings" size={14} />
+		{:else if profile === 'bidirectional'}
+			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<path d="M7 16l-4-4 4-4m10 8l4-4-4-4M3 12h18" />
+			</svg>
+		{:else}
+			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<path d="M5 12h14m-5-5 5 5-5 5" />
+			</svg>
+		{/if}
 	</span>
 {/snippet}
 
@@ -601,7 +591,7 @@
 	{/if}
 {/snippet}
 
-{#snippet detailsCard(n: HubNodeView)}
+{#snippet detailsCard(n: HubNodeView, isCompact = false)}
 	{@const isHub = n.id === 'hub'}
 	{@const isSpokeRole = status?.role === 'spoke'}
 	{@const nets = n.profile === 'admin_only' ? [] : n.approvedSubnets ?? []}
@@ -611,30 +601,55 @@
 	{@const vers = formatVersions(n)}
 	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
 	{@const checkinAge = formatCheckinAge(n.meta?.lastCheckin)}
+	{@const s2sActive = Boolean(!isHub && status?.hub?.allowSpokeToSpoke && n.allowSpokeToSpoke && n.profile === 'bidirectional')}
 	<div class="kl-hub-details">
-		<div class="kl-hub-line">
-			<div class="kl-hub-heading">
-				<span class="kl-card-icon">
-					{#if isHub}<Icon name="hub" size={19} />{:else}{@render routerGlyph()}{/if}
+		{#if isCompact}
+			<div class="kl-hub-line kl-compact-head">
+				<span class="sub kl-compact-meta">
+					<span>{modelLabel || n.name}{#if !isHub} · {n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}{/if}</span>
 				</span>
-				<div>
-					<strong>{n.name}{#if isHub} <span class="kl-hub-badge">Хаб</span>{/if}</strong><br />
-					{@render statusBadge(n)}
-				</div>
+				{#if !isSpokeRole || isHub}
+					<button
+						type="button"
+						class="kl-icon-btn"
+						aria-label={isSpokeRole ? 'Настройки подключения к Хабу' : isHub ? 'Настройки Хаба' : `Изменить узел ${n.name}`}
+						onclick={() => (isSpokeRole ? openEditSpoke() : isHub ? openEditHub() : openEditNode(n))}
+					>
+						<Icon name="edit" />
+					</button>
+				{/if}
 			</div>
-			{#if !isSpokeRole || isHub}
-				<button
-					type="button"
-					class="kl-icon-btn"
-					aria-label={isSpokeRole ? 'Настройки подключения к Хабу' : isHub ? 'Настройки Хаба' : `Изменить узел ${n.name}`}
-					onclick={() => (isSpokeRole ? openEditSpoke() : isHub ? openEditHub() : openEditNode(n))}
-				>
-					<Icon name="edit" />
-				</button>
-			{/if}
-		</div>
-		{#if modelLabel}<p class="sub">{modelLabel}</p>{/if}
-		{#if vers}<p class="sub">{vers}</p>{/if}
+		{:else}
+			<div class="kl-hub-line">
+				<div class="kl-hub-heading">
+					<span
+						class="kl-card-icon"
+						class:up={n.enabled && n.online}
+						class:down={n.enabled && !n.online}
+						class:off={!n.enabled}
+						title={!n.enabled ? 'Отключён' : n.online ? 'В сети' : 'Не в сети'}
+					>
+						{#if isHub}<Icon name="hub" size={19} />{:else}{@render routerGlyph()}{/if}
+					</span>
+					<div class="kl-heading-text">
+						<strong>{n.name}{#if isHub} <span class="kl-hub-badge">Хаб</span>{/if}</strong>
+						<div class="kl-ip-copy"><CopyButton value={stripMask(n.tunnelIp)} muted /></div>
+					</div>
+				</div>
+				{#if !isSpokeRole || isHub}
+					<button
+						type="button"
+						class="kl-icon-btn"
+						aria-label={isSpokeRole ? 'Настройки подключения к Хабу' : isHub ? 'Настройки Хаба' : `Изменить узел ${n.name}`}
+						onclick={() => (isSpokeRole ? openEditSpoke() : isHub ? openEditHub() : openEditNode(n))}
+					>
+						<Icon name="edit" />
+					</button>
+				{/if}
+			</div>
+			{#if modelLabel}<p class="sub">{modelLabel}</p>{/if}
+			{#if vers}<p class="sub">{vers}</p>{/if}
+		{/if}
 
 		{#if !isSpokeRole && n.pendingSubnets?.length}
 			<div class="kl-hub-request-box">
@@ -658,14 +673,25 @@
 			</p>
 		{/if}
 
-		<dl class="kl-hub-dl">
-			<div><dt>Адрес узла</dt><dd><CopyButton value={stripMask(n.tunnelIp)} /></dd></div>
-			<div><dt>Подключение</dt><dd>{isHub ? (isSpokeRole ? 'Главный хаб' : 'Локальный узел') : n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}</dd></div>
-			{#if !isHub}<div><dt>Доступ узла</dt><dd>{profileLabel(n.profile)}</dd></div>{/if}
-			{#if !isHub && n.profile === 'bidirectional'}<div><dt>Видеть другие узлы</dt><dd>{n.allowSpokeToSpoke ? 'вкл' : 'выкл'}</dd></div>{/if}
-			{#if checkinAge}<div><dt>Последний обмен</dt><dd>{checkinAge}</dd></div>{/if}
-			{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
-		</dl>
+		{#if !isCompact}
+			<dl class="kl-hub-dl">
+				<div><dt>Подключение</dt><dd>{isHub ? (isSpokeRole ? 'Главный хаб' : 'Локальный узел') : n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}</dd></div>
+				{#if !isHub}
+					<div><dt>Доступ узла</dt><dd class="kl-dd-icon">{@render accessIcon(n.profile)}<span>{profileLabel(n.profile)}</span></dd></div>
+				{/if}
+				{#if !isHub && n.profile === 'bidirectional'}
+					<div>
+						<dt>Видеть другие узлы</dt>
+						<dd class="kl-dd-icon">
+							{#if s2sActive}<span class="kl-access-ico"><Icon name="network" size={14} /></span>{/if}
+							<span>{n.allowSpokeToSpoke ? 'вкл' : 'выкл'}</span>
+						</dd>
+					</div>
+				{/if}
+				{#if checkinAge}<div><dt>Последний обмен</dt><dd>{checkinAge}</dd></div>{/if}
+				{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
+			</dl>
+		{/if}
 
 		{#if !isHub && n.enabled}
 			{#key n.id}<Uptime values={n.minutesUp} detailed />{/key}
@@ -673,7 +699,7 @@
 
 		{#if n.enabled}
 			<section class="kl-hub-networks">
-				<div class="kl-hub-line"><b>{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
+				<div class="kl-hub-line"><b class="kl-section-label">{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
 				{#if standaloneVirt && n.virtualSubnet}
 					{@const srcCidr = resolvedVirtualSourceCidr(n)}
 					<div class="kl-hub-network mapped">
@@ -702,7 +728,7 @@
 		{/if}
 
 		<div class="kl-hub-line">
-			<b>Ссылки</b>
+			<b class="kl-section-label">Ссылки</b>
 			{#if (n.services ?? []).length > 0}
 				<button type="button" class="kl-hub-link" onclick={() => { tab = 1; query = n.name; linkFilter = 'Все'; }}>
 					В каталоге <Icon name="chevron-right" size={13} />
@@ -731,17 +757,20 @@
 
 {#snippet nodeRow(n: HubNodeView, isHub = false)}
 	{@const isSpokeRole = status?.role === 'spoke'}
-	{@const s2sActive = Boolean(status?.hub?.allowSpokeToSpoke && n.allowSpokeToSpoke && n.profile === 'bidirectional')}
+	{@const s2sActive = Boolean(!isHub && status?.hub?.allowSpokeToSpoke && n.allowSpokeToSpoke && n.profile === 'bidirectional')}
 	{@const hasTraffic = (n.rxBytes ?? 0) > 0 || (n.txBytes ?? 0) > 0}
 	{@const modelLabel = detectedModel(n)}
 	{@const vers = formatVersions(n)}
+	{@const manageNets = n.profile === 'admin_only' ? [] : n.approvedSubnets ?? []}
 	{@const standaloneVirt = n.profile !== 'admin_only' && hasStandaloneVirtual(n)}
+	{@const manageNetCount = manageNets.length + (standaloneVirt ? 1 : 0)}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="kl-hub-record"
 		class:hub-record={isHub}
 		class:active={tab === 0 && n.id === current?.id}
+		class:expanded={tab === 0 && expandedId === n.id}
 		class:clickable={tab === 0}
 		onclick={(e) => handleRowClick(e, n)}
 	>
@@ -785,30 +814,35 @@
 				</span>
 			</div>
 
+			{#if tab === 2}
+				<input
+					type="checkbox"
+					switch
+					class="kl-mob-switch"
+					checked={n.enabled}
+					disabled={busy}
+					title={n.enabled ? 'Отключить узел' : 'Включить узел'}
+					aria-label="Переключить узел {n.name}"
+					onchange={() => void handleToggleNodeEnabled(n)}
+				/>
+			{/if}
+
 			<div class="kl-hub-condition">
-				{#if tab === 2}
-					<input
-						type="checkbox"
-						switch
-						class="kl-mob-switch"
-						checked={n.enabled}
-						disabled={busy}
-						title={n.enabled ? 'Отключить узел' : 'Включить узел'}
-						aria-label="Переключить узел {n.name}"
-						onchange={() => void handleToggleNodeEnabled(n)}
-					/>
-				{/if}
-				<span class="sub kl-access-label">
-					{#if isHub}
-						{isSpokeRole ? 'Главный хаб' : 'Локальный узел'}
-					{:else}
-						{@render accessIcon(n.profile)}
-						<span>{profileLabel(n.profile)}</span>
-						{#if s2sActive}
-							<span class="inline-flex items-center text-accent" title="Видит другие узлы хаба">
-								<Icon name="network" size={13} />
-							</span>
+				<span class="kl-mob-field-label">Доступ узла</span>
+				<span class="kl-condition-vals">
+					<span class="sub kl-access-label">
+						{#if isHub}
+							{isSpokeRole ? 'Главный хаб' : 'Локальный узел'}
+						{:else}
+							{@render accessIcon(n.profile)}
+							<span>{profileLabel(n.profile)}</span>
 						{/if}
+					</span>
+					{#if s2sActive}
+						<span class="sub kl-access-label kl-s2s-row">
+							<span class="kl-access-ico"><Icon name="network" size={14} /></span>
+							<span>Видит узлы хаба</span>
+						</span>
 					{/if}
 				</span>
 				{#if !isSpokeRole && n.pendingSubnets?.length}
@@ -842,24 +876,34 @@
 					<Icon name="chevron-right" />
 				</button>
 			{:else}
-				<div class="kl-hub-entry kl-hub-subnets">
-					{#if standaloneVirt && n.virtualSubnet}
-						{@const srcCidr = resolvedVirtualSourceCidr(n)}
-						<div class="kl-subnet-item">
-							<span>{srcCidr ? subnetTitle(n, srcCidr) : n.virtualSourceBridge || 'Лок. сеть'}</span>
-							<span class="sub mono">{srcCidr ? `${srcCidr} → ${n.virtualSubnet}` : `→ ${n.virtualSubnet}`}</span>
-						</div>
-					{/if}
-					{#each n.profile === 'admin_only' ? [] : n.approvedSubnets ?? [] as cidr}
-						<div class="kl-subnet-item">
-							<span>{subnetTitle(n, cidr)}</span>
-							<span class="sub mono">{cidr}{#if virtualSource(n) === cidr && n.virtualSubnet} → {n.virtualSubnet}{/if}</span>
-						</div>
-					{:else}
-						{#if !standaloneVirt}Нет доступных сетей{/if}
-					{/each}
+				<div class="kl-hub-entry kl-hub-subnets" class:kl-mob-empty-nets={!n.enabled && manageNetCount === 0}>
+					<div class="kl-mob-nets-head">
+						<span class="kl-mob-field-label">Доступные сети</span>
+						<span class="sub">{manageNetCount}</span>
+					</div>
+					<div class="kl-subnet-list">
+						{#if standaloneVirt && n.virtualSubnet}
+							{@const srcCidr = resolvedVirtualSourceCidr(n)}
+							<div class="kl-subnet-item mapped">
+								<span>{srcCidr ? subnetTitle(n, srcCidr) : n.virtualSourceBridge || 'Лок. сеть'}</span>
+								<span class="sub mono">{srcCidr ? `${srcCidr} → ${n.virtualSubnet}` : `→ ${n.virtualSubnet}`}</span>
+							</div>
+						{/if}
+						{#each manageNets as cidr}
+							{@const isMapped = virtualSource(n) === cidr && n.virtualSubnet}
+							<div class="kl-subnet-item" class:mapped={Boolean(isMapped)}>
+								<span>{subnetTitle(n, cidr)}</span>
+								<span class="sub mono">{cidr}{#if isMapped} → {n.virtualSubnet}{/if}</span>
+							</div>
+						{:else}
+							{#if !standaloneVirt}
+								<span class="sub">{n.profile === 'admin_only' ? 'Разрешено только управление роутером.' : 'Нет разрешённых сетей'}</span>
+							{/if}
+						{/each}
+					</div>
 				</div>
-				<div class="kl-hub-traffic tabular">
+				<div class="kl-hub-traffic tabular" class:kl-mob-no-traffic={!hasTraffic}>
+					<span class="kl-mob-field-label">Трафик</span>
 					{#if hasTraffic}
 						<span class="sub">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</span>
 					{:else}
@@ -910,6 +954,9 @@
 		</div>
 		{#if tab === 0 && !isHub && n.enabled}
 			<div class="kl-uptime-line"><Uptime values={n.minutesUp} /></div>
+		{/if}
+		{#if tab === 0 && expandedId === n.id}
+			<div class="kl-hub-compact">{@render detailsCard(n, true)}</div>
 		{/if}
 	</div>
 {/snippet}
@@ -1130,7 +1177,7 @@
 											<button type="button" class="kl-icon-btn" title="Обновить статус" aria-label="Обновить статус Хаба" disabled={busy} onclick={() => void refreshSilent()}>
 												<Icon name="refresh" size={15} />
 											</button>
-											<button type="button" class="kl-icon-btn" title="Настройки Хаба" aria-label="Настройки Хаба" onclick={openEditHub}>
+											<button type="button" class="kl-icon-btn" title="Настройки Хаба" aria-label="Настройки Хаба" onclick={() => openEditHub()}>
 												<Icon name="edit" size={15} />
 											</button>
 											<MoreMenu label="Ещё действия Хаба">
@@ -1316,36 +1363,14 @@
 			</div>
 		{/if}
 
-		{#if tab === 0 && mobileDetailOpen && current}
-			<!-- svelte-ignore a11y_click_events_have_key_events -->
-			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="kl-hub-mobile-sheet" onclick={(e) => { if (e.target === e.currentTarget) mobileDetailOpen = false; }}>
-				<div class="kl-hub-mobile-sheet-panel" role="dialog" aria-modal="true" aria-label="Сведения · {current.name}">
-					<div class="kl-mobile-sheet-bar">
-						<span class="kl-mobile-sheet-title">Сведения об узле</span>
-						<button type="button" class="kl-icon-btn" aria-label="Закрыть" onclick={() => (mobileDetailOpen = false)}>
-							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-								<path d="M18 6 6 18M6 6l12 12" />
-							</svg>
-						</button>
-					</div>
-					<div class="kl-mobile-sheet-body">
-						{@render detailsCard(current)}
-					</div>
-				</div>
-			</div>
-		{/if}
 	</div>
 </ComponentGuard>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && mobileDetailOpen) mobileDetailOpen = false; }} />
-
-<HubFormModal bind:open={hubModalOpen} mode={hubModalMode} {status} {suggest} />
+<HubFormModal bind:open={hubModalOpen} mode={hubModalMode} initialTab={hubModalTab} addLinkOnOpen={hubModalAddLink} {status} {suggest} />
 <SpokeFormModal bind:open={spokeModalOpen} mode={spokeModalMode} {status} />
 <HubNodeModal
 	bind:open={nodeModalOpen}
 	node={editingNode}
-	hubLinks={editingHubLinks}
 	initialTab={nodeModalTab}
 	addOnOpen={nodeModalAddOnOpen}
 	allowSpokeToSpoke={Boolean(status?.hub?.allowSpokeToSpoke)}
@@ -1380,7 +1405,7 @@
 	}
 	.kl-hub-tools, .kl-hub-summary, .kl-hub-line, .kl-hub-row, .kl-hub-identity,
 	.kl-hub-actions, .kl-hub-condition, .kl-hub-service, .kl-hub-launch,
-	.kl-hub-filters, .kl-hub-link, .kl-node-state, .kl-hub-tools-right,
+	.kl-hub-filters, .kl-hub-link, .kl-hub-tools-right,
 	.kl-hub-head-actions, .kl-hub-dl > div {
 		display: flex;
 		align-items: center;
@@ -1498,8 +1523,14 @@
 		margin-top: 0;
 		line-height: 1.3;
 	}
-	.kl-mob-switch, .kl-mob-btn-label {
+	.kl-mob-switch, .kl-mob-btn-label, .kl-mob-field-label, .kl-mob-nets-head, .kl-hub-compact {
 		display: none;
+	}
+	.kl-subnet-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		min-width: 0;
 	}
 	.kl-name-row {
 		display: flex;
@@ -1581,24 +1612,65 @@
 		align-items: center;
 		gap: 6px;
 	}
-	.kl-node-state {
+	.kl-access-ico {
+		display: inline-flex;
+		align-items: center;
+		color: var(--accent);
+		flex: none;
+	}
+	.kl-condition-vals {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		align-items: flex-start;
+	}
+	.kl-s2s-row {
+		font-size: 12px;
+	}
+	.kl-dd-icon {
+		display: inline-flex;
+		align-items: center;
+		justify-content: flex-end;
 		gap: 6px;
-		font-size: var(--fs-sub);
+	}
+	.kl-section-label {
 		color: var(--text-muted);
-		font-weight: 550;
+		font-weight: 500;
 	}
-	.kl-node-state::before {
-		content: '';
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: currentColor;
+	.kl-heading-text {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
 	}
-	.kl-node-state.up {
-		color: var(--ok);
+	.kl-hub-heading .kl-card-icon {
+		background: var(--bg-subpanel);
+		color: var(--text-muted);
+		height: 36px;
+		width: 36px;
 	}
-	.kl-node-state.down {
-		color: var(--err);
+	.kl-hub-heading .kl-card-icon.up {
+		color: color-mix(in srgb, var(--ok) 72%, var(--text-muted));
+		background: color-mix(in srgb, var(--ok) 12%, var(--bg-subpanel));
+	}
+	.kl-hub-heading .kl-card-icon.down {
+		color: color-mix(in srgb, var(--err) 78%, var(--text-muted));
+		background: color-mix(in srgb, var(--err) 12%, var(--bg-subpanel));
+	}
+	.kl-hub-heading .kl-card-icon.off {
+		color: var(--text-faint);
+		opacity: 0.7;
+	}
+	.kl-compact-head {
+		margin-bottom: 8px;
+		padding-bottom: 8px;
+		border-bottom: 1px solid var(--border);
+	}
+	.kl-compact-meta {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 6px;
 	}
 	.kl-hub-pending, .kl-hub-service small {
 		color: var(--warn);
@@ -1909,52 +1981,119 @@
 			grid-column: 3;
 			grid-row: 1 / 3;
 		}
+		.kl-hub-manage .kl-hub-list {
+			background: transparent;
+			border: none;
+			box-shadow: none;
+			display: flex;
+			flex-direction: column;
+			gap: 12px;
+		}
+		.kl-hub-manage .kl-hub-record {
+			background: var(--surface);
+			border: 1px solid var(--border);
+			border-radius: var(--radius-lg);
+			border-inline-start: 1px solid var(--border);
+		}
+		.kl-hub-manage .kl-hub-record + .kl-hub-record {
+			border-top: 1px solid var(--border);
+		}
 		.kl-hub-manage .kl-hub-row {
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) auto;
-			gap: 8px 10px;
-			padding: 12px;
+			gap: 10px 12px;
+			padding: 14px;
+		}
+		.kl-hub-manage .kl-mob-switch {
+			display: inline-block;
+			justify-self: end;
+			align-self: start;
+			margin-top: 4px;
 		}
 		.kl-hub-manage .kl-hub-condition {
 			grid-column: 1 / -1;
 			grid-row: 2;
 			flex-direction: row;
 			flex-wrap: wrap;
-			align-items: center;
-			justify-content: flex-start;
-			gap: 4px 12px;
+			align-items: flex-start;
+			justify-content: space-between;
+			gap: 6px 12px;
 			min-width: 0;
+			padding-top: 10px;
+			border-top: 1px solid var(--border);
 		}
-		.kl-hub-manage .kl-mob-switch {
-			display: inline-block;
-			order: 2;
-			margin-inline-start: auto;
+		.kl-hub-manage .kl-condition-vals {
+			align-items: flex-end;
+			text-align: end;
+		}
+		.kl-hub-manage .kl-mob-field-label {
+			display: inline;
+			font-size: var(--fs-sub);
+			color: var(--text-muted);
+			font-weight: 500;
 		}
 		.kl-hub-manage .kl-hub-condition .kl-access-label {
-			order: 1;
+			color: var(--text);
+			font-weight: 500;
+		}
+		.kl-hub-manage .kl-hub-condition .kl-s2s-row {
+			color: var(--text-muted);
+			font-weight: 400;
 		}
 		.kl-hub-manage .kl-hub-pending-actions {
-			order: 3;
 			flex-basis: 100%;
 			text-align: left;
 		}
 		.kl-hub-manage .kl-hub-entry {
 			grid-column: 1 / -1;
 			grid-row: 3;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			padding-top: 10px;
+			border-top: 1px solid var(--border);
+		}
+		.kl-hub-manage .kl-hub-entry.kl-mob-empty-nets {
+			display: none;
+		}
+		.kl-hub-manage .kl-mob-nets-head {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+		}
+		.kl-hub-manage .kl-subnet-list {
+			align-items: stretch;
+			text-align: left;
+			gap: 8px;
+		}
+		.kl-hub-manage .kl-subnet-item {
+			border-left: 2px solid var(--border);
+			padding-left: 10px;
+			line-height: 1.5;
+		}
+		.kl-hub-manage .kl-subnet-item.mapped {
+			border-color: var(--accent);
 		}
 		.kl-hub-manage .kl-hub-traffic {
 			grid-column: 1 / -1;
 			grid-row: 4;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 10px;
+			padding-top: 8px;
+			border-top: 1px solid var(--border);
 		}
-		.kl-hub-manage .kl-hub-subnets {
-			gap: 6px;
+		.kl-hub-manage .kl-hub-traffic.kl-mob-no-traffic {
+			display: none;
 		}
 		.kl-hub-manage .kl-hub-actions {
 			grid-column: 1 / -1;
 			grid-row: 5;
 			justify-self: stretch;
 			gap: 8px;
-			padding-top: 8px;
+			padding-top: 10px;
 			margin-top: 2px;
 			border-top: 1px solid var(--border);
 		}
@@ -1964,60 +2103,19 @@
 		.kl-hub-manage .kl-hub-actions .kl-act-btn {
 			flex: 1;
 			width: auto;
-			height: 32px;
-			padding: 0 10px;
+			height: 34px;
+			padding: 0 8px;
 			border: 1px solid var(--border);
-			background: var(--surface);
+			background: var(--bg-subpanel);
 			border-radius: var(--radius-md);
-			gap: 6px;
+			gap: 5px;
 			font-size: 13px;
 			font-weight: 500;
 			color: var(--text);
+			white-space: nowrap;
 		}
 		.kl-hub-manage .kl-hub-actions .kl-mob-btn-label {
 			display: inline;
-		}
-	}
-
-	.kl-hub-mobile-sheet {
-		position: fixed;
-		inset: 0;
-		z-index: 60;
-		background: var(--backdrop-drawer);
-		backdrop-filter: blur(2px);
-		display: flex;
-		flex-direction: column;
-		justify-content: flex-end;
-	}
-	.kl-hub-mobile-sheet-panel {
-		background: var(--surface);
-		border-top: 1px solid var(--border);
-		border-radius: var(--radius-lg, 14px) var(--radius-lg, 14px) 0 0;
-		max-height: 90dvh;
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-	}
-	.kl-mobile-sheet-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 12px 16px;
-		border-bottom: 1px solid var(--border);
-		flex-shrink: 0;
-	}
-	.kl-mobile-sheet-title {
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--text-muted);
-	}
-	.kl-mobile-sheet-body {
-		overflow-y: auto;
-		overscroll-behavior: contain;
-	}
-	@container panel (min-width: 841px) {
-		.kl-hub-mobile-sheet {
-			display: none;
 		}
 	}
 
@@ -2027,6 +2125,56 @@
 		}
 		.kl-hub-split aside {
 			display: none;
+		}
+		.kl-hub-split .kl-hub-list {
+			background: transparent;
+			border: none;
+			box-shadow: none;
+			display: flex;
+			flex-direction: column;
+			gap: 12px;
+		}
+		.kl-hub-split .kl-hub-record {
+			background: var(--surface);
+			border: 1px solid var(--border);
+			border-radius: var(--radius-lg);
+			border-inline-start: 1px solid var(--border);
+		}
+		.kl-hub-split .kl-hub-record + .kl-hub-record {
+			border-top: 1px solid var(--border);
+		}
+		.kl-hub-split .kl-hub-card .kl-hub-record {
+			border: none;
+		}
+		.kl-hub-split .kl-hub-record.active:not(.expanded) {
+			background: var(--surface);
+			border-inline-start-color: var(--border);
+		}
+		.kl-hub-split .kl-hub-record.active:not(.expanded) .kl-card-icon {
+			background: var(--bg-subpanel);
+			color: var(--text-muted);
+		}
+		.kl-hub-split .kl-hub-record.expanded {
+			border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+		}
+		.kl-hub-compact {
+			display: block;
+			border-top: 1px solid var(--border);
+			background: var(--bg-subpanel);
+			border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+		}
+		.kl-hub-compact .kl-hub-details {
+			padding: 14px 16px;
+		}
+		.kl-hub-record.expanded .kl-uptime-line {
+			display: none;
+		}
+		.kl-hub-arrow {
+			transition: transform 0.15s;
+			transform: rotate(90deg);
+		}
+		.kl-hub-record.expanded .kl-hub-arrow {
+			transform: rotate(-90deg);
 		}
 		.kl-hub-split .kl-hub-row {
 			display: grid;

@@ -10,12 +10,11 @@
 	import { PROFILE_TIP } from './asc';
 
 	/**
-	 * Единая модалка добавления и редактирования узла на Хабе, а также ссылок самого Хаба.
+	 * Единая модалка добавления и редактирования узла на Хабе.
 	 */
 	let {
 		open = $bindable(false),
 		node = null,
-		hubLinks = null,
 		initialTab = 0,
 		addOnOpen = false,
 		allowSpokeToSpoke = false,
@@ -23,10 +22,8 @@
 		onSaved
 	}: {
 		open: boolean;
-		/** `null` = добавление нового узла (если не передан `hubLinks`). */
+		/** `null` = добавление нового узла. */
 		node: HubNodeView | null;
-		/** Редактирование ссылок самого Хаба («Дом»). */
-		hubLinks?: { name: string; services: NodeService[]; tunnelIp: string; approvedSubnets?: string[] } | null;
 		initialTab?: 0 | 1;
 		addOnOpen?: boolean;
 		allowSpokeToSpoke: boolean;
@@ -34,7 +31,6 @@
 		onSaved: () => Promise<void> | void;
 	} = $props();
 
-	const isHubLinks = $derived(hubLinks !== null);
 	const isEdit = $derived(node !== null);
 
 	let name = $state('');
@@ -50,25 +46,11 @@
 	let servicesEditor: HubServicesEditor | undefined;
 
 	const previewNode = $derived<HubNodeView | null>(
-		node
-			? { ...node, profile, virtualSubnet: virtualSubnet.trim() }
-			: hubLinks
-				? {
-						id: 'hub',
-						name: hubLinks.name,
-						enabled: true,
-						online: true,
-						transport: 'wg',
-						tunnelIp: hubLinks.tunnelIp,
-						profile: 'bidirectional',
-						allowSpokeToSpoke: false,
-						approvedSubnets: hubLinks.approvedSubnets ?? []
-					}
-				: null
+		node ? { ...node, profile, virtualSubnet: virtualSubnet.trim() } : null
 	);
 
 	function switchTab(event: KeyboardEvent) {
-		if (isHubLinks || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
 		event.preventDefault();
 		tab = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - tab;
 		form.querySelector<HTMLButtonElement>(`#node-tab-${tab}`)?.focus();
@@ -80,9 +62,9 @@
 		if (isOpen && !wasOpen) {
 			untrack(() => {
 				saving = false;
-				tab = hubLinks ? 1 : initialTab;
+				tab = initialTab;
 				editing = null;
-				const sourceServices = hubLinks?.services ?? node?.services ?? [];
+				const sourceServices = node?.services ?? [];
 				services = sourceServices.map((service) => ({ ...service, ip: service.ip ?? '' }));
 				if (node) {
 					name = node.name;
@@ -123,7 +105,7 @@
 		const invalid = form.querySelector<HTMLInputElement>('input:invalid');
 		if (invalid) {
 			const row = invalid.closest<HTMLElement>('[data-service]');
-			tab = row || isHubLinks ? 1 : 0;
+			tab = row ? 1 : 0;
 			if (row) editing = services[Number(row.dataset.service)];
 			await tick();
 			invalid.reportValidity();
@@ -138,15 +120,7 @@
 		}));
 		saving = true;
 		try {
-			if (isHubLinks) {
-				await api.hubUpdate({
-					services: cleanedServices,
-					hasServices: true
-				});
-				open = false;
-				app.notifySuccess('Ссылки Хаба сохранены');
-				await onSaved();
-			} else if (node) {
+			if (node) {
 				await api.hubUpdateNode(node.id, {
 					services: cleanedServices,
 					name: name.trim() !== node.name ? name.trim() : undefined,
@@ -180,35 +154,32 @@
 
 <Modal
 	bind:open
-	title={isHubLinks ? 'Ссылки Хаба' : isEdit ? 'Настройки узла' : 'Добавить узел'}
-	subtitle={hubLinks?.name ?? node?.name ?? ''}
+	title={isEdit ? 'Настройки узла' : 'Добавить узел'}
+	subtitle={node?.name ?? ''}
 	width="540px"
 >
 	<form bind:this={form} novalidate class="kl-dialog-form" onsubmit={handleSubmit}>
 		<div class="kl-dialog-body">
-			{#if !isHubLinks}
-				<div class="kl-tablist shrink-0 mb-0" role="tablist" aria-label="Настройки узла">
-					{#each ['Общее', 'Ссылки'] as label, i}
-						<button
-							type="button"
-							class="kl-tab"
-							role="tab"
-							id="node-tab-{i}"
-							aria-selected={tab === i}
-							aria-controls="node-panel-{i}"
-							tabindex={tab === i ? 0 : -1}
-							onclick={() => (tab = i)}
-							onkeydown={switchTab}
-						>
-							{label}
-							{#if i === 1 && services.length}<span class="kl-tab-count tabular">{services.length}</span>{/if}
-						</button>
-					{/each}
-				</div>
-			{/if}
+			<div class="kl-tablist shrink-0 mb-0" role="tablist" aria-label="Настройки узла">
+				{#each ['Общее', 'Ссылки'] as label, i}
+					<button
+						type="button"
+						class="kl-tab"
+						role="tab"
+						id="node-tab-{i}"
+						aria-selected={tab === i}
+						aria-controls="node-panel-{i}"
+						tabindex={tab === i ? 0 : -1}
+						onclick={() => (tab = i)}
+						onkeydown={switchTab}
+					>
+						{label}
+						{#if i === 1 && services.length}<span class="kl-tab-count tabular">{services.length}</span>{/if}
+					</button>
+				{/each}
+			</div>
 
-			{#if !isHubLinks}
-				<div role="tabpanel" id="node-panel-0" aria-labelledby="node-tab-0" hidden={tab !== 0}>
+			<div role="tabpanel" id="node-panel-0" aria-labelledby="node-tab-0" hidden={tab !== 0}>
 					<div class="flex flex-col gap-4">
 						<label class="flex flex-col gap-1.5 kl-label">
 							Имя узла
@@ -254,24 +225,21 @@
 						{/if}
 					</div>
 				</div>
-			{/if}
 
-			<div role="tabpanel" id="node-panel-1" aria-labelledby="node-tab-1" hidden={!isHubLinks && tab !== 1}>
+			<div role="tabpanel" id="node-panel-1" aria-labelledby="node-tab-1" hidden={tab !== 1}>
 				<HubServicesEditor
 					bind:this={servicesEditor}
 					bind:services
 					bind:editing
 					{previewNode}
-					hint={isHubLinks
-						? 'Для ссылки на сам роутер оставьте IP пустым. Для устройства в домашней сети укажите его локальный IP.'
-						: 'Для ссылки на роутер оставьте IP пустым. Для устройства в сети узла укажите домашний IP. Хаб сам подставит виртуальный адрес, если сети совпадают.'}
+					hint="Для ссылки на роутер оставьте IP пустым. Для устройства в сети узла укажите домашний IP. Хаб сам подставит виртуальный адрес, если сети совпадают."
 				/>
 			</div>
 		</div>
 		<div class="kl-dialog-footer">
 			<button type="button" class="kl-btn" onclick={() => (open = false)}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={saving}>
-				{saving ? 'Сохранение…' : isEdit || isHubLinks ? 'Сохранить' : 'Создать и получить ссылку'}
+				{saving ? 'Сохранение…' : isEdit ? 'Сохранить' : 'Создать и получить ссылку'}
 			</button>
 		</div>
 	</form>
