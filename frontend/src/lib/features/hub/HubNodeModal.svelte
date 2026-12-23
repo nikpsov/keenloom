@@ -17,6 +17,7 @@
 		node = null,
 		initialTab = 0,
 		addOnOpen = false,
+		editServiceIndex = null,
 		allowSpokeToSpoke = false,
 		onCreated,
 		onSaved
@@ -26,6 +27,7 @@
 		node: HubNodeView | null;
 		initialTab?: 0 | 1;
 		addOnOpen?: boolean;
+		editServiceIndex?: number | null;
 		allowSpokeToSpoke: boolean;
 		onCreated: (res: { node: HubNodeView; invite: string }) => Promise<void> | void;
 		onSaved: () => Promise<void> | void;
@@ -66,6 +68,10 @@
 				editing = null;
 				const sourceServices = node?.services ?? [];
 				services = sourceServices.map((service) => ({ ...service, ip: service.ip ?? '' }));
+				editing =
+					editServiceIndex !== null && editServiceIndex >= 0 && editServiceIndex < services.length
+						? services[editServiceIndex]
+						: null;
 				if (node) {
 					name = node.name;
 					modelOverride = node.modelOverride ?? '';

@@ -35,8 +35,28 @@
 	let expandedId = $state('');
 	let query = $state('');
 	let linkFilter = $state<'Все' | 'Избранное' | 'Нужна настройка'>('Все');
+	let nodeFilter = $state('all');
+	let groupLinksByNode = $state(loadGroupLinks());
 	let attentionOnly = $state(false);
 	let favorites = $state<string[]>(loadFavorites());
+
+	function loadGroupLinks(): boolean {
+		try {
+			const raw = localStorage.getItem('kl_hub_links_grouped');
+			return raw === null ? true : raw === '1';
+		} catch {
+			return true;
+		}
+	}
+
+	function toggleGroupLinks() {
+		groupLinksByNode = !groupLinksByNode;
+		try {
+			localStorage.setItem('kl_hub_links_grouped', groupLinksByNode ? '1' : '0');
+		} catch {
+			// игнорируем ошибки storage
+		}
+	}
 
 	function loadFavorites(): string[] {
 		try {
@@ -61,6 +81,7 @@
 	let hubModalMode = $state<'create' | 'edit'>('create');
 	let hubModalTab = $state<'main' | 'net' | 'links'>('main');
 	let hubModalAddLink = $state(false);
+	let hubModalEditServiceIdx = $state<number | null>(null);
 
 	let spokeModalOpen = $state(false);
 	let spokeModalMode = $state<'join' | 'edit'>('join');
@@ -69,6 +90,7 @@
 	let editingNode = $state<HubNodeView | null>(null);
 	let nodeModalTab = $state<0 | 1>(0);
 	let nodeModalAddOnOpen = $state(false);
+	let nodeModalEditServiceIdx = $state<number | null>(null);
 
 	let inviteOpen = $state(false);
 	let inviteTitle = $state('');
@@ -182,13 +204,15 @@
 		hubModalMode = 'create';
 		hubModalTab = 'main';
 		hubModalAddLink = false;
+		hubModalEditServiceIdx = null;
 		hubModalOpen = true;
 	}
 
-	function openEditHub(initialTab: 'main' | 'net' | 'links' = 'main', addLink = false) {
+	function openEditHub(initialTab: 'main' | 'net' | 'links' = 'main', addLink = false, editServiceIdx: number | null = null) {
 		hubModalMode = 'edit';
 		hubModalTab = initialTab;
 		hubModalAddLink = addLink;
+		hubModalEditServiceIdx = editServiceIdx;
 		hubModalOpen = true;
 	}
 
@@ -206,17 +230,19 @@
 		editingNode = null;
 		nodeModalTab = 0;
 		nodeModalAddOnOpen = false;
+		nodeModalEditServiceIdx = null;
 		nodeModalOpen = true;
 	}
 
-	function openEditNode(node: HubNodeView, initialTab: 0 | 1 = 0, addLink = false) {
+	function openEditNode(node: HubNodeView, initialTab: 0 | 1 = 0, addLink = false, editServiceIdx: number | null = null) {
 		if (node.id === 'hub' && status?.hub) {
-			openEditHub(initialTab === 1 ? 'links' : 'main', addLink);
+			openEditHub(initialTab === 1 ? 'links' : 'main', addLink, editServiceIdx);
 			return;
 		}
 		editingNode = node;
 		nodeModalTab = initialTab;
 		nodeModalAddOnOpen = addLink;
+		nodeModalEditServiceIdx = editServiceIdx;
 		nodeModalOpen = true;
 	}
 
@@ -462,18 +488,24 @@
 		return hubAsNode ? [hubAsNode, ...spokeNodes] : spokeNodes;
 	});
 
+	const nodesWithServices = $derived(catalogNodes.filter((n) => (n.services ?? []).length > 0));
+	const effectiveNodeFilter = $derived(
+		nodeFilter !== 'all' && nodesWithServices.some((n) => n.id === nodeFilter) ? nodeFilter : 'all'
+	);
+
 	const allServices = $derived(
 		catalogNodes.flatMap((node) =>
-			(node.services ?? []).map((service) => {
+			(node.services ?? []).map((service, serviceIndex) => {
 				const link = serviceLink(node, service);
 				const key = JSON.stringify([node.id, service.name, service.target ?? '', service.ip ?? '', service.port ?? 0]);
-				return { node, service, key, link, starred: favorites.includes(key) };
+				return { node, service, serviceIndex, key, link, starred: favorites.includes(key) };
 			})
 		)
 	);
 
 	const matchedServices = $derived(
 		allServices.filter(({ node, service, starred, link }) => {
+			if (effectiveNodeFilter !== 'all' && node.id !== effectiveNodeFilter) return false;
 			const haystack = `${node.name} ${service.name}`.toLowerCase();
 			const qMatch = query
 				.trim()
@@ -483,6 +515,23 @@
 			return qMatch && (linkFilter === 'Все' || (linkFilter === 'Избранное' ? starred : Boolean(link.error)));
 		})
 	);
+
+	const favoriteServices = $derived(matchedServices.filter((item) => item.starred));
+	const regularServices = $derived(matchedServices.filter((item) => !item.starred));
+	const groupedRegularServices = $derived.by(() => {
+		const groups: { node: HubNodeView; items: typeof regularServices }[] = [];
+		const byId = new Map<string, { node: HubNodeView; items: typeof regularServices }>();
+		for (const item of regularServices) {
+			let group = byId.get(item.node.id);
+			if (!group) {
+				group = { node: item.node, items: [] };
+				byId.set(item.node.id, group);
+				groups.push(group);
+			}
+			group.items.push(item);
+		}
+		return groups;
+	});
 
 	function selectNode(n: HubNodeView) {
 		selectedId = n.id;
@@ -1057,33 +1106,24 @@
 			<div id="hub-panel" role="tabpanel" aria-labelledby="hub-tab-{tab}">
 				{#if tab === 1}
 					<!-- Каталог ссылок -->
-					<div class="kl-hub-tools">
-						<label class="kl-hub-search">
-							<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-								<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
-							</svg>
-							<input
-								type="search"
-								class="kl-input"
-								placeholder="Найти ссылку или узел"
-								aria-label="Найти ссылку или узел"
-								bind:value={query}
-							/>
-						</label>
-						<div class="kl-hub-filters">
-							{#each ['Все', 'Избранное', 'Нужна настройка'] as const as f}
-								<button type="button" aria-pressed={linkFilter === f} onclick={() => (linkFilter = f)}>{f}</button>
-							{/each}
-						</div>
-					</div>
-
-					<div class="kl-hub-catalog">
-						{#each matchedServices as item (item.key)}
-							<article class="kl-card">
-								<button type="button" class="kl-hub-launch" onclick={() => void openServiceAction(item.node, item.service)}>
-									<span class="kl-card-icon"><ServiceIcon icon={item.service.icon} /></span>
-									<span><b>{item.service.name}</b><span class="sub">{item.node.name}</span></span>
-								</button>
+					{#snippet serviceCard(item: (typeof allServices)[number])}
+						<article class="kl-card">
+							<button type="button" class="kl-hub-launch" onclick={() => void openServiceAction(item.node, item.service)}>
+								<span class="kl-card-icon"><ServiceIcon icon={item.service.icon} /></span>
+								<span><b>{item.service.name}</b><span class="sub">{item.node.name}</span></span>
+							</button>
+							<div class="kl-catalog-card-acts">
+								{#if status?.role === 'hub'}
+									<button
+										type="button"
+										class="kl-icon-btn"
+										title="Изменить ссылку"
+										aria-label="Изменить ссылку · {item.service.name} · {item.node.name}"
+										onclick={() => openEditNode(item.node, 1, false, item.serviceIndex)}
+									>
+										<Icon name="edit" size={15} />
+									</button>
+								{/if}
 								<button
 									type="button"
 									class="kl-icon-btn kl-hub-star"
@@ -1095,48 +1135,158 @@
 										<path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z" />
 									</svg>
 								</button>
-								<div class="kl-hub-line">
-									<span class="sub" class:kl-hub-problem={Boolean(item.link.error) || !item.node.enabled || !item.node.online}>
-										{item.link.error
-											? 'Нужна настройка'
-											: !item.node.enabled || !item.node.online
-												? 'Не в сети'
-												: item.link.copy
-													? 'Команда'
-													: item.link.href
-														? new URL(item.link.href).host
-														: 'Ссылка'}
-									</span>
-									<button type="button" class="kl-hub-link" onclick={() => void openServiceAction(item.node, item.service)}>
-										{item.link.error || !item.node.enabled || !item.node.online
-											? 'Подробнее'
-											: item.link.copy
-												? 'Копировать'
-												: 'Открыть'}
-										<Icon
-											name={item.link.error || !item.node.enabled || !item.node.online ? 'chevron-right' : item.link.copy ? 'copy' : 'external'}
-											size={14}
-										/>
-									</button>
-								</div>
-							</article>
-						{:else}
-							<div class="kl-card kl-hub-empty">
-								{status.role === 'spoke' && status.spoke?.profile !== 'bidirectional'
-									? 'Доступ от этого узла к сетям Хаба не открыт.'
-									: !allServices.length
-										? 'Пока нет ссылок.'
-										: linkFilter === 'Избранное' && !query
-											? 'Нажмите звезду рядом со ссылкой, чтобы добавить её сюда.'
-											: 'Ничего не найдено.'}
-								{#if query || linkFilter !== 'Все'}
-									<button type="button" class="kl-hub-link" onclick={() => { linkFilter = 'Все'; query = ''; }}>
-										Сбросить фильтры
-									</button>
-								{/if}
 							</div>
-						{/each}
+							<div class="kl-hub-line">
+								<span class="sub" class:kl-hub-problem={Boolean(item.link.error) || !item.node.enabled || !item.node.online}>
+									{item.link.error
+										? 'Нужна настройка'
+										: !item.node.enabled || !item.node.online
+											? 'Не в сети'
+											: item.link.copy
+												? 'Команда'
+												: item.link.href
+													? new URL(item.link.href).host
+													: 'Ссылка'}
+								</span>
+								<button type="button" class="kl-hub-link" onclick={() => void openServiceAction(item.node, item.service)}>
+									{item.link.error || !item.node.enabled || !item.node.online
+										? 'Подробнее'
+										: item.link.copy
+											? 'Копировать'
+											: 'Открыть'}
+									<Icon
+										name={item.link.error || !item.node.enabled || !item.node.online ? 'chevron-right' : item.link.copy ? 'copy' : 'external'}
+										size={14}
+									/>
+								</button>
+							</div>
+						</article>
+					{/snippet}
+
+					<div class="kl-hub-tools">
+						<div class="kl-links-controls">
+							<label class="kl-hub-search">
+								<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+								</svg>
+								<input
+									type="search"
+									class="kl-input"
+									placeholder="Найти ссылку или узел"
+									aria-label="Найти ссылку или узел"
+									bind:value={query}
+								/>
+							</label>
+							{#if nodesWithServices.length > 1}
+								<label class="kl-node-filter">
+									<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M3 5h18l-7 8v6l-4-2v-4L3 5z" />
+									</svg>
+									<select
+										class="kl-select"
+										aria-label="Фильтр по узлу"
+										value={effectiveNodeFilter}
+										onchange={(e) => (nodeFilter = e.currentTarget.value)}
+									>
+										<option value="all">Все узлы</option>
+										{#each nodesWithServices as n (n.id)}
+											<option value={n.id}>{n.name}</option>
+										{/each}
+									</select>
+								</label>
+							{/if}
+						</div>
+						<div class="kl-hub-filters">
+							{#each ['Все', 'Избранное', 'Нужна настройка'] as const as f}
+								<button type="button" aria-pressed={linkFilter === f} onclick={() => (linkFilter = f)}>{f}</button>
+							{/each}
+							<button
+								type="button"
+								class="kl-group-toggle"
+								aria-pressed={groupLinksByNode}
+								title={groupLinksByNode ? 'Показать все ссылки без разбивки по узлам' : 'Сгруппировать ссылки по узлам'}
+								onclick={toggleGroupLinks}
+							>
+								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									{#if groupLinksByNode}
+										<path d="M4 6h16M4 12h10M4 18h14" />
+									{:else}
+										<rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+									{/if}
+								</svg>
+								<span>По узлам</span>
+							</button>
+						</div>
 					</div>
+
+					{#if !matchedServices.length}
+						<div class="kl-card kl-hub-empty">
+							{status.role === 'spoke' && status.spoke?.profile !== 'bidirectional'
+								? 'Доступ от этого узла к сетям Хаба не открыт.'
+								: !allServices.length
+									? 'Пока нет ссылок.'
+									: linkFilter === 'Избранное' && !query && effectiveNodeFilter === 'all'
+										? 'Нажмите звезду рядом со ссылкой, чтобы добавить её сюда.'
+										: 'Ничего не найдено.'}
+							{#if query || linkFilter !== 'Все' || effectiveNodeFilter !== 'all'}
+								<button type="button" class="kl-hub-link" onclick={() => { linkFilter = 'Все'; nodeFilter = 'all'; query = ''; }}>
+									Сбросить фильтры
+								</button>
+							{/if}
+						</div>
+					{:else}
+						<div class="kl-catalog-sections">
+							{#if favoriteServices.length > 0}
+								<section class="kl-catalog-section">
+									<div class="kl-catalog-section-head">
+										<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="text-warn" aria-hidden="true">
+											<path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z" />
+										</svg>
+										<span>Избранное</span>
+										<span class="sub">{favoriteServices.length}</span>
+									</div>
+									<div class="kl-hub-catalog">
+										{#each favoriteServices as item (item.key)}
+											{@render serviceCard(item)}
+										{/each}
+									</div>
+								</section>
+							{/if}
+
+							{#if regularServices.length > 0}
+								{#if groupLinksByNode}
+									{#each groupedRegularServices as group (group.node.id)}
+										<section class="kl-catalog-section">
+											<div class="kl-catalog-section-head">
+												<span>{group.node.name}</span>
+												{#if group.node.id === 'hub'}<span class="kl-hub-badge">Хаб</span>{/if}
+												<span class="sub">{group.items.length}</span>
+											</div>
+											<div class="kl-hub-catalog">
+												{#each group.items as item (item.key)}
+													{@render serviceCard(item)}
+												{/each}
+											</div>
+										</section>
+									{/each}
+								{:else}
+									<section class="kl-catalog-section">
+										{#if favoriteServices.length > 0}
+											<div class="kl-catalog-section-head">
+												<span>Все ссылки</span>
+												<span class="sub">{regularServices.length}</span>
+											</div>
+										{/if}
+										<div class="kl-hub-catalog">
+											{#each regularServices as item (item.key)}
+												{@render serviceCard(item)}
+											{/each}
+										</div>
+									</section>
+								{/if}
+							{/if}
+						</div>
+					{/if}
 				{:else if status.role === 'hub' && status.hub}
 					{@const hub = status.hub}
 					{@const ascActive = isAscActive(hub.wgAsc)}
@@ -1152,10 +1302,6 @@
 									<span class="kl-summary-chip">
 										<span>Внешний хост</span>
 										<CopyButton value={hub.externalHost} sensitive class="font-semibold" />
-									</span>
-									<span class="kl-summary-chip">
-										<span>IP хаба</span>
-										<CopyButton value={stripMask(hub.hubSubnet)} class="font-semibold" />
 									</span>
 									<span class="kl-summary-chip">
 										<span>Протокол</span>
@@ -1371,62 +1517,121 @@
 							{/if}
 						</div>
 					{:else}
-						<div class="kl-card kl-hub-card kl-hub-manage-card">
-							<div class="kl-hub-manage-row">
-								<div class="kl-hub-identity">
-									<span class="kl-card-icon" class:up={sp.enabled && sp.online} class:down={sp.enabled && !sp.online} class:off={!sp.enabled}>
-										<Icon name="hub" size={19} />
-									</span>
-									<span class="kl-id-text">
-										<span class="kl-name-row">
-											<b>{sp.hubName}</b>
-											<span class="kl-hub-badge">{!sp.enabled ? 'Выключен' : sp.online ? 'Подключено' : 'Ожидание'}</span>
-										</span>
-										<span class="sub kl-hub-flags">
-											Отдаём сети: <span class="mono">{sp.localSubnets?.length ? sp.localSubnets.join(', ') : sp.virtualSubnet ? `${sp.virtualSubnet} (вирт.)` : 'не открыты'}</span>
-											· Удалённое управление (<b>{sp.allowRemoteAdmin ? 'вкл' : 'выкл'}</b>)
-										</span>
-									</span>
-								</div>
-								<div class="kl-hub-head-actions">
-									<button type="button" class="kl-icon-btn" title="Живой лог" aria-label="Живой лог" onclick={() => (logOpen = true)}>
-										<Icon name="terminal" size={15} />
-									</button>
-									<button type="button" class="kl-icon-btn" title="Синхронизировать с Хабом" aria-label="Синхронизировать с Хабом" disabled={busy || !sp.enabled} onclick={() => void handleSpokeCheckin()}>
-										<Icon name="refresh" size={15} />
-									</button>
-									<button type="button" class="kl-icon-btn" title="Изменить" aria-label="Настройки подключения" onclick={openEditSpoke}>
-										<Icon name="edit" size={15} />
-									</button>
-									<MoreMenu label="Ещё действия подключения">
-										{#snippet children(close)}
-											<button type="button" class="kl-more-menu-item is-danger" disabled={busy} onclick={() => { close(); void handleDisconnectSpoke(); }}>
-												Удалить подключение
-											</button>
-										{/snippet}
-									</MoreMenu>
+						{@const spModelLabel = hubAsNode ? detectedModel(hubAsNode) : ''}
+						{@const spVers = hubAsNode ? formatVersions(hubAsNode) : ''}
+						{@const spLocalNets = sp.localSubnets ?? []}
+						{@const spNetCount = spLocalNets.length + (spLocalNets.length === 0 && sp.virtualSubnet ? 1 : 0)}
+						<div class="kl-hub-manage">
+							<div class="kl-card kl-hub-card kl-hub-manage-card">
+								<div class="kl-hub-manage-row kl-spoke-manage-row">
+									<div class="kl-hub-identity" class:kl-id-stacked={Boolean(spModelLabel || spVers)}>
+										<div class="kl-id-top">
+											<span class="kl-card-icon" class:up={sp.enabled && sp.online} class:down={sp.enabled && !sp.online} class:off={!sp.enabled}>
+												<Icon name="hub" size={19} />
+											</span>
+											<span class="kl-id-text">
+												<span class="kl-name-row">
+													<b>{sp.hubName}</b>
+													<span class="kl-hub-badge">{!sp.enabled ? 'Выключен' : sp.online ? 'Подключено' : 'Ожидание'}</span>
+												</span>
+												<div class="kl-ip-copy"><CopyButton value={stripMask(sp.hubTunIp)} muted /></div>
+											</span>
+										</div>
+										{#if spModelLabel || spVers}
+											<div class="kl-id-meta">
+												{#if spModelLabel}<span class="sub">{spModelLabel}</span>{/if}
+												{#if spVers}<span class="sub">{spVers}</span>{/if}
+											</div>
+										{/if}
+									</div>
+
 									<input
 										type="checkbox"
 										switch
-										class="kl-row-switch"
+										class="kl-mob-switch"
 										checked={sp.enabled}
 										disabled={busy}
 										title={sp.enabled ? 'Приостановить туннель (без удаления настроек)' : 'Включить туннель'}
 										aria-label="Переключить подключение к Хабу"
 										onchange={() => void handleToggleSpoke(!sp.enabled)}
 									/>
-								</div>
-							</div>
 
-							{#if sp.pendingTransport}
-								<div class="px-4 py-2.5 border-t border-border bg-subpanel flex items-center gap-2 text-[12.5px]">
-									<span class="kl-badge kl-badge-warn">Смена транспорта</span>
-									<span>
-										Хаб готовит переход на <strong>{sp.pendingTransport.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</strong>
-										(<span class="tabular">:{sp.pendingTransport.listenPort}</span>) — узел переключится автоматически после применения на Хабе.
-									</span>
+									<div class="kl-hub-condition kl-hub-rules">
+										<div class="kl-cond-row">
+											<span class="kl-rule-label">Доступ узла</span>
+											<span class="kl-rule-val kl-dd-icon">{@render accessIcon(sp.profile)}<span>{profileLabel(sp.profile)}</span></span>
+										</div>
+										<div class="kl-cond-row">
+											<span class="kl-rule-label">Удалённое управление</span>
+											<span class="kl-rule-val">{sp.allowRemoteAdmin ? 'вкл' : 'выкл'}</span>
+										</div>
+									</div>
+
+									<div class="kl-hub-entry kl-hub-subnets">
+										<div class="kl-mob-nets-head">
+											<span class="kl-mob-field-label">Отдаём сети</span>
+											<span class="sub">{spNetCount}</span>
+										</div>
+										<div class="kl-subnet-list">
+											{#if spLocalNets.length > 0}
+												{#each spLocalNets as cidr}
+													{@const isVirt = Boolean(sp.virtualSubnet) && (sp.hubSubnets ?? []).includes(cidr)}
+													<div class="kl-subnet-item" class:mapped={isVirt}>
+														<span>{localBridgeName(cidr) || 'Локальная сеть'}</span>
+														<span class="sub mono">{cidr}{#if isVirt} → {sp.virtualSubnet}{/if}</span>
+													</div>
+												{/each}
+											{:else if sp.virtualSubnet}
+												<div class="kl-subnet-item mapped">
+													<span>{conflictLocalBridge(sp.hubSubnets ?? [])}</span>
+													<span class="sub mono">→ {sp.virtualSubnet}</span>
+												</div>
+											{:else}
+												<span class="sub">Не открыты</span>
+											{/if}
+										</div>
+									</div>
+
+									<div class="kl-hub-head-actions">
+										<button type="button" class="kl-icon-btn kl-node-act" title="Живой лог" aria-label="Живой лог" onclick={() => (logOpen = true)}>
+											<Icon name="terminal" size={15} /><span class="kl-mob-btn-label">Логи</span>
+										</button>
+										<button type="button" class="kl-icon-btn kl-node-act" title="Изменить" aria-label="Настройки подключения" onclick={openEditSpoke}>
+											<Icon name="edit" size={15} /><span class="kl-mob-btn-label">Изменить</span>
+										</button>
+										<button type="button" class="kl-icon-btn" title="Синхронизировать с Хабом" aria-label="Синхронизировать с Хабом" disabled={busy || !sp.enabled} onclick={() => void handleSpokeCheckin()}>
+											<Icon name="refresh" size={15} />
+										</button>
+										<MoreMenu label="Ещё действия подключения">
+											{#snippet children(close)}
+												<button type="button" class="kl-more-menu-item is-danger" disabled={busy} onclick={() => { close(); void handleDisconnectSpoke(); }}>
+													Удалить подключение
+												</button>
+											{/snippet}
+										</MoreMenu>
+										<input
+											type="checkbox"
+											switch
+											class="kl-row-switch"
+											checked={sp.enabled}
+											disabled={busy}
+											title={sp.enabled ? 'Приостановить туннель (без удаления настроек)' : 'Включить туннель'}
+											aria-label="Переключить подключение к Хабу"
+											onchange={() => void handleToggleSpoke(!sp.enabled)}
+										/>
+									</div>
 								</div>
-							{/if}
+
+								{#if sp.pendingTransport}
+									<div class="px-4 py-2.5 border-t border-border bg-subpanel flex items-center gap-2 text-[12.5px]">
+										<span class="kl-badge kl-badge-warn">Смена транспорта</span>
+										<span>
+											Хаб готовит переход на <strong>{sp.pendingTransport.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</strong>
+											(<span class="tabular">:{sp.pendingTransport.listenPort}</span>) — узел переключится автоматически после применения на Хабе.
+										</span>
+									</div>
+								{/if}
+							</div>
 						</div>
 					{/if}
 				{/if}
@@ -1436,13 +1641,22 @@
 	</div>
 </ComponentGuard>
 
-<HubFormModal bind:open={hubModalOpen} mode={hubModalMode} initialTab={hubModalTab} addLinkOnOpen={hubModalAddLink} {status} {suggest} />
+<HubFormModal
+	bind:open={hubModalOpen}
+	mode={hubModalMode}
+	initialTab={hubModalTab}
+	addLinkOnOpen={hubModalAddLink}
+	editServiceIndex={hubModalEditServiceIdx}
+	{status}
+	{suggest}
+/>
 <SpokeFormModal bind:open={spokeModalOpen} mode={spokeModalMode} {status} />
 <HubNodeModal
 	bind:open={nodeModalOpen}
 	node={editingNode}
 	initialTab={nodeModalTab}
 	addOnOpen={nodeModalAddOnOpen}
+	editServiceIndex={nodeModalEditServiceIdx}
 	allowSpokeToSpoke={Boolean(status?.hub?.allowSpokeToSpoke)}
 	onCreated={handleNodeCreated}
 	onSaved={refreshSilent}
@@ -1499,10 +1713,6 @@
 		gap: 4px;
 		flex: none;
 	}
-	.kl-hub-flags b {
-		font-weight: 500;
-		color: var(--text);
-	}
 	.kl-hub-attention, .kl-hub-filters button {
 		font-size: var(--fs-sub);
 		font-weight: 550;
@@ -1539,6 +1749,9 @@
 		gap: 16px;
 		padding: 14px;
 		min-height: 76px;
+	}
+	.kl-spoke-manage-row {
+		grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.05fr) minmax(0, 1.45fr) 210px;
 	}
 	.kl-hub-manage-row .kl-hub-head-actions {
 		justify-content: flex-start;
@@ -2012,11 +2225,19 @@
 	.kl-hub-service:hover, .kl-hub-service:hover span {
 		color: var(--accent-nav);
 	}
+	.kl-links-controls {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex: 1;
+		min-width: min(100%, 260px);
+		flex-wrap: wrap;
+	}
 	.kl-hub-search {
 		position: relative;
 		flex: 1;
-		min-width: min(100%, 240px);
-		max-width: 460px;
+		min-width: min(100%, 220px);
+		max-width: 380px;
 	}
 	.kl-hub-search svg {
 		position: absolute;
@@ -2029,8 +2250,25 @@
 		padding-left: 40px;
 		width: 100%;
 	}
+	.kl-node-filter {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		min-width: 150px;
+		max-width: 240px;
+	}
+	.kl-node-filter svg {
+		position: absolute;
+		left: 11px;
+		color: var(--text-faint);
+		pointer-events: none;
+	}
+	.kl-node-filter select {
+		padding-left: 32px;
+		width: 100%;
+	}
 	.kl-hub-filters {
-		gap: 2px;
+		gap: 4px;
 	}
 	.kl-hub-filters button {
 		color: var(--text-muted);
@@ -2039,6 +2277,40 @@
 	.kl-hub-filters button:hover {
 		background: var(--accent-soft);
 		color: var(--accent-nav);
+	}
+	.kl-group-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		margin-inline-start: 4px;
+		border: 1px solid var(--border);
+	}
+	.kl-group-toggle[aria-pressed='true'] {
+		border-color: var(--accent-border);
+	}
+	.kl-catalog-sections {
+		display: flex;
+		flex-direction: column;
+		gap: 20px;
+	}
+	.kl-catalog-section {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.kl-catalog-section-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+	.kl-catalog-card-acts {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		flex: none;
 	}
 	.kl-hub-catalog {
 		display: grid;
@@ -2222,7 +2494,8 @@
 			margin-top: 2px;
 			border-top: 1px solid var(--border);
 		}
-		.kl-hub-manage .kl-hub-actions .kl-row-switch {
+		.kl-hub-manage .kl-hub-actions .kl-row-switch,
+		.kl-hub-manage-row .kl-row-switch {
 			display: none;
 		}
 		.kl-hub-manage .kl-node-act {
@@ -2340,7 +2613,7 @@
 			gap: 12px;
 			align-items: stretch;
 		}
-		.kl-hub-tools-right, .kl-hub-summary, .kl-hub-search {
+		.kl-hub-tools-right, .kl-hub-summary, .kl-hub-search, .kl-links-controls, .kl-node-filter {
 			width: 100%;
 			max-width: none;
 		}

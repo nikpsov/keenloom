@@ -23,6 +23,7 @@
 		mode = 'create',
 		initialTab = 'main',
 		addLinkOnOpen = false,
+		editServiceIndex = null,
 		status = null,
 		suggest = null
 	}: {
@@ -30,6 +31,7 @@
 		mode: 'create' | 'edit';
 		initialTab?: 'main' | 'net' | 'links';
 		addLinkOnOpen?: boolean;
+		editServiceIndex?: number | null;
 		status: HubStatusView | null;
 		suggest: HubSuggestView | null;
 	} = $props();
@@ -134,7 +136,10 @@
 			allowS2S = hub.allowSpokeToSpoke;
 			selectedSubnets = [...(hub.localSubnets ?? [])];
 			services = (hub.services ?? []).map((s) => ({ ...s }));
-			editingService = null;
+			editingService =
+				editServiceIndex !== null && editServiceIndex >= 0 && editServiceIndex < services.length
+					? services[editServiceIndex]
+					: null;
 			if (initialTab === 'links' && addLinkOnOpen) {
 				void tick().then(() => servicesEditor?.addService());
 			}
