@@ -41,6 +41,7 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 		}
 		m.ctrlSrv = srv
 	}
+	m.startHubUptimeLoopLocked()
 	m.mu.Unlock()
 
 	if hubCfg.AppliedRoutes == nil {

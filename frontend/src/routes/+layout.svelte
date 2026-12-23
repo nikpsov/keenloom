@@ -61,8 +61,12 @@
 		const host = (app.systemInfo?.hostname || app.auth.hostname || '').trim();
 		const customHost = !isDefaultHostname(host) ? host : '';
 
-		const loginLabel = fullModel || customHost;
-		const headerFull = fullModel || customHost;
+		const loginLabel = customHost
+			? (fullModel ? `${customHost} · ${fullModel}` : customHost)
+			: fullModel;
+		const headerFull = customHost
+			? (shortModel ? `${customHost} · ${shortModel}` : customHost)
+			: fullModel;
 		const headerShort = customHost || shortModel;
 		const titleSuffix = customHost
 			? (shortModel ? `${customHost} (${shortModel})` : customHost)

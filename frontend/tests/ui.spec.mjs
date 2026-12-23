@@ -97,35 +97,30 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 		});
 		test('Сервисы узла и адреса устройств', async ({ page }) => {
 			await page.goto('http://panel.test/hub');
-			await page.locator('.kl-acc-bar').first().click();
-			const menu = page.locator('summary[aria-label^="Дополнительные сервисы"]:visible');
-			await expect(menu.locator('svg')).toHaveCSS('width', '16px');
-			await menu.click();
-			for (const [name, url] of [['Панель', '10.0.0.2:2222'], ['Камера', '10.100.3.80:8080'], ['Датчик', '192.168.2.7:80']]) {
-				const link = page.getByRole('menuitem', { name: new RegExp(name) });
-				await expect(link).toHaveAttribute('href', 'http://' + url);
-				await expect(link).toBeInViewport();
+			await page.getByRole('tab', { name: 'Ссылки' }).click();
+			for (const [name, host] of [['Панель', '10.0.0.2:2222'], ['Камера', '10.100.3.80:8080'], ['Датчик', '192.168.2.7']]) {
+				const card = page.locator('article.kl-card', { hasText: name });
+				await expect(card).toContainText(host);
 			}
-			await expect(page.getByRole('menuitem', { name: /Архив/ })).toBeDisabled();
+			await expect(page.locator('article.kl-card', { hasText: 'Архив' })).toContainText('Нужна настройка');
 			await checkWidth(page);
-			await page.keyboard.press('Escape');
-			await expect(menu).toBeFocused();
-			await page.locator('summary[aria-label="Ещё действия для Офисный узел"]:visible').click();
-			await page.getByRole('menu').getByRole('button', { name: 'Изменить', exact: true }).click();
-			await page.locator('#hubNodeVS').fill('10.100.7.0/24');
-			await page.getByRole('tab', { name: 'Общее' }).press('ArrowRight');
-			await expect(page.getByRole('tab', { name: /Ссылки/ })).toBeFocused();
-			await expect(page.getByPlaceholder('Имя ссылки').filter({ visible: true })).toHaveCount(0);
-			await expect(page.getByText('http://10.100.7.80:8080')).toBeVisible();
-			await page.getByText('+ Добавить ссылку').click();
-			const field = page.getByPlaceholder('Имя ссылки').filter({ visible: true });
+			await page.getByRole('tab', { name: 'Управление' }).click();
+			await page.getByRole('button', { name: 'Изменить · Офисный узел' }).click();
+			const dialog = page.locator('dialog[open]');
+			await dialog.locator('#hubNodeVS').fill('10.100.7.0/24');
+			await dialog.getByRole('tab', { name: 'Общее' }).press('ArrowRight');
+			await expect(dialog.getByRole('tab', { name: /Ссылки/ })).toBeFocused();
+			await expect(dialog.getByPlaceholder('Имя ссылки').filter({ visible: true })).toHaveCount(0);
+			await expect(dialog.getByText('http://10.100.7.80:8080')).toBeVisible();
+			await dialog.getByText('+ Добавить ссылку').click();
+			const field = dialog.getByPlaceholder('Имя ссылки').filter({ visible: true });
 			await expect(field).toBeFocused();
-			await page.getByRole('tab', { name: 'Общее' }).click();
-			await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+			await dialog.getByRole('tab', { name: 'Общее' }).click();
+			await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
 			await expect(field).toBeFocused();
 			await checkWidth(page);
-			await page.getByRole('button', { name: 'Отмена' }).click();
-			await expect(page.locator('dialog[open]')).toHaveCount(0);
+			await dialog.getByRole('button', { name: 'Отмена' }).click();
+			await expect(dialog).toHaveCount(0);
 		});
 
 		test('Панель и настройки', async ({ page }) => {
@@ -135,7 +130,6 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 				['/vk-turn/accounts', 'Демонстрационный аккаунт']
 			]) {
 				await page.goto('http://panel.test' + path);
-				if (path === '/hub') await page.locator('.kl-acc-bar').first().click();
 				await expect(page.getByText(text).first()).toBeVisible();
 				await checkWidth(page);
 				if (path === '/vk-turn/clients' || path === '/vk-turn/servers') {

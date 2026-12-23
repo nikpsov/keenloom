@@ -24,9 +24,8 @@
 	let listEl = $state<HTMLDivElement | null>(null);
 
 	export async function addService() {
-		const next: NodeService = { name: '', port: 80, ip: '' };
-		services.push(next);
-		editing = next;
+		services = [...services, { name: '', port: 80, ip: '' }];
+		editing = services[services.length - 1];
 		await tick();
 		listEl?.querySelector<HTMLInputElement>(`[data-service="${services.length - 1}"] input`)?.focus();
 	}
@@ -83,7 +82,7 @@
 					</button>
 					<label class="kl-label flex flex-col gap-1.5 min-w-0">
 						Название ссылки
-						<input class="kl-input" required pattern=".*\S.*" placeholder="Камера" bind:value={service.name} />
+						<input class="kl-input" required pattern=".*\S.*" placeholder="Имя ссылки" bind:value={service.name} />
 					</label>
 				</div>
 				<div class="flex flex-wrap gap-2 mt-3">
@@ -106,7 +105,7 @@
 					</label>
 				</div>
 				<div class="flex justify-end mt-2.5">
-					<button type="button" class="kl-btn kl-btn-sm is-danger" onclick={() => void removeService(service)}>
+					<button type="button" class="kl-btn kl-btn-sm kl-btn-danger" onclick={() => void removeService(service)}>
 						Удалить ссылку
 					</button>
 				</div>

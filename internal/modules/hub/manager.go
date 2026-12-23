@@ -47,8 +47,9 @@ type Manager struct {
 	store    *Store
 	stateDir string
 
-	ctrlSrv     *controlServer
-	spokeCancel context.CancelFunc
+	ctrlSrv         *controlServer
+	hubUptimeCancel context.CancelFunc
+	spokeCancel     context.CancelFunc
 	// spokeMu serializes NDMS changes with shutdown and protects the recovery state.
 	spokeMu          sync.Mutex
 	spokeFirewall    *netctrl.HubFirewallRule
@@ -83,6 +84,40 @@ func NewManager(pctx components.PlatformContext, store *Store, stateDir string) 
 		rlog:     rlog,
 		nodeRT:   make(map[string]nodeRuntimeState),
 		uptime:   make(map[string]*nodeUptime),
+	}
+}
+
+func (m *Manager) startHubUptimeLoopLocked() {
+	if m.hubUptimeCancel != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.hubUptimeCancel = cancel
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				m.sampleHubUptime(now)
+			}
+		}
+	}()
+}
+
+func (m *Manager) sampleHubUptime(now time.Time) {
+	cfg := m.store.Get()
+	if cfg.Role != RoleHub || cfg.Hub == nil {
+		return
+	}
+	for _, n := range cfg.Hub.Nodes {
+		if !n.Enabled {
+			continue
+		}
+		online := isNodeMetaOnline(m.nodeWithRuntime(n))
+		m.recordUptime(n.ID, online, now)
 	}
 }
 
@@ -256,6 +291,10 @@ func (m *Manager) Stop(ctx context.Context) error {
 	}
 
 	m.mu.Lock()
+	if m.hubUptimeCancel != nil {
+		m.hubUptimeCancel()
+		m.hubUptimeCancel = nil
+	}
 	if m.spokeCancel != nil {
 		m.spokeCancel()
 		m.spokeCancel = nil
@@ -302,6 +341,7 @@ func (m *Manager) PurgeAll(ctx context.Context) {
 	}
 	m.rtMu.Lock()
 	clear(m.nodeRT)
+	clear(m.uptime)
 	m.rtMu.Unlock()
 	_ = m.store.Reset()
 }

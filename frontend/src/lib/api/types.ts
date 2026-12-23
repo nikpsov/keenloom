@@ -423,7 +423,6 @@ export interface HubWGASC {
 export interface HubNodeMeta {
 	model?: string;
 	displayModel?: string;
-	modelOverride?: string;
 	osVersion?: string;
 	keenloomVer?: string;
 	keenloomPort?: number;

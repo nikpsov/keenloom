@@ -21,6 +21,7 @@ type CreateHubRequest struct {
 	LocalSubnets       []string           `json:"localSubnets,omitempty"`
 	AutoApproveSubnets *bool              `json:"autoApproveSubnets,omitempty"`
 	AllowSpokeToSpoke  bool               `json:"allowSpokeToSpoke"`
+	ModelOverride      string             `json:"modelOverride,omitempty"`
 	WGListenPort       int                `json:"wgListenPort,omitempty"`
 	EnableASC          bool               `json:"enableAsc"`
 	WGASC              *ndms.WireGuardASC `json:"wgAsc,omitempty"`
@@ -101,6 +102,7 @@ func (m *Manager) CreateHub(ctx context.Context, req CreateHubRequest) error {
 			LocalSubnets:       normalizeCIDRList(req.LocalSubnets),
 			AutoApproveSubnets: autoApprove,
 			AllowSpokeToSpoke:  req.AllowSpokeToSpoke,
+			ModelOverride:      strings.TrimSpace(req.ModelOverride),
 			WG:                 wgCfg,
 			AppliedRoutes:      map[string][]string{},
 		},

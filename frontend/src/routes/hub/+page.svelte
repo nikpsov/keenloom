@@ -65,7 +65,7 @@
 
 	let nodeModalOpen = $state(false);
 	let editingNode = $state<HubNodeView | null>(null);
-	let editingHubLinks = $state<{ name: string; services: NodeService[]; tunnelIp: string } | null>(null);
+	let editingHubLinks = $state<{ name: string; services: NodeService[]; tunnelIp: string; approvedSubnets: string[] } | null>(null);
 	let nodeModalTab = $state<0 | 1>(0);
 	let nodeModalAddOnOpen = $state(false);
 
@@ -211,7 +211,8 @@
 			editingHubLinks = {
 				name: status.hub.name,
 				services: status.hub.services ?? [],
-				tunnelIp: stripMask(status.hub.hubSubnet)
+				tunnelIp: stripMask(status.hub.hubSubnet),
+				approvedSubnets: status.hub.localSubnets ?? []
 			};
 			nodeModalTab = 1;
 			nodeModalAddOnOpen = addLink;
@@ -469,9 +470,9 @@
 
 	const allServices = $derived(
 		catalogNodes.flatMap((node) =>
-			(node.services ?? []).map((service, index) => {
+			(node.services ?? []).map((service) => {
 				const link = serviceLink(node, service);
-				const key = JSON.stringify([node.id, index, service.name]);
+				const key = JSON.stringify([node.id, service.name, service.target ?? '', service.ip ?? '', service.port ?? 0]);
 				return { node, service, key, link, starred: favorites.includes(key) };
 			})
 		)
@@ -625,7 +626,7 @@
 				<button
 					type="button"
 					class="kl-icon-btn"
-					aria-label="Изменить узел {n.name}"
+					aria-label={isSpokeRole ? 'Настройки подключения к Хабу' : isHub ? 'Настройки Хаба' : `Изменить узел ${n.name}`}
 					onclick={() => (isSpokeRole ? openEditSpoke() : isHub ? openEditHub() : openEditNode(n))}
 				>
 					<Icon name="edit" />

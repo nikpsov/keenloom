@@ -63,6 +63,7 @@ func validateServices(services []NodeService) error {
 type AddNodeRequest struct {
 	Services          []NodeService `json:"services,omitempty"`
 	Name              string        `json:"name"`
+	ModelOverride     string        `json:"modelOverride,omitempty"`
 	Transport         string        `json:"transport,omitempty"`
 	Profile           string        `json:"profile,omitempty"`
 	AllowSpokeToSpoke bool          `json:"allowSpokeToSpoke"`
@@ -97,6 +98,7 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 		Services:          req.Services,
 		ID:                "n-" + randomHex(4),
 		Name:              name,
+		ModelOverride:     strings.TrimSpace(req.ModelOverride),
 		Enabled:           true,
 		Transport:         TransportNDMSWG,
 		TunnelIP:          tunIP,
@@ -238,6 +240,10 @@ func (m *Manager) DeleteNode(ctx context.Context, nodeID string) error {
 	if err := m.store.Save(cfg); err != nil {
 		return err
 	}
+	m.rtMu.Lock()
+	delete(m.nodeRT, nodeID)
+	delete(m.uptime, nodeID)
+	m.rtMu.Unlock()
 	if cfg.Hub.WG != nil && cfg.Hub.WG.NDMSIface != "" && removedPubKey != "" && m.pctx.OpkgTun != nil {
 		_ = m.pctx.OpkgTun.SyncWireGuardPeers(ctx, cfg.Hub.WG.NDMSIface, buildWGHubPeers(cfg.Hub), []string{removedPubKey})
 	}

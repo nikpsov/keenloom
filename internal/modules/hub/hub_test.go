@@ -689,3 +689,112 @@ func TestCustomServiceTarget(t *testing.T) {
 		t.Fatal("accepted multiline target")
 	}
 }
+
+func TestServiceIconsValidation(t *testing.T) {
+	list := []NodeService{
+		{Name: "Камера", Port: 80, Icon: "Камера"},
+		{Name: "Панель", Port: 8080, Icon: "Ссылка"},
+	}
+	if err := validateServices(list); err != nil {
+		t.Fatalf("valid icons rejected: %v", err)
+	}
+	if list[0].Icon != "Камера" || list[1].Icon != "" {
+		t.Fatalf("unexpected icon normalization: %+v", list)
+	}
+	if validateServices([]NodeService{{Name: "X", Port: 80, Icon: "UnknownIcon"}}) == nil {
+		t.Fatal("expected error for unknown icon")
+	}
+}
+
+func TestModelOverrideAndHubServices(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "hub.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(components.PlatformContext{}, store, t.TempDir())
+	t.Cleanup(func() { _ = m.Stop(context.Background()) })
+
+	if err := m.CreateHub(context.Background(), CreateHubRequest{
+		Name:          "Дом",
+		ExternalHost:  "hub.example",
+		ModelOverride: "  Keenetic Ultra (KN-1811)  ",
+	}); err != nil {
+		t.Fatalf("CreateHub: %v", err)
+	}
+	if got := store.Get().Hub.ModelOverride; got != "Keenetic Ultra (KN-1811)" {
+		t.Fatalf("CreateHub ModelOverride = %q", got)
+	}
+
+	node, _, err := m.AddNode(context.Background(), AddNodeRequest{
+		Name:          "Дача",
+		ModelOverride: "  Keenetic Hopper  ",
+		Profile:       ProfileBidirectional,
+	})
+	if err != nil {
+		t.Fatalf("AddNode: %v", err)
+	}
+	if node.ModelOverride != "Keenetic Hopper" {
+		t.Fatalf("AddNode ModelOverride = %q", node.ModelOverride)
+	}
+
+	adminNode, _, err := m.AddNode(context.Background(), AddNodeRequest{
+		Name:    "Только-админ",
+		Profile: ProfileAdminOnly,
+	})
+	if err != nil {
+		t.Fatalf("AddNode admin: %v", err)
+	}
+
+	hubServices := []NodeService{{Name: "NAS", Port: 5000, Icon: "Диск"}}
+	if err := m.UpdateHub(context.Background(), UpdateHubRequest{
+		Services:    hubServices,
+		HasServices: true,
+	}); err != nil {
+		t.Fatalf("UpdateHub services: %v", err)
+	}
+
+	respBi, code, err := m.handleCheckin(context.Background(), node.Token, CheckinRequest{
+		Model:             "KN-3810",
+		DisplayModel:      "Hopper",
+		VirtualSourceCIDR: "192.168.1.0/24",
+	})
+	if err != nil || code != 200 {
+		t.Fatalf("handleCheckin bidirectional: code=%d err=%v", code, err)
+	}
+	if len(respBi.HubServices) != 1 || respBi.HubServices[0].Name != "NAS" {
+		t.Fatalf("expected HubServices for bidirectional node, got %+v", respBi.HubServices)
+	}
+	if respBi.HubModelOverride != "Keenetic Ultra (KN-1811)" {
+		t.Fatalf("HubModelOverride = %q", respBi.HubModelOverride)
+	}
+
+	respAdmin, code, err := m.handleCheckin(context.Background(), adminNode.Token, CheckinRequest{})
+	if err != nil || code != 200 {
+		t.Fatalf("handleCheckin admin_only: code=%d err=%v", code, err)
+	}
+	if len(respAdmin.HubServices) != 0 {
+		t.Fatalf("admin_only node must not receive HubServices, got %+v", respAdmin.HubServices)
+	}
+}
+
+func TestUptimeRecordingAndCleanup(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "hub.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(components.PlatformContext{}, store, t.TempDir())
+	t.Cleanup(func() { _ = m.Stop(context.Background()) })
+
+	base := time.Unix(1700000000, 0).Truncate(time.Hour)
+	m.recordUptime("n1", true, base)
+	m.recordUptime("n1", true, base.Add(2*time.Minute))
+	m.recordUptime("n1", false, base.Add(4*time.Minute))
+
+	slice := m.minutesUpSlice("n1", base.Add(4*time.Minute))
+	if len(slice) != 24 || slice[23] == nil {
+		t.Fatalf("expected current hour uptime bucket, got %v", slice)
+	}
+	if *slice[23] != 58 {
+		t.Fatalf("expected 58 minutes up (2 min down), got %d", *slice[23])
+	}
+}

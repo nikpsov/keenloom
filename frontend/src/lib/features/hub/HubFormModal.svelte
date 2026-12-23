@@ -11,7 +11,7 @@
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { ASC_FIELD_ROWS, generateClientASC, isAscActive, toggleSubnet, validateASC } from './asc';
 	import HubServicesEditor from './HubServicesEditor.svelte';
-	import { ipv4 } from './services';
+	import { ipv4, serviceLink } from './services';
 
 	/**
 	 * Единая 2-табовая модалка создания (`mode='create'`) и редактирования (`mode='edit'`) Хаба.
@@ -165,6 +165,22 @@
 		e.preventDefault();
 		if (saving) return;
 
+		if (!name.trim()) {
+			tab = 'main';
+			app.notifyError('Укажите название хаба');
+			return;
+		}
+		if (!host.trim()) {
+			tab = 'main';
+			app.notifyError('Укажите внешний адрес роутера');
+			return;
+		}
+		if (!isEdit && !subnet.trim()) {
+			tab = 'net';
+			app.notifyError('Укажите подсеть туннеля');
+			return;
+		}
+
 		if (isEdit && enableAsc && draftAsc) {
 			const ascErr = validateASC(draftAsc);
 			if (ascErr) {
@@ -173,18 +189,31 @@
 			}
 		}
 
-		if (isEdit) {
-			const badService = services.find((s) => {
-				if (!s.name.trim()) return true;
-				if (s.target?.trim()) return false;
+		if (isEdit && hubPreviewNode) {
+			for (const s of services) {
+				if (!s.name.trim()) {
+					editingService = s;
+					tab = 'links';
+					app.notifyError('Укажите название ссылки');
+					return;
+				}
+				if (s.target?.trim()) {
+					const link = serviceLink(hubPreviewNode, { name: s.name, port: 0, target: s.target.trim() });
+					if (link.error) {
+						editingService = s;
+						tab = 'links';
+						app.notifyError(link.error);
+						return;
+					}
+					continue;
+				}
 				const ip = s.ip?.trim();
-				return (ip && ipv4(ip) === null) || !s.port || s.port < 1 || s.port > 65535;
-			});
-			if (badService) {
-				editingService = badService;
-				tab = 'links';
-				app.notifyError('Проверьте название, адрес и порт ссылки');
-				return;
+				if ((ip && ipv4(ip) === null) || !s.port || s.port < 1 || s.port > 65535) {
+					editingService = s;
+					tab = 'links';
+					app.notifyError('Проверьте адрес и порт ссылки');
+					return;
+				}
 			}
 		}
 
@@ -277,7 +306,7 @@
 		</div>
 	{/snippet}
 
-	<form class="kl-dialog-form" onsubmit={handleSubmit}>
+	<form class="kl-dialog-form" novalidate onsubmit={handleSubmit}>
 		<div class="kl-dialog-body">
 			{#if tab === 'main'}
 				<div id="hub-panel-main" role="tabpanel" class="flex flex-col gap-3.5">

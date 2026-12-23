@@ -554,7 +554,9 @@ func (m *Manager) handleGoodbye(_ context.Context, token string) (int, error) {
 		return http.StatusUnauthorized, errors.New("invalid node token")
 	}
 	n := cfg.Hub.Nodes[idx]
-	m.setNodeRuntime(n.ID, nodeRuntimeState{disconnectedAt: time.Now()})
+	now := time.Now()
+	m.setNodeRuntime(n.ID, nodeRuntimeState{disconnectedAt: now})
+	m.recordUptime(n.ID, false, now)
 	m.logf("узел %s (%s) отключился (goodbye)", n.Name, n.TunnelIP)
 	m.publish("hub.node.changed", map[string]any{"nodeId": n.ID})
 	return http.StatusOK, nil

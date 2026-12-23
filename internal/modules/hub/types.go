@@ -292,7 +292,6 @@ func DecodeInvite(raw string) (*InvitePayload, error) {
 type CheckinRequest struct {
 	Model               string            `json:"model,omitempty"`
 	DisplayModel        string            `json:"displayModel,omitempty"`
-	ModelOverride       string            `json:"modelOverride,omitempty"`
 	OSVersion           string            `json:"osVersion,omitempty"`
 	KeenloomVer         string            `json:"keenloomVer,omitempty"`
 	KeenloomPort        int               `json:"keenloomPort,omitempty"`

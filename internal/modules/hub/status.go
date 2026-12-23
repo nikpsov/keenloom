@@ -148,9 +148,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			if !n.Enabled {
 				nv.Online = false
 			}
-			now := time.Now()
-			m.recordUptime(n.ID, nv.Online, now)
-			nv.MinutesUp = m.minutesUpSlice(n.ID, now)
+			nv.MinutesUp = m.minutesUpSlice(n.ID, time.Now())
 			if h.WG != nil && h.WG.Pending != nil && n.SyncedTransportVer == h.WG.Pending.Version {
 				nv.TransportReady = true
 			}
