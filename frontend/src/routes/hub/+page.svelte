@@ -605,9 +605,10 @@
 	<div class="kl-hub-details">
 		{#if isCompact}
 			<div class="kl-hub-line kl-compact-head">
-				<span class="sub kl-compact-meta">
-					<span>{modelLabel || n.name}{#if !isHub} · {n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}{/if}</span>
-				</span>
+				<div class="kl-compact-meta">
+					{#if modelLabel}<span class="sub">{modelLabel}</span>{/if}
+					{#if vers}<span class="sub">{vers}</span>{/if}
+				</div>
 				{#if !isSpokeRole || isHub}
 					<button
 						type="button"
@@ -673,25 +674,23 @@
 			</p>
 		{/if}
 
-		{#if !isCompact}
-			<dl class="kl-hub-dl">
-				<div><dt>Подключение</dt><dd>{isHub ? (isSpokeRole ? 'Главный хаб' : 'Локальный узел') : n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}</dd></div>
-				{#if !isHub}
-					<div><dt>Доступ узла</dt><dd class="kl-dd-icon">{@render accessIcon(n.profile)}<span>{profileLabel(n.profile)}</span></dd></div>
-				{/if}
-				{#if !isHub && n.profile === 'bidirectional'}
-					<div>
-						<dt>Видеть другие узлы</dt>
-						<dd class="kl-dd-icon">
-							{#if s2sActive}<span class="kl-access-ico"><Icon name="network" size={14} /></span>{/if}
-							<span>{n.allowSpokeToSpoke ? 'вкл' : 'выкл'}</span>
-						</dd>
-					</div>
-				{/if}
-				{#if checkinAge}<div><dt>Последний обмен</dt><dd>{checkinAge}</dd></div>{/if}
-				{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
-			</dl>
-		{/if}
+		<dl class="kl-hub-dl">
+			<div><dt>Подключение</dt><dd>{isHub ? (isSpokeRole ? 'Главный хаб' : 'Локальный узел') : n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}</dd></div>
+			{#if !isHub}
+				<div><dt>Доступ узла</dt><dd class="kl-dd-icon">{@render accessIcon(n.profile)}<span>{profileLabel(n.profile)}</span></dd></div>
+			{/if}
+			{#if !isHub && n.profile === 'bidirectional'}
+				<div>
+					<dt>Видеть другие узлы</dt>
+					<dd class="kl-dd-icon">
+						{#if s2sActive}<span class="kl-access-ico"><Icon name="network" size={14} /></span>{/if}
+						<span>{n.allowSpokeToSpoke ? 'вкл' : 'выкл'}</span>
+					</dd>
+				</div>
+			{/if}
+			{#if checkinAge}<div><dt>Последний обмен</dt><dd>{checkinAge}</dd></div>{/if}
+			{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
+		</dl>
 
 		{#if !isHub && n.enabled}
 			{#key n.id}<Uptime values={n.minutesUp} detailed />{/key}
@@ -913,7 +912,7 @@
 				<div class="kl-hub-actions">
 					<button
 						type="button"
-						class="kl-icon-btn kl-act-btn"
+						class="kl-icon-btn kl-node-act"
 						title="Ссылка-приглашение"
 						aria-label="Ссылка подключения · {n.name}"
 						onclick={() => void openNodeInvite(n)}
@@ -922,7 +921,7 @@
 					</button>
 					<button
 						type="button"
-						class="kl-icon-btn kl-act-btn"
+						class="kl-icon-btn kl-node-act"
 						title="Изменить"
 						aria-label="Изменить · {n.name}"
 						onclick={() => openEditNode(n)}
@@ -1157,19 +1156,51 @@
 							{/if}
 
 							{#if tab === 2}
+								{@const hubModelLabel = hubAsNode ? detectedModel(hubAsNode) : ''}
+								{@const hubVers = hubAsNode ? formatVersions(hubAsNode) : ''}
+								{@const hubNets = hub.localSubnets ?? []}
 								<div class="kl-card kl-hub-card kl-hub-manage-card">
 									<div class="kl-hub-manage-row">
 										<div class="kl-hub-identity">
 											<span class="kl-card-icon up"><Icon name="hub" size={19} /></span>
 											<span class="kl-id-text">
 												<span class="kl-name-row"><b>{hub.name}</b><span class="kl-hub-badge">Хаб</span></span>
-												<span class="sub kl-hub-flags">
-													Домашняя сеть: <span class="mono">{hub.localSubnets?.length ? hub.localSubnets.join(', ') : 'не выбрана'}</span>
-													· Автоматически принимать сети от узлов: <b>{hub.autoApproveSubnets ? 'вкл' : 'выкл'}</b>
-													· Общение узлов между собой: <b>{hub.allowSpokeToSpoke ? 'вкл' : 'выкл'}</b>
+												{#if hubModelLabel}<span class="sub">{hubModelLabel}</span>{/if}
+												{#if hubVers}<span class="sub">{hubVers}</span>{/if}
+												<div class="kl-ip-copy"><CopyButton value={stripMask(hub.hubSubnet)} muted /></div>
+											</span>
+										</div>
+
+										<div class="kl-hub-condition">
+											<span class="kl-mob-field-label">Правила хаба</span>
+											<span class="kl-condition-vals">
+												<span class="sub kl-access-label">
+													<span>Автоприём сетей: <b>{hub.autoApproveSubnets ? 'вкл' : 'выкл'}</b></span>
+												</span>
+												<span class="sub kl-access-label">
+													{#if hub.allowSpokeToSpoke}<span class="kl-access-ico"><Icon name="network" size={14} /></span>{/if}
+													<span>Общение узлов: <b>{hub.allowSpokeToSpoke ? 'вкл' : 'выкл'}</b></span>
 												</span>
 											</span>
 										</div>
+
+										<div class="kl-hub-entry kl-hub-subnets">
+											<div class="kl-mob-nets-head">
+												<span class="kl-mob-field-label">Локальные сети</span>
+												<span class="sub">{hubNets.length}</span>
+											</div>
+											<div class="kl-subnet-list">
+												{#each hubNets as cidr}
+													<div class="kl-subnet-item">
+														<span>{localBridgeName(cidr) || 'Локальная сеть'}</span>
+														<span class="sub mono">{cidr}</span>
+													</div>
+												{:else}
+													<span class="sub">Не выбраны</span>
+												{/each}
+											</div>
+										</div>
+
 										<div class="kl-hub-head-actions">
 											<button type="button" class="kl-icon-btn" title="Логи Хаба" aria-label="Логи Хаба" onclick={() => (logOpen = true)}>
 												<Icon name="terminal" size={15} />
@@ -1463,12 +1494,19 @@
 		border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
 	}
 	.kl-hub-manage-row {
-		display: flex;
+		display: grid;
+		grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 1.95fr) 160px;
 		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
+		gap: 16px;
 		padding: 14px;
 		min-height: 76px;
+	}
+	.kl-hub-manage-row .kl-hub-head-actions {
+		justify-content: flex-start;
+	}
+	.kl-hub-manage-row .kl-access-label b {
+		font-weight: 500;
+		color: var(--text);
 	}
 	.kl-uptime-line {
 		padding: 0 14px 10px 14px;
@@ -1662,15 +1700,15 @@
 		opacity: 0.7;
 	}
 	.kl-compact-head {
-		margin-bottom: 8px;
-		padding-bottom: 8px;
-		border-bottom: 1px solid var(--border);
+		margin-bottom: 0;
+		padding-bottom: 10px;
+		align-items: flex-start;
 	}
 	.kl-compact-meta {
 		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 6px;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
 	}
 	.kl-hub-pending, .kl-hub-service small {
 		color: var(--warn);
@@ -1998,11 +2036,18 @@
 		.kl-hub-manage .kl-hub-record + .kl-hub-record {
 			border-top: 1px solid var(--border);
 		}
-		.kl-hub-manage .kl-hub-row {
+		.kl-hub-manage .kl-hub-row,
+		.kl-hub-manage-row {
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) auto;
 			gap: 10px 12px;
 			padding: 14px;
+		}
+		.kl-hub-manage-row .kl-hub-head-actions {
+			grid-column: 1 / -1;
+			justify-content: flex-end;
+			padding-top: 10px;
+			border-top: 1px solid var(--border);
 		}
 		.kl-hub-manage .kl-mob-switch {
 			display: inline-block;
@@ -2012,7 +2057,6 @@
 		}
 		.kl-hub-manage .kl-hub-condition {
 			grid-column: 1 / -1;
-			grid-row: 2;
 			flex-direction: row;
 			flex-wrap: wrap;
 			align-items: flex-start;
@@ -2046,7 +2090,6 @@
 		}
 		.kl-hub-manage .kl-hub-entry {
 			grid-column: 1 / -1;
-			grid-row: 3;
 			display: flex;
 			flex-direction: column;
 			gap: 8px;
@@ -2077,7 +2120,6 @@
 		}
 		.kl-hub-manage .kl-hub-traffic {
 			grid-column: 1 / -1;
-			grid-row: 4;
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
@@ -2090,7 +2132,6 @@
 		}
 		.kl-hub-manage .kl-hub-actions {
 			grid-column: 1 / -1;
-			grid-row: 5;
 			justify-self: stretch;
 			gap: 8px;
 			padding-top: 10px;
@@ -2100,19 +2141,24 @@
 		.kl-hub-manage .kl-hub-actions .kl-row-switch {
 			display: none;
 		}
-		.kl-hub-manage .kl-hub-actions .kl-act-btn {
+		.kl-hub-manage .kl-hub-actions .kl-node-act {
 			flex: 1;
 			width: auto;
 			height: 34px;
 			padding: 0 8px;
 			border: 1px solid var(--border);
-			background: var(--bg-subpanel);
+			background: var(--surface);
 			border-radius: var(--radius-md);
 			gap: 5px;
 			font-size: 13px;
 			font-weight: 500;
 			color: var(--text);
 			white-space: nowrap;
+		}
+		.kl-hub-manage .kl-hub-actions .kl-node-act:hover {
+			background: var(--bg-hover);
+			border-color: var(--accent-border);
+			color: var(--accent);
 		}
 		.kl-hub-manage .kl-hub-actions .kl-mob-btn-label {
 			display: inline;
@@ -2157,6 +2203,9 @@
 		.kl-hub-split .kl-hub-record.expanded {
 			border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 		}
+		.kl-hub-split .kl-hub-record.expanded .kl-hub-condition {
+			display: none;
+		}
 		.kl-hub-compact {
 			display: block;
 			border-top: 1px solid var(--border);
@@ -2165,6 +2214,9 @@
 		}
 		.kl-hub-compact .kl-hub-details {
 			padding: 14px 16px;
+		}
+		.kl-hub-compact .kl-hub-dl {
+			margin-top: 0;
 		}
 		.kl-hub-record.expanded .kl-uptime-line {
 			display: none;
@@ -2179,36 +2231,25 @@
 		.kl-hub-split .kl-hub-row {
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) auto;
-			gap: 5px 10px;
+			gap: 8px 10px;
 		}
 		.kl-hub-split .kl-hub-entry {
 			grid-column: 1;
 			grid-row: 2;
 			margin-left: 0;
+			width: 100%;
 		}
 		.kl-hub-split .kl-hub-arrow {
 			grid-column: 2;
 			grid-row: 2;
 			justify-self: end;
-			align-self: end;
+			align-self: center;
 		}
 		.kl-hub-links {
-			grid-template-columns: 1fr 1fr;
-		}
-		.kl-panel-tile {
-			height: auto;
-			padding: 6px 10px;
-		}
-		.kl-panel-txt {
-			flex-direction: column;
-			align-items: flex-start;
-			gap: 1px;
-		}
-		.kl-panel-k-desk {
-			display: none;
-		}
-		.kl-panel-k-mob {
-			display: block;
+			display: grid;
+			grid-template-columns: 1.35fr 0.85fr;
+			gap: 8px;
+			width: 100%;
 		}
 	}
 
@@ -2225,19 +2266,9 @@
 			flex: 1;
 			justify-content: center;
 		}
-		.kl-hub-manage-row {
-			flex-wrap: wrap;
-			padding: 12px 10px;
-		}
-		.kl-hub-manage-row .kl-hub-head-actions {
-			width: 100%;
-			justify-content: flex-end;
-			padding-top: 6px;
-			border-top: 1px solid var(--border);
-		}
 		.kl-hub-row, .kl-hub-split .kl-hub-row {
 			padding: 12px 10px;
-			gap: 6px;
+			gap: 8px 6px;
 		}
 		.kl-hub-identity {
 			gap: 8px;
@@ -2251,11 +2282,7 @@
 			font-size: 12px;
 		}
 		.kl-hub-links {
-			gap: 8px;
-		}
-		.kl-hub-split .kl-hub-entry {
-			grid-column: 1 / 3;
-			padding-right: 34px;
+			gap: 6px;
 		}
 	}
 </style>
