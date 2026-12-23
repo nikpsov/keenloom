@@ -124,6 +124,7 @@ type UpdateHubRequest struct {
 	HasServices        bool               `json:"hasServices,omitempty"`
 	AutoApproveSubnets *bool              `json:"autoApproveSubnets,omitempty"`
 	AllowSpokeToSpoke  *bool              `json:"allowSpokeToSpoke,omitempty"`
+	ModelOverride      *string            `json:"modelOverride,omitempty"`
 	WGListenPort       *int               `json:"wgListenPort,omitempty"`
 	EnableASC          *bool              `json:"enableAsc,omitempty"`
 	WGASC              *ndms.WireGuardASC `json:"wgAsc,omitempty"`
@@ -156,6 +157,9 @@ func (m *Manager) UpdateHub(ctx context.Context, req UpdateHubRequest) error {
 	}
 	if req.AllowSpokeToSpoke != nil {
 		cfg.Hub.AllowSpokeToSpoke = *req.AllowSpokeToSpoke
+	}
+	if req.ModelOverride != nil {
+		cfg.Hub.ModelOverride = strings.TrimSpace(*req.ModelOverride)
 	}
 	if cfg.Hub.WG != nil {
 		targetPort := cfg.Hub.WG.ListenPort

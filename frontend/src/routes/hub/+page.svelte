@@ -368,9 +368,17 @@
 				tunnelIp: stripMask(h.hubSubnet),
 				profile: 'bidirectional',
 				allowSpokeToSpoke: h.allowSpokeToSpoke,
+				modelOverride: h.modelOverride,
 				approvedSubnets: h.localSubnets ?? [],
 				subnetNames: names,
-				services: h.services ?? []
+				services: h.services ?? [],
+				meta: {
+					model: app.systemInfo?.router?.model,
+					displayModel: app.systemInfo?.router?.displayModel,
+					osVersion: app.systemInfo?.router?.release,
+					keenloomVer: app.systemInfo?.version,
+					remoteAdmin: true
+				}
 			};
 		}
 		if (status?.role === 'spoke' && status.spoke) {
@@ -556,22 +564,32 @@
 	{#if n.enabled && n.online && n.meta?.remoteAdmin !== false}
 		<div class="kl-hub-links">
 			<a
-				class="kl-hub-link no-underline"
+				class="kl-panel-tile no-underline"
 				href="http://{stripMask(n.tunnelIp)}:{n.meta?.keenloomPort || 7780}"
 				target="_blank"
 				rel="noopener noreferrer"
 				title="Открыть keenloom на {n.name}"
 			>
-				[KL] {n.meta?.keenloomVer || '—'} <Icon name="external" size={12} />
+				<span class="kl-panel-txt">
+					<span class="kl-panel-k-desk">KL</span>
+					<span class="kl-panel-k-mob">Keenloom</span>
+					<span class="kl-panel-v">{n.meta?.keenloomVer || '—'}</span>
+				</span>
+				<Icon name="external" size={12} />
 			</a>
 			<a
-				class="kl-hub-link no-underline"
+				class="kl-panel-tile no-underline"
 				href="http://{stripMask(n.tunnelIp)}:{n.meta?.ndmsHttpPort || 80}"
 				target="_blank"
 				rel="noopener noreferrer"
 				title="Открыть Keenetic на {n.name}"
 			>
-				[OS] {formatOSVersion(n.meta?.osVersion)} <Icon name="external" size={12} />
+				<span class="kl-panel-txt">
+					<span class="kl-panel-k-desk">OS</span>
+					<span class="kl-panel-k-mob">Keenetic</span>
+					<span class="kl-panel-v">{formatOSVersion(n.meta?.osVersion)}</span>
+				</span>
+				<Icon name="external" size={12} />
 			</a>
 		</div>
 	{:else}
@@ -1319,7 +1337,15 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && mobileDetailOpen) mobileDetailOpen = false; }} />
 
-<HubFormModal bind:open={hubModalOpen} mode={hubModalMode} {status} {suggest} />
+<HubFormModal
+	bind:open={hubModalOpen}
+	mode={hubModalMode}
+	{status}
+	{suggest}
+	onOpenLinks={() => {
+		if (hubAsNode) openEditNode(hubAsNode, 1);
+	}}
+/>
 <SpokeFormModal bind:open={spokeModalOpen} mode={spokeModalMode} {status} />
 <HubNodeModal
 	bind:open={nodeModalOpen}
@@ -1598,14 +1624,56 @@
 		display: grid;
 		grid-template-columns: 1.35fr 0.85fr;
 		align-items: center;
-		gap: 10px;
+		gap: 8px;
 	}
-	.kl-hub-links .kl-hub-link {
+	.kl-panel-tile {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		min-width: 0;
+		height: 32px;
+		padding: 0 9px;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--border-strong);
+		background: var(--bg-subpanel);
+		color: var(--text-faint);
+		transition: background 0.14s, border-color 0.14s, color 0.14s;
+	}
+	.kl-panel-tile:hover {
+		background: var(--bg-hover);
+		border-color: var(--accent-border);
+		color: var(--accent);
+	}
+	.kl-panel-txt {
+		display: flex;
+		align-items: baseline;
+		gap: 5px;
+		min-width: 0;
+	}
+	.kl-panel-k-desk {
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.03em;
+		color: var(--text-faint);
+		flex-shrink: 0;
+	}
+	.kl-panel-k-mob {
+		display: none;
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--text-faint);
+		line-height: 1.2;
+	}
+	.kl-panel-v {
+		font-size: 12.5px;
+		font-weight: 600;
+		color: var(--accent);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		min-width: 0;
-		padding-block: 2px;
 	}
 	.kl-hub-versions {
 		display: block;
@@ -1626,14 +1694,14 @@
 	}
 	.kl-split-head, .kl-hub-split .kl-hub-row {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 155px 240px 32px;
+		grid-template-columns: minmax(0, 1fr) 150px 260px 32px;
 		align-items: center;
 		gap: 16px;
 	}
 	.kl-split-panels {
 		display: grid;
 		grid-template-columns: 1.35fr 0.85fr;
-		gap: 10px;
+		gap: 8px;
 	}
 	.kl-hub-split .kl-hub-condition {
 		min-width: 0;
@@ -1643,7 +1711,7 @@
 	}
 	.kl-hub-split .kl-hub-entry {
 		flex: none;
-		width: 240px;
+		width: 260px;
 	}
 	.kl-manage-head, .kl-hub-manage .kl-hub-row {
 		display: grid;
@@ -1980,6 +2048,24 @@
 			grid-row: 2;
 			justify-self: end;
 			align-self: end;
+		}
+		.kl-hub-links {
+			grid-template-columns: 1fr 1fr;
+		}
+		.kl-panel-tile {
+			height: auto;
+			padding: 6px 10px;
+		}
+		.kl-panel-txt {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 1px;
+		}
+		.kl-panel-k-desk {
+			display: none;
+		}
+		.kl-panel-k-mob {
+			display: block;
 		}
 	}
 

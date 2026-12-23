@@ -480,6 +480,9 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 				rp.KeenloomPort = otherRT.Meta.KeenloomPort
 				rp.NDMSHTTPPort = otherRT.Meta.NDMSHTTPPort
 			}
+			if other.ModelOverride != "" {
+				rp.DisplayModel = other.ModelOverride
+			}
 			remotePeers = append(remotePeers, rp)
 		}
 	}
@@ -489,6 +492,9 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 		hubModel = info.Model
 		hubDisplayModel = info.DisplayModel
 		hubOS = info.Release
+	}
+	if cfg.Hub.ModelOverride != "" {
+		hubDisplayModel = cfg.Hub.ModelOverride
 	}
 	var hubKLPort, hubNDMSPort int
 	if m.pctx.Settings != nil {

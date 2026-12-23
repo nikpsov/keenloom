@@ -29,6 +29,7 @@ type HubPublicView struct {
 	Services           []NodeService      `json:"services,omitempty"`
 	AutoApproveSubnets bool               `json:"autoApproveSubnets"`
 	AllowSpokeToSpoke  bool               `json:"allowSpokeToSpoke"`
+	ModelOverride      string             `json:"modelOverride,omitempty"`
 	WGEnabled          bool               `json:"wgEnabled"`
 	WGIface            string             `json:"wgIface,omitempty"`
 	WGListenPort       int                `json:"wgListenPort,omitempty"`
@@ -163,6 +164,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			Services:           h.Services,
 			AutoApproveSubnets: h.AutoApproveSubnets,
 			AllowSpokeToSpoke:  h.AllowSpokeToSpoke,
+			ModelOverride:      h.ModelOverride,
 			Nodes:              nodes,
 		}
 		if h.WG != nil {

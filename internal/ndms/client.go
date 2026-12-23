@@ -107,6 +107,14 @@ func (c *Client) DetectRouter(ctx context.Context) RouterInfo {
 		if verResp.Arch != "" {
 			info.Arch = verResp.Arch
 		}
+		var sysResp struct {
+			Description string `json:"description"`
+		}
+		if err := c.Get(ctx, "/show/system", &sysResp); err == nil {
+			if desc := strings.TrimSpace(sysResp.Description); desc != "" {
+				info.DisplayModel = desc
+			}
+		}
 		fillVersionFlags(&info)
 		info.TransportMode = c.TransportMode()
 	} else {

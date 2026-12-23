@@ -50,6 +50,7 @@ type HubConfig struct {
 	LocalSubnets       []string            `json:"localSubnets,omitempty"`
 	AutoApproveSubnets bool                `json:"autoApproveSubnets"`
 	AllowSpokeToSpoke  bool                `json:"allowSpokeToSpoke"`
+	ModelOverride      string              `json:"modelOverride,omitempty"`
 	WG                 *HubWGConfig        `json:"wg,omitempty"`
 	Services           []NodeService       `json:"services,omitempty"`
 	Nodes              []HubNode           `json:"nodes,omitempty"`

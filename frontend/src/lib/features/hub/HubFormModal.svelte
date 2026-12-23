@@ -20,20 +20,24 @@
 		open = $bindable(false),
 		mode = 'create',
 		status = null,
-		suggest = null
+		suggest = null,
+		onOpenLinks
 	}: {
 		open: boolean;
 		mode: 'create' | 'edit';
 		status: HubStatusView | null;
 		suggest: HubSuggestView | null;
+		onOpenLinks?: () => void;
 	} = $props();
 
 	const isEdit = $derived(mode === 'edit');
 	const hub = $derived<HubPublicView | undefined>(status?.hub);
 	const hostInfo = $derived(hubStore.hostInfo);
+	const detectedHubModel = $derived(app.systemInfo?.router?.displayModel || app.systemInfo?.router?.model || '');
 
 	let tab = $state<'main' | 'net'>('main');
 	let name = $state('server-hub');
+	let modelOverride = $state('');
 	let host = $state('');
 	let subnet = $state('10.100.0.1/24');
 	let wgPort = $state(51820);
@@ -96,6 +100,7 @@
 
 		if (isEdit && hub) {
 			name = hub.name;
+			modelOverride = hub.modelOverride ?? '';
 			host = hub.externalHost;
 			subnet = hub.hubSubnet;
 			wgPort = hub.wgListenPort || 51820;
@@ -106,6 +111,7 @@
 			selectedSubnets = [...(hub.localSubnets ?? [])];
 		} else {
 			name = 'server-hub';
+			modelOverride = '';
 			host = suggest?.externalHost || '';
 			subnet = suggest?.hubSubnet || '10.100.0.1/24';
 			wgPort = suggest?.wgPort || 51820;
@@ -163,6 +169,7 @@
 			if (isEdit) {
 				const next = await api.hubUpdate({
 					name: name.trim(),
+					modelOverride: modelOverride.trim(),
 					externalHost: host.trim(),
 					localSubnets: selectedSubnets,
 					hasLocalSubnets: true,
@@ -183,6 +190,7 @@
 			} else {
 				const next = await api.hubCreate({
 					name: name.trim(),
+					...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
 					externalHost: host.trim(),
 					hubSubnet: subnet.trim(),
 					controlPort: Number(ctrlPort),
@@ -214,6 +222,11 @@
 			<button type="button" role="tab" class="kl-tab" aria-selected={tab === 'net'} aria-controls="hub-panel-net" onclick={() => (tab = 'net')}>
 				Сеть и порты
 			</button>
+			{#if isEdit && onOpenLinks}
+				<button type="button" role="tab" class="kl-tab" aria-selected={false} onclick={() => { open = false; onOpenLinks(); }}>
+					Ссылки <span class="kl-tab-count">{hub?.services?.length ?? 0}</span>
+				</button>
+			{/if}
 		</div>
 	{/snippet}
 
@@ -230,6 +243,13 @@
 					<FormSection title="Общее и доступ">
 						<FormField for="hubFormName" label="Название хаба">
 							<input id="hubFormName" class="kl-input" type="text" bind:value={name} required />
+						</FormField>
+						<FormField
+							for="hubFormModel"
+							label="Модель роутера"
+							hint="Оставьте поле пустым для автоматического определения модели."
+						>
+							<input id="hubFormModel" class="kl-input" type="text" placeholder={detectedHubModel || 'Автоматически'} bind:value={modelOverride} />
 						</FormField>
 						<FormField
 							for="hubFormHost"

@@ -502,6 +502,7 @@ export interface HubPublicView {
 	localSubnets: string[];
 	autoApproveSubnets: boolean;
 	allowSpokeToSpoke: boolean;
+	modelOverride?: string;
 	wgEnabled: boolean;
 	wgIface?: string;
 	wgListenPort?: number;
