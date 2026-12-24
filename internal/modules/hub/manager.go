@@ -41,6 +41,11 @@ type nodeUptime struct {
 	buckets    [24]uptimeSlot
 }
 
+type peerUptimeSnap struct {
+	minutesUp   []*int
+	observedMin []*int
+}
+
 type Manager struct {
 	mu       sync.Mutex
 	pctx     components.PlatformContext
@@ -61,9 +66,10 @@ type Manager struct {
 	lastSpokeCheckin time.Time
 	lastSpokeErr     string
 
-	rtMu   sync.RWMutex
-	nodeRT map[string]nodeRuntimeState
-	uptime map[string]*nodeUptime
+	rtMu       sync.RWMutex
+	nodeRT     map[string]nodeRuntimeState
+	uptime     map[string]*nodeUptime
+	peerUptime map[string]peerUptimeSnap
 
 	peerStatus       statuscache.Cache[[]ndms.WireGuardPeerStats]
 	cachedLANSubnets []ndms.IfaceSubnet
@@ -364,6 +370,7 @@ func (m *Manager) PurgeAll(ctx context.Context) {
 	m.rtMu.Lock()
 	clear(m.nodeRT)
 	clear(m.uptime)
+	clear(m.peerUptime)
 	m.rtMu.Unlock()
 	_ = m.store.Reset()
 }

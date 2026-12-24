@@ -150,10 +150,13 @@ func equalRemotePeers(a, b []RemotePeerInfo) bool {
 	}
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].Name != b[i].Name || a[i].TunnelIP != b[i].TunnelIP ||
-			a[i].Online != b[i].Online || a[i].Model != b[i].Model || a[i].OSVersion != b[i].OSVersion ||
-			a[i].RemoteAdmin != b[i].RemoteAdmin ||
+			a[i].Online != b[i].Online || a[i].Model != b[i].Model || a[i].DisplayModel != b[i].DisplayModel ||
+			a[i].ModelOverride != b[i].ModelOverride || a[i].OSVersion != b[i].OSVersion ||
+			a[i].KeenloomVer != b[i].KeenloomVer || a[i].RemoteAdmin != b[i].RemoteAdmin ||
 			a[i].KeenloomPort != b[i].KeenloomPort || a[i].NDMSHTTPPort != b[i].NDMSHTTPPort ||
 			a[i].VirtualSubnet != b[i].VirtualSubnet || a[i].VirtualSourceBridge != b[i].VirtualSourceBridge ||
+			a[i].VirtualSourceCIDR != b[i].VirtualSourceCIDR ||
+			!slices.Equal(a[i].Services, b[i].Services) ||
 			!equalStringSlices(a[i].Subnets, b[i].Subnets) || !equalStringMap(a[i].SubnetNames, b[i].SubnetNames) {
 			return false
 		}

@@ -969,14 +969,24 @@
 							{@const srcCidr = resolvedVirtualSourceCidr(n)}
 							<div class="kl-subnet-item mapped">
 								<span>{srcCidr ? subnetTitle(n, srcCidr) : n.virtualSourceBridge || 'Лок. сеть'}</span>
-								<span class="sub mono">{srcCidr ? `${srcCidr} → ${n.virtualSubnet}` : `→ ${n.virtualSubnet}`}</span>
+								<div class="kl-subnet-cidr">
+									{#if srcCidr}<span class="sub">{srcCidr} →</span>{/if}
+									<CopyButton value={n.virtualSubnet} />
+								</div>
 							</div>
 						{/if}
 						{#each manageNets as cidr}
 							{@const isMapped = virtualSource(n) === cidr && n.virtualSubnet}
 							<div class="kl-subnet-item" class:mapped={Boolean(isMapped)}>
 								<span>{subnetTitle(n, cidr)}</span>
-								<span class="sub mono">{cidr}{#if isMapped} → {n.virtualSubnet}{/if}</span>
+								<div class="kl-subnet-cidr">
+									{#if isMapped && n.virtualSubnet}
+										<span class="sub">{cidr} →</span>
+										<CopyButton value={n.virtualSubnet} />
+									{:else}
+										<CopyButton value={cidr} muted />
+									{/if}
+								</div>
 							</div>
 						{:else}
 							{#if !standaloneVirt}
@@ -1391,7 +1401,7 @@
 												{#each hubNets as cidr}
 													<div class="kl-subnet-item">
 														<span>{localBridgeName(cidr) || 'Локальная сеть'}</span>
-														<span class="sub mono">{cidr}</span>
+														<div class="kl-subnet-cidr"><CopyButton value={cidr} muted /></div>
 													</div>
 												{:else}
 													<span class="sub">Не выбраны</span>
@@ -1591,14 +1601,24 @@
 											{#if spHasStandaloneVirt && sp.virtualSubnet}
 												<div class="kl-subnet-item mapped">
 													<span>{spConflictSub?.description?.trim() || spConflictSub?.name || 'Локальная сеть'}</span>
-													<span class="sub mono">{spConflictSub ? `${spConflictSub.cidr} → ${sp.virtualSubnet}` : `→ ${sp.virtualSubnet}`}</span>
+													<div class="kl-subnet-cidr">
+														{#if spConflictSub}<span class="sub">{spConflictSub.cidr} →</span>{/if}
+														<CopyButton value={sp.virtualSubnet} />
+													</div>
 												</div>
 											{/if}
 											{#each spLocalNets as cidr}
 												{@const isVirt = Boolean(sp.virtualSubnet) && spConflictSub?.cidr === cidr}
 												<div class="kl-subnet-item" class:mapped={isVirt}>
 													<span>{localBridgeName(cidr) || 'Локальная сеть'}</span>
-													<span class="sub mono">{cidr}{#if isVirt} → {sp.virtualSubnet}{/if}</span>
+													<div class="kl-subnet-cidr">
+														{#if isVirt && sp.virtualSubnet}
+															<span class="sub">{cidr} →</span>
+															<CopyButton value={sp.virtualSubnet} />
+														{:else}
+															<CopyButton value={cidr} muted />
+														{/if}
+													</div>
 												</div>
 											{/each}
 											{#if spNetCount === 0}
@@ -2149,10 +2169,18 @@
 	.kl-subnet-item {
 		display: flex;
 		flex-direction: column;
-		gap: 1px;
+		gap: 2px;
 	}
 	.kl-subnet-item > span:first-child {
 		color: var(--text);
+	}
+	.kl-subnet-cidr {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px;
+		font-size: var(--fs-sub);
+		line-height: 1.3;
 	}
 	.kl-hub-details {
 		padding: 20px;

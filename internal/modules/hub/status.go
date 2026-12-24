@@ -213,6 +213,19 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 		if effHost != "" && sp.Port > 0 {
 			effEndpoint = fmt.Sprintf("%s:%d", effHost, sp.Port)
 		}
+		remotePeers := make([]RemotePeerInfo, len(sp.RemotePeers))
+		m.rtMu.RLock()
+		for i, rp := range sp.RemotePeers {
+			rp.MinutesUp = nil
+			rp.ObservedMin = nil
+			if pu, ok := m.peerUptime[rp.ID]; ok {
+				rp.MinutesUp = pu.minutesUp
+				rp.ObservedMin = pu.observedMin
+			}
+			remotePeers[i] = rp
+		}
+		m.rtMu.RUnlock()
+
 		view.Spoke = &SpokePublicView{
 			Enabled:           enabled,
 			HubName:           sp.HubName,
@@ -242,7 +255,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 			HubSubnetNames:    sp.HubSubnetNames,
 			HubVirtualSubnet:  sp.HubVirtualSubnet,
 			RemoteNodeSubnets: sp.RemoteNodeSubnets,
-			RemotePeers:       sp.RemotePeers,
+			RemotePeers:       remotePeers,
 			VirtualSubnet:     sp.VirtualSubnet,
 			NDMSIface:         sp.NDMSIface,
 			ASC:               sp.ASC,

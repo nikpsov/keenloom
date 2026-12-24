@@ -55,7 +55,7 @@
 		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
 		event.preventDefault();
 		tab = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - tab;
-		form.querySelector<HTMLButtonElement>(`#node-tab-${tab}`)?.focus();
+		document.getElementById(`node-tab-${tab}`)?.focus();
 	}
 
 	let wasOpen = false;
@@ -164,27 +164,29 @@
 	subtitle={node?.name ?? ''}
 	width="540px"
 >
+	{#snippet subheader()}
+		<div class="kl-tablist px-5 !mb-0" role="tablist" aria-label="Настройки узла">
+			{#each ['Общее', 'Ссылки'] as label, i}
+				<button
+					type="button"
+					class="kl-tab"
+					role="tab"
+					id="node-tab-{i}"
+					aria-selected={tab === i}
+					aria-controls="node-panel-{i}"
+					tabindex={tab === i ? 0 : -1}
+					onclick={() => (tab = i)}
+					onkeydown={switchTab}
+				>
+					{label}
+					{#if i === 1 && services.length}<span class="kl-tab-count tabular">{services.length}</span>{/if}
+				</button>
+			{/each}
+		</div>
+	{/snippet}
+
 	<form bind:this={form} novalidate class="kl-dialog-form" onsubmit={handleSubmit}>
 		<div class="kl-dialog-body">
-			<div class="kl-tablist shrink-0 mb-0" role="tablist" aria-label="Настройки узла">
-				{#each ['Общее', 'Ссылки'] as label, i}
-					<button
-						type="button"
-						class="kl-tab"
-						role="tab"
-						id="node-tab-{i}"
-						aria-selected={tab === i}
-						aria-controls="node-panel-{i}"
-						tabindex={tab === i ? 0 : -1}
-						onclick={() => (tab = i)}
-						onkeydown={switchTab}
-					>
-						{label}
-						{#if i === 1 && services.length}<span class="kl-tab-count tabular">{services.length}</span>{/if}
-					</button>
-				{/each}
-			</div>
-
 			<div role="tabpanel" id="node-panel-0" aria-labelledby="node-tab-0" hidden={tab !== 0}>
 					<div class="flex flex-col gap-4">
 						<label class="flex flex-col gap-1.5 kl-label">

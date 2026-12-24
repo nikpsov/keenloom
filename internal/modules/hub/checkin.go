@@ -280,11 +280,24 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 		sp.HubSubnetNames = resp.HubSubnetNames
 		metaChanged = true
 	}
-	if !equalRemotePeers(sp.RemotePeers, resp.RemotePeers) {
+	// Телеметрию доступности соседей храним только в RAM, чтобы не писать config.json на flash каждую минуту.
+	peerUp := make(map[string]peerUptimeSnap, len(resp.RemotePeers))
+	storedPeers := make([]RemotePeerInfo, len(resp.RemotePeers))
+	for i, rp := range resp.RemotePeers {
+		peerUp[rp.ID] = peerUptimeSnap{minutesUp: rp.MinutesUp, observedMin: rp.ObservedMin}
+		rp.MinutesUp = nil
+		rp.ObservedMin = nil
+		storedPeers[i] = rp
+	}
+	m.rtMu.Lock()
+	m.peerUptime = peerUp
+	m.rtMu.Unlock()
+
+	if !equalRemotePeers(sp.RemotePeers, storedPeers) {
 		prevPeerCount := len(sp.RemotePeers)
-		sp.RemotePeers = resp.RemotePeers
+		sp.RemotePeers = storedPeers
 		metaChanged = true
-		if len(resp.RemotePeers) != prevPeerCount {
+		if len(storedPeers) != prevPeerCount {
 			routesChanged = true
 		}
 	}
