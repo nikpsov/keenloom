@@ -424,7 +424,7 @@ func renderHubNATRules(b *bytes.Buffer, hr HubFirewallRule) {
 		}
 		for _, rem := range hr.RemoteSubnets {
 			remNet, _ := normalizeSubnet(rem)
-			if remNet == "" {
+			if remNet == "" || remNet == locNet {
 				continue
 			}
 			fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -s %s -d %s -o %s -m comment --comment %s -j RETURN\n", locNet, remNet, hr.KernelIface, tag)

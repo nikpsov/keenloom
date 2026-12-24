@@ -88,6 +88,7 @@ func TestRenderNetfilterHookHubNetmap(t *testing.T) {
 		Role:              "spoke",
 		HubSubnet:         "10.188.0.1/32",
 		LocalSubnets:      []string{"192.168.1.0/24"},
+		RemoteSubnets:     []string{"192.168.1.0/24", "10.188.1.0/24"},
 		AllowHubToSpoke:   true,
 		NetmapRealCIDR:    "192.168.1.0/24",
 		NetmapVirtualCIDR: "192.168.109.0/24",
@@ -112,5 +113,8 @@ func TestRenderNetfilterHookHubNetmap(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("missing expected NETMAP rule:\n%s", want)
 		}
+	}
+	if strings.Contains(script, "-s 192.168.1.0/24 -d 192.168.1.0/24") {
+		t.Errorf("unexpected self-loop NAT RETURN rule in script:\n%s", script)
 	}
 }

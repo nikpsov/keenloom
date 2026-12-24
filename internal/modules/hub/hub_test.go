@@ -806,3 +806,53 @@ func TestUptimeRecordingAndCleanup(t *testing.T) {
 		t.Fatalf("expected preserved lastCheckin and set disconnectedAt, got %+v", rt.Meta)
 	}
 }
+
+func TestBuildHubFirewallRuleMasqueradeMultiSegment(t *testing.T) {
+	h := &HubConfig{
+		HubSubnet:    "10.100.0.1/24",
+		LocalSubnets: []string{"192.168.1.0/24"},
+		Nodes: []HubNode{
+			{
+				ID:              "n-conflict-multi",
+				Enabled:         true,
+				Transport:       TransportNDMSWG,
+				Profile:         ProfileBidirectional,
+				ApprovedSubnets: []string{"192.168.10.0/24"},
+				VirtualSubnet:   "10.100.6.0/24",
+			},
+			{
+				ID:              "n-direct",
+				Enabled:         true,
+				Transport:       TransportNDMSWG,
+				Profile:         ProfileBidirectional,
+				ApprovedSubnets: []string{"192.168.20.0/24"},
+			},
+			{
+				ID:              "n-oneway",
+				Enabled:         true,
+				Transport:       TransportNDMSWG,
+				Profile:         ProfileHubToSpoke,
+				ApprovedSubnets: []string{"192.168.30.0/24"},
+			},
+		},
+	}
+
+	rule := buildHubFirewallRule(h, "wg", "nwg5", 51820, nil, 0, TransportNDMSWG)
+
+	wantMasq := map[string]bool{
+		"192.168.10.0/24": true,
+		"10.100.6.0/24":   true,
+		"192.168.30.0/24": true,
+	}
+	if len(rule.MasqueradeToCIDRs) != len(wantMasq) {
+		t.Fatalf("MasqueradeToCIDRs = %v, want 3 entries", rule.MasqueradeToCIDRs)
+	}
+	for _, c := range rule.MasqueradeToCIDRs {
+		if !wantMasq[c] {
+			t.Errorf("unexpected masquerade CIDR %q in %v", c, rule.MasqueradeToCIDRs)
+		}
+	}
+	if len(rule.RemoteSubnets) != 1 || rule.RemoteSubnets[0] != "192.168.20.0/24" {
+		t.Fatalf("RemoteSubnets = %v, want [192.168.20.0/24]", rule.RemoteSubnets)
+	}
+}
