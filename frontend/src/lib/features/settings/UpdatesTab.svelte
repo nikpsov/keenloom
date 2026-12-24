@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { api, type BranchInfo, type UpdateInfo, type UpdateRouteStatus } from '$lib/api';
+	import { api, type BranchInfo, type UpdateInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
-	import StatusBadge from '$lib/components/ui/StatusBadge.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { formatSizeMB } from '$lib/utils/format';
 	import ChangelogModal from './ChangelogModal.svelte';
@@ -12,9 +11,11 @@
 	 * и просмотр списка изменений (`CHANGELOG.md`).
 	 */
 	let {
-		onOpenBackups
+		onOpenBackups,
+		onOpenNetwork
 	}: {
 		onOpenBackups?: () => void;
+		onOpenNetwork?: () => void;
 	} = $props();
 
 	let selectedBranch = $state(app.settings?.updateBranch || 'main');
@@ -22,18 +23,6 @@
 	let loadingBranches = $state(false);
 	let branchesErr = $state('');
 	let branchesRequest = 0;
-	let connections = $state<Awaited<ReturnType<typeof api.listUpdateConnections>>>([]);
-	let connection = $state('');
-	let proxy = $state('');
-	let fallbackOnly = $state(false);
-	let routeStatus = $state<UpdateRouteStatus | null>(null);
-	let groups = $derived([...new Set(connections.map((item) => item.group))]);
-	let usesInterface = $derived(connection.startsWith('exit:') || connection.startsWith('iface:'));
-	let dns = $state('');
-	let loadingConnections = $state(false);
-	let savingConnection = $state(false);
-	let connectionDirty = $state(false);
-	let connectionErr = $state('');
 
 	let checkingUpd = $state(false);
 	let applyingUpd = $state(false);
@@ -48,31 +37,12 @@
 
 	const effectiveBranch = $derived(selectedBranch || 'main');
 	const selectedBranchMeta = $derived(branches.find((b) => b.name === effectiveBranch) ?? null);
-
-	$effect(() => {
-		if (!connectionDirty) {
-			const saved = app.settings?.updateConnection ?? '';
-			connection = saved.startsWith('proxy:') ? 'proxy' : saved;
-			proxy = saved.startsWith('proxy:') ? saved.slice(6) : '';
-			dns = app.settings?.updateDns ?? '';
-			fallbackOnly = Boolean(app.settings?.updateFallbackOnly);
-		}
+	const updateConnectionSummary = $derived.by(() => {
+		const conn = app.settings?.updateConnection ?? '';
+		if (!conn) return 'системное';
+		const label = conn.startsWith('proxy:') ? 'прокси' : conn.slice(conn.indexOf(':') + 1);
+		return app.settings?.updateFallbackOnly ? `${label} (резерв)` : label;
 	});
-
-	const routeBadge = $derived.by<{ text: string; variant: 'neutral' | 'ok' | 'blue' } | null>(() => {
-		if (!routeStatus?.lastRoute) return null;
-		if (routeStatus.lastRoute === 'direct') return { text: 'Напрямую (доступно)', variant: 'ok' };
-		if (routeStatus.lastRoute === 'proxy') return { text: 'Через прокси', variant: 'blue' };
-		return { text: 'Через туннель', variant: 'blue' };
-	});
-
-	async function loadRouteStatus() {
-		try {
-			routeStatus = await api.getUpdateRouteStatus();
-		} catch {
-			// ignore
-		}
-	}
 
 	$effect(() => {
 		if (!updInfo && app.updateInfo && app.updateInfo.branch === effectiveBranch) {
@@ -100,42 +70,6 @@
 		}
 	}
 
-	async function loadConnections() {
-		loadingConnections = true;
-		connectionErr = '';
-		try {
-			connections = await api.listUpdateConnections();
-		} catch (err) {
-			connectionErr = getErrorMessage(err, 'Не удалось получить список подключений');
-		} finally {
-			loadingConnections = false;
-		}
-	}
-
-	async function saveConnection(event: SubmitEvent) {
-		event.preventDefault();
-		savingConnection = true;
-		connectionErr = '';
-		try {
-			const { settings } = await api.patchSettings({
-				updateConnection: connection === 'proxy' ? 'proxy:' + proxy.trim() : connection,
-				updateDns: usesInterface ? dns : '',
-				updateFallbackOnly: connection !== '' ? fallbackOnly : false
-			});
-			app.settings = settings;
-			app.updateInfo = null;
-			updInfo = null;
-			updErr = '';
-			connectionDirty = false;
-			app.notifySuccess('Подключение для обновлений сохранено');
-			void loadBranches().finally(() => void loadRouteStatus());
-		} catch (err) {
-			connectionErr = getErrorMessage(err, 'Не удалось сохранить подключение для обновлений');
-		} finally {
-			savingConnection = false;
-		}
-	}
-
 	async function checkUpdate() {
 		checkingUpd = true;
 		updErr = '';
@@ -155,7 +89,6 @@
 			app.notifyError(updErr);
 		} finally {
 			checkingUpd = false;
-			void loadRouteStatus();
 		}
 	}
 
@@ -229,9 +162,7 @@
 	}
 
 	onMount(() => {
-		void loadBranches().finally(() => void loadRouteStatus());
-		void loadConnections();
-		void loadRouteStatus();
+		void loadBranches();
 	});
 
 	onDestroy(() => {
@@ -243,7 +174,7 @@
 	});
 </script>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+<div class="max-w-[720px]">
 	<section class="kl-card p-5 min-w-0 @container flex flex-col gap-3.5">
 		<div class="flex items-start gap-3">
 			<span class="kl-card-icon ok">
@@ -359,25 +290,41 @@
 			</div>
 		{/if}
 
-		<div class="pt-3.5 border-t border-border flex items-center justify-between gap-3 text-[12px] text-muted">
-			<span class="min-w-0">
-				{#if app.settings?.autoSnapshotOnUpdate === false}
-					Снимок перед обновлением: выключен
-				{:else if app.settings?.autoSnapshotIncludeBinaries === true}
-					Снимок перед обновлением: с программой
-				{:else}
-					Снимок перед обновлением: только настройки
+		<div class="pt-3.5 border-t border-border flex flex-col gap-2 text-[12px] text-muted">
+			<div class="flex items-center justify-between gap-3">
+				<span class="min-w-0">
+					Подключение для обновлений: <span class="mono">{updateConnectionSummary}</span>
+				</span>
+				{#if onOpenNetwork}
+					<button
+						type="button"
+						class="underline text-accent bg-transparent border-0 p-0 cursor-pointer text-[12px] flex-none"
+						onclick={onOpenNetwork}
+					>
+						Сеть
+					</button>
 				{/if}
-			</span>
-			{#if onOpenBackups}
-				<button
-					type="button"
-					class="underline text-accent bg-transparent border-0 p-0 cursor-pointer text-[12px] flex-none"
-					onclick={onOpenBackups}
-				>
-					Бэкапы
-				</button>
-			{/if}
+			</div>
+			<div class="flex items-center justify-between gap-3">
+				<span class="min-w-0">
+					{#if app.settings?.autoSnapshotOnUpdate === false}
+						Снимок перед обновлением: выключен
+					{:else if app.settings?.autoSnapshotIncludeBinaries === true}
+						Снимок перед обновлением: с программой
+					{:else}
+						Снимок перед обновлением: только настройки
+					{/if}
+				</span>
+				{#if onOpenBackups}
+					<button
+						type="button"
+						class="underline text-accent bg-transparent border-0 p-0 cursor-pointer text-[12px] flex-none"
+						onclick={onOpenBackups}
+					>
+						Бэкапы
+					</button>
+				{/if}
+			</div>
 		</div>
 
 		<div class="pt-3.5 border-t border-border flex flex-wrap flex-col items-end gap-2 @[480px]:flex-row @[480px]:items-center @[480px]:justify-between">
@@ -385,14 +332,14 @@
 				Список изменений
 			</button>
 			<div class="flex flex-wrap items-center justify-end gap-2">
-				<button type="button" class="kl-btn kl-btn-sm" disabled={checkingUpd || applyingUpd || savingConnection || connectionDirty} onclick={() => void checkUpdate()}>
+				<button type="button" class="kl-btn kl-btn-sm" disabled={checkingUpd || applyingUpd} onclick={() => void checkUpdate()}>
 					{checkingUpd ? 'Проверка…' : 'Проверить обновления'}
 				</button>
 				{#if updInfo}
 					<button
 						type="button"
 						class="kl-btn kl-btn-sm kl-btn-primary"
-						disabled={applyingUpd || savingConnection || connectionDirty}
+						disabled={applyingUpd}
 						onclick={() => void applyUpdate(!updInfo?.updateAvailable)}
 					>
 						{#if applyingUpd}
@@ -406,100 +353,6 @@
 				{/if}
 			</div>
 		</div>
-	</section>
-
-	<section class="kl-card p-5 min-w-0">
-		<form class="flex flex-col gap-2" onsubmit={saveConnection}>
-			<div class="flex items-center justify-between gap-2 flex-wrap">
-				<label for="updateConnection" class="text-[16px] font-semibold">Подключение для обновлений</label>
-				{#if routeBadge}
-					<StatusBadge text={routeBadge.text} variant={routeBadge.variant} dot />
-				{/if}
-			</div>
-			<p class="text-[13px] text-muted m-0">
-				{#if routeStatus?.detail}
-					{routeStatus.detail}.
-				{:else}
-					Через это подключение Keenloom проверяет и загружает обновления программы и ядер компонентов.
-				{/if}
-			</p>
-			<select
-				id="updateConnection"
-				class="kl-select w-full min-w-0"
-				bind:value={connection}
-				onchange={() => (connectionDirty = true)}
-				disabled={savingConnection || applyingUpd || !app.settings}
-			>
-				<option value="">Системное подключение</option>
-				{#if connection && connection !== 'proxy' && !connections.some((item) => item.id === connection)}
-					<option value={connection}>
-						{connection.slice(connection.indexOf(':') + 1)}{loadingConnections ? '' : ' — недоступно'}
-					</option>
-				{/if}
-				{#each groups as group (group)}
-					<optgroup label={group}>
-						{#each connections.filter((item) => item.group === group) as item (item.id)}
-							<option value={item.id}>{item.label}{item.available ? '' : ' — недоступно'}</option>
-						{/each}
-					</optgroup>
-				{/each}
-				<optgroup label="Дополнительно">
-					<option value="proxy">Указать прокси вручную…</option>
-				</optgroup>
-			</select>
-			{#if connection === 'proxy'}
-				<label for="updateProxy" class="text-[13px] text-muted">Адрес SOCKS5 или HTTP без логина и пароля</label>
-				<input
-					id="updateProxy"
-					class="kl-input mono w-full"
-					placeholder="socks5://127.0.0.1:1080"
-					bind:value={proxy}
-					oninput={() => (connectionDirty = true)}
-					disabled={savingConnection || applyingUpd}
-					required
-				/>
-			{:else if usesInterface}
-				<label for="updateDns" class="text-[13px] text-muted">DNS через выбранное подключение</label>
-				<input
-					id="updateDns"
-					class="kl-input mono w-full"
-					placeholder="1.1.1.1"
-					bind:value={dns}
-					oninput={() => (connectionDirty = true)}
-					disabled={savingConnection || applyingUpd}
-				/>
-			{/if}
-			{#if connection !== ''}
-				<div class="flex items-center justify-between gap-3 pt-2 border-t border-border">
-					<div class="min-w-0">
-						<div class="text-[13.5px] font-medium">Только если напрямую недоступно</div>
-						<div class="text-[12.5px] text-muted">Сначала пробует GitHub напрямую; при ошибке переключается на выбранное подключение</div>
-					</div>
-					<input
-						type="checkbox"
-						switch
-						checked={fallbackOnly}
-						disabled={savingConnection || applyingUpd}
-						onchange={(e) => {
-							fallbackOnly = e.currentTarget.checked;
-							connectionDirty = true;
-						}}
-						aria-label="Использовать подключение для обновлений только если напрямую недоступно"
-					/>
-				</div>
-			{/if}
-			{#if connectionErr}
-				<p class="text-[13px] text-err m-0" role="alert">{connectionErr}</p>
-			{/if}
-			<div class="flex flex-wrap gap-2">
-				<button type="submit" class="kl-btn kl-btn-sm" disabled={!connectionDirty || savingConnection || checkingUpd || applyingUpd}>
-					{savingConnection ? 'Сохранение…' : 'Сохранить подключение'}
-				</button>
-				<button type="button" class="kl-btn kl-btn-sm" disabled={loadingConnections || savingConnection} onclick={() => void loadConnections()}>
-					{loadingConnections ? 'Загрузка…' : 'Обновить список'}
-				</button>
-			</div>
-		</form>
 	</section>
 </div>
 
