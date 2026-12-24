@@ -166,6 +166,7 @@ func main() {
 			cores:    coreMgr,
 		},
 		BeforeRestore: func(ctx context.Context) {
+			kdnsMgr.Shutdown(ctx)
 			compMgr.Shutdown(ctx)
 		},
 	})
@@ -429,7 +430,8 @@ func setupKeenDNSCloud(
 		ResetAgent: func(rctx context.Context) {
 			_, _ = keendnscloud.ResetCloudAgent(rctx)
 		},
-		HookPath: hookPath,
+		EnsureModules: keendnscloud.EnsureKernelModules,
+		HookPath:      hookPath,
 		Warn: func(msg string) {
 			log.Printf("[keendns-cloud] warning: %s", msg)
 		},

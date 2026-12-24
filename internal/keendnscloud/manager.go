@@ -82,7 +82,10 @@ type Deps struct {
 	// Relays возвращает адреса и домены реле из NDMS.
 	Relays     func(ctx context.Context) ([]netip.Addr, []string, error)
 	Lookup     func(ctx context.Context, host string) ([]netip.Addr, error)
+	// ResetAgent будит coalagent при смене маршрута.
 	ResetAgent func(ctx context.Context)
+	// EnsureModules подгружает ядерные модули ip_set/xt_set перед применением правил.
+	EnsureModules func(ctx context.Context)
 	// HookPath — путь к хуку netfilter.d; пусто — хук не пишется (тесты / не-Linux).
 	HookPath string
 	Warn     func(msg string)
@@ -255,6 +258,9 @@ func (m *Manager) Apply(ctx context.Context, cfg Config) error {
 		return ErrBadInterface
 	}
 
+	if m.d.EnsureModules != nil {
+		m.d.EnsureModules(ctx)
+	}
 	next := m.collect(ctx) // DNS и RCI без m.mu
 
 	// Первичная проба прямого канала выполняется без m.mu.

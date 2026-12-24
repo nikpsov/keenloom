@@ -20,6 +20,7 @@ type keenDNSCloudResponse struct {
 	Enabled     bool                     `json:"enabled"`
 	Target      string                   `json:"target"`
 	Supported   bool                     `json:"supported"`
+	Prereqs     keendnscloud.Prereqs     `json:"prereqs"`
 	Status      keendnscloud.Status      `json:"status"`
 	Connections []updateConnectionOption `json:"connections"`
 }
@@ -88,6 +89,7 @@ func (h *SystemHandlers) keenDNSCloudData(ctx context.Context) keenDNSCloudRespo
 		Enabled:     mode != keendnscloud.ModeOff,
 		Target:      st.KeenDNSCloudTarget,
 		Supported:   runtime.GOOS == "linux",
+		Prereqs:     keendnscloud.CheckPrereqs(),
 		Status:      status,
 		Connections: h.listKeenDNSCloudConnections(ctx),
 	}

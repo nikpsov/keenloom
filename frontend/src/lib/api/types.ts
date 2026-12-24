@@ -284,11 +284,17 @@ export interface KeenDNSCloudConnection {
 	available: boolean;
 }
 
+export interface KeenDNSCloudPrereqs {
+	ipsetBin: boolean;
+	netfilterReady: boolean;
+}
+
 export interface KeenDNSCloudData {
 	mode: KeenDNSCloudMode;
 	enabled: boolean;
 	target: string;
 	supported: boolean;
+	prereqs?: KeenDNSCloudPrereqs;
 	status: KeenDNSCloudStatus;
 	connections: KeenDNSCloudConnection[];
 }

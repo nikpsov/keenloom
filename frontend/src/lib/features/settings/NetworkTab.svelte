@@ -264,6 +264,21 @@
 			</select>
 		</div>
 
+		{#if kdnsData?.supported && kdnsData.prereqs && (!kdnsData.prereqs.netfilterReady || !kdnsData.prereqs.ipsetBin)}
+			<div class="text-[12.5px] text-warn bg-warn/10 border border-warn/30 rounded-lg px-3 py-2 flex flex-col gap-1">
+				{#if !kdnsData.prereqs.netfilterReady}
+					<div>
+						Требуется компонент KeeneticOS <strong>«Модули ядра подсистемы Netfilter»</strong> (настройки роутера Keenetic → Общие настройки → Изменить набор компонентов).
+					</div>
+				{/if}
+				{#if !kdnsData.prereqs.ipsetBin}
+					<div>
+						Требуется пакет Entware <span class="mono">ipset</span> — установите по SSH: <span class="mono">opkg update &amp;&amp; opkg install ipset</span>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
 		{#if kdnsErr || kdnsData?.status.error}
 			<div class="text-[13px] text-err" role="alert">{kdnsErr || kdnsData?.status.error}</div>
 		{/if}

@@ -61,6 +61,10 @@ func hookScript(iface string) string {
 	b.WriteString("[ \"$type\" = \"ip6tables\" ] && exit 0\n")
 	b.WriteString("IPT=/opt/sbin/iptables\n[ -x \"$IPT\" ] || IPT=iptables\n")
 	b.WriteString("IPSET=/opt/sbin/ipset\n[ -x \"$IPSET\" ] || IPSET=ipset\n")
+	b.WriteString("KVER=$(uname -r 2>/dev/null)\n")
+	b.WriteString("for m in ip_set ip_set_hash_net xt_set; do\n")
+	b.WriteString("  grep -q \"^${m} \" /proc/modules 2>/dev/null || insmod \"/lib/modules/${KVER}/${m}.ko\" 2>/dev/null || true\n")
+	b.WriteString("done\n")
 	fmt.Fprintf(&b, "\"$IPSET\" -n list %s >/dev/null 2>&1 || exit 0\n", SetName)
 	b.WriteString("case \"$table\" in\n")
 	for _, table := range []string{"mangle", "nat"} {
