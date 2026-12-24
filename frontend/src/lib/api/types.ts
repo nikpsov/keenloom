@@ -545,6 +545,8 @@ export interface HubNodeView {
 	kind?: HubNodeKind | string;
 	clientScope?: HubClientScope | string;
 	clientDns?: string;
+	portalAccess?: boolean;
+	portalAdminLinks?: boolean;
 	hasPrivateKey?: boolean;
 	enabled: boolean;
 	transport: string;
@@ -576,6 +578,9 @@ export interface HubNodeWGConfig {
 	filename: string;
 	config: string;
 	qrCodeDataUrl?: string;
+	portalUrl?: string;
+	portalHostUrl?: string;
+	portalQrCodeDataUrl?: string;
 	keeneticCli?: string;
 	keeneticCliFull?: string;
 	keeneticIface?: string;
@@ -585,9 +590,51 @@ export interface HubNodeWGConfig {
 	warnings?: string[];
 }
 
+export interface HubPortalNodeView {
+	id: string;
+	name: string;
+	kind: HubNodeKind | string;
+	tunnelIp: string;
+	profile: HubNodeProfile | string;
+	online: boolean;
+	model?: string;
+	osVersion?: string;
+	keenloomVer?: string;
+	remoteAdmin?: boolean;
+	keenloomPort?: number;
+	ndmsHttpPort?: number;
+	approvedSubnets?: string[];
+	subnetNames?: Record<string, string>;
+	virtualSubnet?: string;
+	virtualSourceBridge?: string;
+	virtualSourceCidr?: string;
+	services?: NodeService[];
+	minutesUp?: (number | null)[];
+	observedMin?: (number | null)[];
+}
+
+export interface HubPortalView {
+	hubName: string;
+	hubTunnelIp: string;
+	hubModel?: string;
+	hubOsVersion?: string;
+	hubKeenloomPort?: number;
+	hubNdmsHttpPort?: number;
+	hubLocalSubnets?: string[];
+	hubSubnetNames?: Record<string, string>;
+	hubVirtualSubnet?: string;
+	hubServices?: NodeService[];
+	portalHost?: string;
+	viewerName: string;
+	clientScope: HubClientScope | string;
+	showAdminLinks: boolean;
+	nodes: HubPortalNodeView[];
+}
+
 export interface HubPublicView {
 	name: string;
 	externalHost: string;
+	portalHost?: string;
 	hubSubnet: string;
 	controlPort: number;
 	localSubnets: string[];

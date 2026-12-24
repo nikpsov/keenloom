@@ -44,6 +44,7 @@
 	let tab = $state<'main' | 'net' | 'links'>('main');
 	let name = $state('server-hub');
 	let modelOverride = $state('');
+	let portalHost = $state('hub.lan');
 	let services = $state<NodeService[]>([]);
 	let editingService = $state<NodeService | null>(null);
 	let servicesEditor = $state<HubServicesEditor>();
@@ -128,6 +129,7 @@
 			name = hub.name;
 			modelOverride = hub.modelOverride ?? '';
 			host = hub.externalHost;
+			portalHost = hub.portalHost ?? '';
 			subnet = hub.hubSubnet;
 			wgPort = hub.wgListenPort || 51820;
 			ctrlPort = hub.controlPort || 9443;
@@ -147,6 +149,7 @@
 			name = 'server-hub';
 			modelOverride = '';
 			host = suggest?.externalHost || '';
+			portalHost = 'hub.lan';
 			subnet = suggest?.hubSubnet || '10.100.0.1/24';
 			wgPort = suggest?.wgPort || 51820;
 			ctrlPort = suggest?.controlPort || 9443;
@@ -258,6 +261,7 @@
 					name: name.trim(),
 					modelOverride: modelOverride.trim(),
 					externalHost: host.trim(),
+					portalHost: portalHost.trim(),
 					localSubnets: selectedSubnets,
 					hasLocalSubnets: true,
 					services: cleanedServices,
@@ -281,6 +285,7 @@
 					name: name.trim(),
 					...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
 					externalHost: host.trim(),
+					portalHost: portalHost.trim(),
 					hubSubnet: subnet.trim(),
 					controlPort: Number(ctrlPort),
 					localSubnets: selectedSubnets,
@@ -383,6 +388,21 @@
 									<span>На WAN-интерфейсе серый IP (<code class="mono">{hostInfo.wanIp}</code>) — возможен CGNAT или двойной NAT.</span>
 								</div>
 							{/if}
+						</FormField>
+
+						<FormField
+							for="hubFormPortalHost"
+							label="Локальное имя Хаба (DNS)"
+							hint="Регистрируется в KeeneticOS (ip host) на туннельный IP Хаба, чтобы с телефона или ПК открывать портал ссылок по короткому адресу (например http://hub.lan:9000/portal). Оставьте пустым, чтобы не создавать запись."
+						>
+							<input
+								id="hubFormPortalHost"
+								class="kl-input mono"
+								type="text"
+								maxlength="128"
+								placeholder="hub.lan"
+								bind:value={portalHost}
+							/>
 						</FormField>
 					</FormSection>
 

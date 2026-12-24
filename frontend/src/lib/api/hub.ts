@@ -1,7 +1,15 @@
 import { request } from './client';
-import type { HubDecodedInvite, HubNodeView, HubNodeWGConfig, HubStatusView, HubSuggestView } from './types';
+import type {
+	HubDecodedInvite,
+	HubNodeView,
+	HubNodeWGConfig,
+	HubPortalView,
+	HubStatusView,
+	HubSuggestView
+} from './types';
 
 export const hubApi = {
+	hubPortal: () => request<HubPortalView>('/api/portal/hub'),
 	hubStatus: () => request<HubStatusView>('/api/modules/hub/status'),
 	hubLogs: (tail = 200) => request<{ lines: string[] | null }>(`/api/modules/hub/logs?tail=${tail}`),
 	hubSuggest: () => request<HubSuggestView>('/api/modules/hub/suggest'),
@@ -28,6 +36,8 @@ export const hubApi = {
 		kind?: string;
 		clientScope?: string;
 		clientDns?: string;
+		portalAccess?: boolean;
+		portalAdminLinks?: boolean;
 		approvedSubnets?: string[];
 		wgPublicKey?: string;
 		modelOverride?: string;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"runtime"
 	"strconv"
@@ -440,4 +441,43 @@ func toInt64(v any) int64 {
 	default:
 		return 0
 	}
+}
+
+func isSafeStaticHost(domain string) bool {
+	if len(domain) == 0 || len(domain) > 128 {
+		return false
+	}
+	for _, r := range domain {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return domain[0] != '.' && domain[0] != '-' && domain[len(domain)-1] != '.' && domain[len(domain)-1] != '-'
+}
+
+// SetStaticHost регистрирует локальное DNS-имя в KeeneticOS (`ip host <domain> <ip>`).
+func (m *OpkgTunManager) SetStaticHost(ctx context.Context, domain, ip string) error {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	v4 := net.ParseIP(strings.TrimSpace(ip)).To4()
+	if !isSafeStaticHost(d) || v4 == nil {
+		return fmt.Errorf("некорректное локальное имя %q или IP %q", domain, ip)
+	}
+	if err := m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("ip host %s %s", d, v4.String())}, nil); err != nil {
+		return fmt.Errorf("ip host %s %s: %w", d, v4.String(), err)
+	}
+	_ = m.rci.Post(ctx, map[string]any{"parse": "system configuration save"}, nil)
+	return nil
+}
+
+// RemoveStaticHost удаляет ранее зарегистрированное локальное DNS-имя (`no ip host <domain>`).
+func (m *OpkgTunManager) RemoveStaticHost(ctx context.Context, domain string) error {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	if !isSafeStaticHost(d) {
+		return nil
+	}
+	if err := m.rci.Post(ctx, map[string]any{"parse": fmt.Sprintf("no ip host %s", d)}, nil); err != nil {
+		return fmt.Errorf("no ip host %s: %w", d, err)
+	}
+	_ = m.rci.Post(ctx, map[string]any{"parse": "system configuration save"}, nil)
+	return nil
 }

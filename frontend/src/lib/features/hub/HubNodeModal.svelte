@@ -60,6 +60,8 @@
 	let profile = $state<HubNodeProfile>('bidirectional');
 	let clientScope = $state<HubClientScope>('hub_lan');
 	let clientDns = $state('');
+	let portalAccess = $state(true);
+	let portalAdminLinks = $state(true);
 	let manualSubnetsText = $state('');
 	let customPubKey = $state('');
 	let allowS2S = $state(false);
@@ -126,6 +128,8 @@
 							: 'admin_only';
 					clientScope = normalizeScope(node.clientScope);
 					clientDns = node.clientDns ?? '';
+					portalAccess = node.portalAccess ?? true;
+					portalAdminLinks = node.portalAdminLinks ?? true;
 					manualSubnetsText = (node.approvedSubnets ?? []).join(', ');
 					customPubKey = '';
 					allowS2S = node.allowSpokeToSpoke;
@@ -138,6 +142,8 @@
 					profile = 'bidirectional';
 					clientScope = 'hub_lan';
 					clientDns = '';
+					portalAccess = true;
+					portalAdminLinks = true;
 					manualSubnetsText = '';
 					customPubKey = '';
 					allowS2S = allowSpokeToSpoke;
@@ -200,6 +206,8 @@
 				if (isDevice) {
 					if (clientScope !== normalizeScope(node.clientScope)) payload.clientScope = clientScope;
 					if (clientDns.trim() !== (node.clientDns ?? '')) payload.clientDns = clientDns.trim();
+					if (portalAccess !== (node.portalAccess ?? true)) payload.portalAccess = portalAccess;
+					if (portalAdminLinks !== (node.portalAdminLinks ?? true)) payload.portalAdminLinks = portalAdminLinks;
 				} else {
 					payload.services = cleanedServices;
 					if (modelOverride.trim() !== (node.modelOverride ?? '')) payload.modelOverride = modelOverride.trim();
@@ -224,7 +232,9 @@
 					...(isDevice
 						? {
 								clientScope,
-								...(clientDns.trim() ? { clientDns: clientDns.trim() } : {})
+								...(clientDns.trim() ? { clientDns: clientDns.trim() } : {}),
+								portalAccess,
+								portalAdminLinks
 							}
 						: {
 								...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
@@ -332,17 +342,35 @@
 						<FormField
 							for="hubClientDns"
 							label="DNS-сервер (необязательно)"
-							hint="Для режима «Весь интернет через Хаб» по умолчанию подставляется 1.1.1.1. Можно указать локальный IP Хаба (например 192.168.1.1) для домашних имён."
+							hint="По умолчанию подставляется туннельный IP Хаба — через него работает локальное имя (например hub.lan) и DNS роутера. При необходимости укажите свой IPv4 DNS."
 						>
 							<input
 								id="hubClientDns"
 								class="kl-input mono"
 								type="text"
 								inputmode="decimal"
-								placeholder={clientScope === 'internet' ? '1.1.1.1' : 'Не задан'}
+								placeholder="По умолчанию — DNS Хаба"
 								bind:value={clientDns}
 							/>
 						</FormField>
+
+						<label class="flex items-center justify-between gap-3 pt-2 border-t border-border cursor-pointer">
+							<div>
+								<div class="text-[14px] font-medium">Портал «Моя сеть и Ссылки» без пароля</div>
+								<div class="text-[12px] text-muted">Разрешить этому устройству открывать /portal только для просмотра по ключу WireGuard</div>
+							</div>
+							<input type="checkbox" switch bind:checked={portalAccess} aria-label="Доступ к порталу без пароля" />
+						</label>
+
+						{#if portalAccess}
+							<label class="flex items-center justify-between gap-3 cursor-pointer">
+								<div>
+									<div class="text-[14px] font-medium">Показывать кнопки панелей роутеров</div>
+									<div class="text-[12px] text-muted">Кнопки быстрого перехода KL и OS на вкладке «Моя сеть» в портале</div>
+								</div>
+								<input type="checkbox" switch bind:checked={portalAdminLinks} aria-label="Показывать кнопки панелей роутеров" />
+							</label>
+						{/if}
 					{:else}
 						<label class="flex flex-col gap-1.5 kl-label">
 							Модель роутера

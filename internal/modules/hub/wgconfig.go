@@ -15,19 +15,22 @@ import (
 // NodeWGConfigResponse — готовый WireGuard/AmneziaWG конфиг, QR-код и команды CLI KeeneticOS
 // для устройств (телефон / ПК) и роутеров без Entware.
 type NodeWGConfigResponse struct {
-	NodeID          string   `json:"nodeId"`
-	Name            string   `json:"name"`
-	Kind            string   `json:"kind"`
-	Filename        string   `json:"filename"`
-	Config          string   `json:"config"`
-	QRCodeDataURL   string   `json:"qrCodeDataUrl,omitempty"`
-	KeeneticCLI     string   `json:"keeneticCli,omitempty"`
-	KeeneticCLIFull string   `json:"keeneticCliFull,omitempty"`
-	KeeneticIface   string   `json:"keeneticIface,omitempty"`
-	ASCEnabled      bool     `json:"ascEnabled"`
-	HasPrivateKey   bool     `json:"hasPrivateKey"`
-	AllowedIPs      []string `json:"allowedIps"`
-	Warnings        []string `json:"warnings,omitempty"`
+	NodeID              string   `json:"nodeId"`
+	Name                string   `json:"name"`
+	Kind                string   `json:"kind"`
+	Filename            string   `json:"filename"`
+	Config              string   `json:"config"`
+	QRCodeDataURL       string   `json:"qrCodeDataUrl,omitempty"`
+	PortalURL           string   `json:"portalUrl,omitempty"`
+	PortalHostURL       string   `json:"portalHostUrl,omitempty"`
+	PortalQRCodeDataURL string   `json:"portalQrCodeDataUrl,omitempty"`
+	KeeneticCLI         string   `json:"keeneticCli,omitempty"`
+	KeeneticCLIFull     string   `json:"keeneticCliFull,omitempty"`
+	KeeneticIface       string   `json:"keeneticIface,omitempty"`
+	ASCEnabled          bool     `json:"ascEnabled"`
+	HasPrivateKey       bool     `json:"hasPrivateKey"`
+	AllowedIPs          []string `json:"allowedIps"`
+	Warnings            []string `json:"warnings,omitempty"`
 }
 
 var wgIfaceRe = regexp.MustCompile(`^Wireguard[0-9]{1,2}$`)
@@ -98,14 +101,46 @@ func (m *Manager) BuildNodeWGConfig(nodeID, keeneticIface string) (*NodeWGConfig
 		privVal = "<ВСТАВЬТЕ_ВАШ_PRIVATE_KEY>"
 	}
 
+	hubTunIP, _, _ := ndms.CIDRToIPMask(h.HubSubnet)
+	if hubTunIP == "" {
+		hubTunIP = strings.Split(h.HubSubnet, "/")[0]
+	}
+	listenPort := 9000
+	if m.pctx.Settings != nil {
+		if lp := m.pctx.Settings.Get().ListenPort; lp > 0 {
+			listenPort = lp
+		}
+	}
+	var portalURL, portalHostURL, portalQR string
+	if n.IsDevice() && n.AllowPortalAccess() && hubTunIP != "" {
+		portalURL = fmt.Sprintf("http://%s:%d/portal", hubTunIP, listenPort)
+		if ph := strings.TrimSpace(h.PortalHost); ph != "" {
+			portalHostURL = fmt.Sprintf("http://%s:%d/portal", ph, listenPort)
+		}
+		if png, err := qrcode.Encode(portalURL, qrcode.Medium, 220); err == nil {
+			portalQR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+		}
+	}
+
 	var conf strings.Builder
+	if portalURL != "" {
+		if portalHostURL != "" {
+			fmt.Fprintf(&conf, "# Портал Хаба: %s (%s)\n", portalHostURL, portalURL)
+		} else {
+			fmt.Fprintf(&conf, "# Портал Хаба: %s\n", portalURL)
+		}
+	}
 	conf.WriteString("[Interface]\n")
 	fmt.Fprintf(&conf, "PrivateKey = %s\n", privVal)
 	fmt.Fprintf(&conf, "Address = %s/32\n", n.TunnelIP)
 	if n.IsDevice() {
 		dns := strings.TrimSpace(n.ClientDNS)
-		if dns == "" && n.EffectiveClientScope() == ClientScopeInternet {
-			dns = "1.1.1.1"
+		if dns == "" {
+			if hubTunIP != "" {
+				dns = hubTunIP
+			} else if n.EffectiveClientScope() == ClientScopeInternet {
+				dns = "1.1.1.1"
+			}
 		}
 		if dns != "" {
 			fmt.Fprintf(&conf, "DNS = %s\n", dns)
@@ -138,17 +173,20 @@ func (m *Manager) BuildNodeWGConfig(nodeID, keeneticIface string) (*NodeWGConfig
 	}
 
 	res := &NodeWGConfigResponse{
-		NodeID:        n.ID,
-		Name:          n.Name,
-		Kind:          n.EffectiveKind(),
-		Filename:      sanitizeConfFilename(n.Name),
-		Config:        confStr,
-		QRCodeDataURL: qrDataURL,
-		KeeneticIface: iface,
-		ASCEnabled:    ascEnabled,
-		HasPrivateKey: hasPriv,
-		AllowedIPs:    allowed,
-		Warnings:      warnings,
+		NodeID:              n.ID,
+		Name:                n.Name,
+		Kind:                n.EffectiveKind(),
+		Filename:            sanitizeConfFilename(n.Name),
+		Config:              confStr,
+		QRCodeDataURL:       qrDataURL,
+		PortalURL:           portalURL,
+		PortalHostURL:       portalHostURL,
+		PortalQRCodeDataURL: portalQR,
+		KeeneticIface:       iface,
+		ASCEnabled:          ascEnabled,
+		HasPrivateKey:       hasPriv,
+		AllowedIPs:          allowed,
+		Warnings:            warnings,
 	}
 
 	if n.IsManualRouter() {

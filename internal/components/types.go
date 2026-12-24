@@ -87,6 +87,12 @@ type Module interface {
 	Summary() RuntimeSummary
 }
 
+// PublicAPIMounter — опциональный интерфейс для модулей, публикующих
+// ограниченные read-only маршруты с собственной проверкой доступа (например, портал Хаба).
+type PublicAPIMounter interface {
+	MountPublicAPI(mux *http.ServeMux, isAdmin func(*http.Request) bool)
+}
+
 // CoreSummaryReporter reuses the already collected, read-only status of the module's cores.
 type CoreSummaryReporter interface {
 	SummaryWithCores([]cores.CoreStatus) RuntimeSummary

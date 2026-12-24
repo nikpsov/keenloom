@@ -24,6 +24,7 @@ type HubStatusView struct {
 type HubPublicView struct {
 	Name               string             `json:"name"`
 	ExternalHost       string             `json:"externalHost"`
+	PortalHost         string             `json:"portalHost,omitempty"`
 	HubSubnet          string             `json:"hubSubnet"`
 	ControlPort        int                `json:"controlPort"`
 	LocalSubnets       []string           `json:"localSubnets"`
@@ -121,6 +122,8 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 				Kind:                n.EffectiveKind(),
 				ClientScope:         n.ClientScope,
 				ClientDNS:           n.ClientDNS,
+				PortalAccess:        n.AllowPortalAccess(),
+				PortalAdminLinks:    n.ShowPortalAdminLinks(),
 				HasPrivateKey:       strings.TrimSpace(n.WGPrivateKey) != "",
 				Enabled:             n.Enabled,
 				Transport:           n.Transport,
@@ -164,6 +167,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 		hp := &HubPublicView{
 			Name:               h.Name,
 			ExternalHost:       h.ExternalHost,
+			PortalHost:         h.PortalHost,
 			HubSubnet:          h.HubSubnet,
 			ControlPort:        h.ControlPort,
 			LocalSubnets:       h.LocalSubnets,

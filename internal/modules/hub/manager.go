@@ -363,6 +363,9 @@ func (m *Manager) PurgeAll(ctx context.Context) {
 		if cfg.Hub != nil && cfg.Hub.WG != nil && cfg.Hub.WG.NDMSIface != "" {
 			_ = m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, cfg.Hub.WG.NDMSIface)
 		}
+		if cfg.Hub != nil && cfg.Hub.AppliedPortalHost != "" {
+			_ = m.pctx.OpkgTun.RemoveStaticHost(ctx, cfg.Hub.AppliedPortalHost)
+		}
 		if cfg.Spoke != nil && cfg.Spoke.NDMSIface != "" {
 			_ = m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, cfg.Spoke.NDMSIface)
 		}

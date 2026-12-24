@@ -104,8 +104,8 @@
 
 			{#if data.kind === 'device'}
 				<p class="kl-hint m-0">
-					Отсканируйте QR-код или импортируйте файл <code>{data.filename}</code> в приложении
-					<strong>{data.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</strong> на телефоне или ПК.
+					<strong>Шаг 1.</strong> Отсканируйте QR-код или импортируйте файл <code>{data.filename}</code> в приложении
+					<strong>{data.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</strong>. Совет: включите в приложении <em>On-Demand</em> (автоподключение вне домашнего Wi-Fi), чтобы туннель поднимался сам.
 				</p>
 			{:else}
 				<p class="kl-hint m-0">
@@ -144,6 +144,53 @@
 					></textarea>
 				</div>
 			</details>
+
+			{#if data.portalUrl}
+				<div class="flex flex-col gap-3 pt-3 border-t border-border">
+					<div class="text-[14px] font-medium">Шаг 2. Портал «Моя сеть и Ссылки» (без приложений)</div>
+					<p class="kl-hint m-0 text-[12.5px]">
+						После включения туннеля отсканируйте QR-код камерой телефона и нажмите в браузере
+						<strong>«На экран Домой»</strong> — на рабочем столе появится ярлык с вашими ссылками и роутерами без ввода пароля.
+					</p>
+					{#if data.portalQrCodeDataUrl}
+						<div class="flex justify-center">
+							<div class="kl-qr-frame">
+								<img src={data.portalQrCodeDataUrl} alt="QR-код портала Хаба" width="176" height="176" />
+							</div>
+						</div>
+					{/if}
+					<div class="flex flex-col gap-1.5 text-[13px]">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<span class="text-muted">Прямой адрес (работает всегда):</span>
+							<div class="flex items-center gap-1.5">
+								<code class="mono">{data.portalUrl}</code>
+								<button
+									type="button"
+									class="kl-btn kl-btn-sm"
+									onclick={() => void handleCopy(data?.portalUrl ?? '', 'Адрес портала')}
+								>
+									<Icon name="copy" size={13} /> Копировать
+								</button>
+							</div>
+						</div>
+						{#if data.portalHostUrl}
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span class="text-muted">По локальному имени (DNS Хаба):</span>
+								<div class="flex items-center gap-1.5">
+									<code class="mono">{data.portalHostUrl}</code>
+									<button
+										type="button"
+										class="kl-btn kl-btn-sm"
+										onclick={() => void handleCopy(data?.portalHostUrl ?? '', 'Локальный адрес портала')}
+									>
+										<Icon name="copy" size={13} /> Копировать
+									</button>
+								</div>
+							</div>
+						{/if}
+					</div>
+				</div>
+			{/if}
 
 			{#if data.keeneticCli || data.keeneticCliFull}
 				<div class="flex flex-col gap-2 pt-2 border-t border-border">

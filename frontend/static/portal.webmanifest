@@ -1,0 +1,18 @@
+{
+  "name": "Хаб Keenloom",
+  "short_name": "Хаб",
+  "description": "Моя сеть и быстрые ссылки Хаба Keenloom",
+  "start_url": "/portal",
+  "scope": "/portal",
+  "display": "standalone",
+  "background_color": "#1a2433",
+  "theme_color": "#0077cc",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -17,6 +17,7 @@
 
 	let mobileOpen = $state(false);
 	let supportOpen = $state(false);
+	const isPortal = $derived(page.url.pathname === '/portal' || page.url.pathname.startsWith('/portal/'));
 
 	const pageMeta = $derived.by(() => {
 		switch (page.url.pathname) {
@@ -82,7 +83,9 @@
 	onMount(() => {
 		const stopTheme = theme.init();
 		ui.init();
-		void app.bootstrap();
+		if (!isPortal) {
+			void app.bootstrap();
+		}
 		return () => {
 			stopTheme();
 			app.disconnectSSE();
@@ -94,7 +97,10 @@
 	<title>{routerMeta.pageTitle}</title>
 </svelte:head>
 
-{#if !app.authReady}
+{#if isPortal}
+	{@render children()}
+	<ToastHost />
+{:else if !app.authReady}
 	<div class="min-h-[100dvh] grid place-items-center p-6">
 		<div class="text-sm text-muted">Загрузка keenloom…</div>
 	</div>

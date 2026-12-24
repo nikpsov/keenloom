@@ -16,6 +16,23 @@ func LoginFromContext(ctx context.Context) string {
 	return v
 }
 
+// IsAdminRequest возвращает true, если запрос авторизован валидной сессией администратора
+// или включён режим devNoAuth.
+func IsAdminRequest(sessions *SessionStore, devNoAuth bool, r *http.Request) bool {
+	if devNoAuth {
+		return true
+	}
+	if sessions == nil {
+		return false
+	}
+	ck, err := r.Cookie(SessionCookieName)
+	if err != nil {
+		return false
+	}
+	_, ok := sessions.Get(ck.Value)
+	return ok
+}
+
 // RequireSession проверяет cookie сессии и базовую CSRF-защиту Origin для мутаций.
 func RequireSession(sessions *SessionStore, devNoAuth bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

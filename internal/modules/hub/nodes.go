@@ -67,6 +67,8 @@ type AddNodeRequest struct {
 	Kind              string        `json:"kind,omitempty"`        // "keenloom" | "device" | "manual_router"
 	ClientScope       string        `json:"clientScope,omitempty"` // для device: "hub_lan" | "all_hub" | "internet"
 	ClientDNS         string        `json:"clientDns,omitempty"`   // для device: опциональный DNS IPv4
+	PortalAccess      *bool         `json:"portalAccess,omitempty"`
+	PortalAdminLinks  *bool         `json:"portalAdminLinks,omitempty"`
 	ApprovedSubnets   []string      `json:"approvedSubnets,omitempty"`
 	WGPublicKey       string        `json:"wgPublicKey,omitempty"` // опциональный внешний публичный ключ (для device / manual_router)
 	ModelOverride     string        `json:"modelOverride,omitempty"`
@@ -158,6 +160,8 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 	case NodeKindDevice:
 		node.ClientScope = normalizeClientScope(req.ClientScope)
 		node.ClientDNS = clientDNS
+		node.PortalAccess = req.PortalAccess
+		node.PortalAdminLinks = req.PortalAdminLinks
 		node.Profile = ProfileAdminOnly
 		node.AllowSpokeToSpoke = false
 		node.Services = nil
@@ -190,6 +194,8 @@ type UpdateNodeRequest struct {
 	Name              *string       `json:"name,omitempty"`
 	ClientScope       *string       `json:"clientScope,omitempty"`
 	ClientDNS         *string       `json:"clientDns,omitempty"`
+	PortalAccess      *bool         `json:"portalAccess,omitempty"`
+	PortalAdminLinks  *bool         `json:"portalAdminLinks,omitempty"`
 	ModelOverride     *string       `json:"modelOverride,omitempty"`
 	Enabled           *bool         `json:"enabled,omitempty"`
 	Profile           *string       `json:"profile,omitempty"`
@@ -238,6 +244,14 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 				}
 				n.ClientDNS = dns
 			}
+			if req.PortalAccess != nil {
+				v := *req.PortalAccess
+				n.PortalAccess = &v
+			}
+			if req.PortalAdminLinks != nil {
+				v := *req.PortalAdminLinks
+				n.PortalAdminLinks = &v
+			}
 		} else {
 			if req.Profile != nil {
 				n.Profile = normalizeProfile(*req.Profile)
@@ -263,7 +277,9 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 			before.AllowSpokeToSpoke != n.AllowSpokeToSpoke || before.VirtualSubnet != n.VirtualSubnet ||
 			before.ClientScope != n.ClientScope ||
 			!equalStringSlices(before.ApprovedSubnets, n.ApprovedSubnets)
-		return networkChanged || before.ModelOverride != n.ModelOverride || before.ClientDNS != n.ClientDNS || !slices.Equal(before.Services, n.Services), nil
+		return networkChanged || before.ModelOverride != n.ModelOverride || before.ClientDNS != n.ClientDNS ||
+			before.AllowPortalAccess() != n.AllowPortalAccess() || before.ShowPortalAdminLinks() != n.ShowPortalAdminLinks() ||
+			!slices.Equal(before.Services, n.Services), nil
 	})
 	if err != nil {
 		return HubNode{}, err

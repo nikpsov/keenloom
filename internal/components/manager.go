@@ -472,6 +472,34 @@ func (m *Manager) MountAPIs(protected *http.ServeMux, wrap func(modID string, ne
 	}
 }
 
+// MountPublicAPIs монтирует ограниченные read-only маршруты модулей (например, /api/portal/hub)
+// вне стандартного middleware сессий, передавая проверку администратора внутрь модуля.
+func (m *Manager) MountPublicAPIs(root *http.ServeMux, isAdmin func(*http.Request) bool, wrap func(modID string, next http.Handler) http.Handler) {
+	m.mu.RLock()
+	ids := append([]string(nil), m.order...)
+	mods := make([]*managedModule, 0, len(ids))
+	for _, id := range ids {
+		mods = append(mods, m.mods[id])
+	}
+	m.mu.RUnlock()
+
+	for i, id := range ids {
+		pm, ok := mods[i].mod.(PublicAPIMounter)
+		if !ok {
+			continue
+		}
+		modMux := http.NewServeMux()
+		pm.MountPublicAPI(modMux, isAdmin)
+		prefix := "/api/portal/" + id
+		var h http.Handler = http.StripPrefix(prefix, modMux)
+		if wrap != nil {
+			h = wrap(id, h)
+		}
+		root.Handle(prefix, h)
+		root.Handle(prefix+"/", h)
+	}
+}
+
 func (m *Manager) activateModule(ctx context.Context, id string) error {
 	m.mu.RLock()
 	mm := m.mods[id]

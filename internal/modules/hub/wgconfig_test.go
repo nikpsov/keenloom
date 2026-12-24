@@ -31,6 +31,7 @@ func setupTestHubManager(t *testing.T, withASC bool) *Manager {
 		Hub: &HubConfig{
 			Name:              "Дом",
 			ExternalHost:      "hub.example.org",
+			PortalHost:        DefaultPortalHost,
 			HubSubnet:         "10.100.0.1/24",
 			ControlPort:       9443,
 			LocalSubnets:      []string{"192.168.1.0/24"},
@@ -193,7 +194,76 @@ func TestDeviceInternetScopeAndCustomPubKey(t *testing.T) {
 	if !strings.Contains(wgCfg.Config, "AllowedIPs = 0.0.0.0/0") {
 		t.Errorf("internet scope must set AllowedIPs = 0.0.0.0/0:\n%s", wgCfg.Config)
 	}
-	if !strings.Contains(wgCfg.Config, "DNS = 1.1.1.1") {
-		t.Errorf("internet scope must set default DNS = 1.1.1.1:\n%s", wgCfg.Config)
+	if !strings.Contains(wgCfg.Config, "DNS = 10.100.0.1") {
+		t.Errorf("internet scope must default DNS to Hub tunnel IP 10.100.0.1:\n%s", wgCfg.Config)
+	}
+	if wgCfg.PortalURL != "http://10.100.0.1:9000/portal" || wgCfg.PortalHostURL != "http://hub.lan:9000/portal" {
+		t.Errorf("unexpected portal URLs: %q / %q", wgCfg.PortalURL, wgCfg.PortalHostURL)
+	}
+	if !strings.HasPrefix(wgCfg.PortalQRCodeDataURL, "data:image/png;base64,") {
+		t.Errorf("expected portal QR data URL")
+	}
+}
+
+func TestPortalViewAccessAndScoping(t *testing.T) {
+	mgr := setupTestHubManager(t, false)
+	ctx := context.Background()
+
+	_, _, err := mgr.AddNode(ctx, AddNodeRequest{
+		Name:            "Дача",
+		Kind:            NodeKindManualRouter,
+		Profile:         ProfileBidirectional,
+		ApprovedSubnets: []string{"192.168.2.0/24"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	devLAN, _, err := mgr.AddNode(ctx, AddNodeRequest{
+		Name:        "Планшет",
+		Kind:        NodeKindDevice,
+		ClientScope: ClientScopeHubLAN,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noAdmin := false
+	devAll, _, err := mgr.AddNode(ctx, AddNodeRequest{
+		Name:             "Телефон",
+		Kind:             NodeKindDevice,
+		ClientScope:      ClientScopeAllHub,
+		PortalAdminLinks: &noAdmin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Неизвестный IP без админ-сессии получает 403.
+	if _, code, _ := mgr.GetPortalView(ctx, "192.168.1.50:54321", false); code != 403 {
+		t.Fatalf("expected 403 for unknown IP, got %d", code)
+	}
+
+	// Устройство с ClientScopeHubLAN видит только Хаб (без узлов).
+	viewLAN, code, errMsg := mgr.GetPortalView(ctx, devLAN.TunnelIP+":44321", false)
+	if code != 200 || viewLAN == nil {
+		t.Fatalf("expected 200 for devLAN, got %d (%s)", code, errMsg)
+	}
+	if viewLAN.ViewerName != "Планшет" || len(viewLAN.Nodes) != 0 || !viewLAN.ShowAdminLinks {
+		t.Fatalf("unexpected viewLAN: %+v", viewLAN)
+	}
+
+	// Устройство с ClientScopeAllHub и PortalAdminLinks=false видит роутер «Дача», но без других устройств и без admin links.
+	viewAll, code, errMsg := mgr.GetPortalView(ctx, devAll.TunnelIP+":51000", false)
+	if code != 200 || viewAll == nil {
+		t.Fatalf("expected 200 for devAll, got %d (%s)", code, errMsg)
+	}
+	if viewAll.ShowAdminLinks || len(viewAll.Nodes) != 1 || viewAll.Nodes[0].Name != "Дача" {
+		t.Fatalf("unexpected viewAll: %+v", viewAll)
+	}
+
+	// Администратор получает доступ с любого IP.
+	viewAdmin, code, _ := mgr.GetPortalView(ctx, "192.168.1.50:54321", true)
+	if code != 200 || viewAdmin == nil || !viewAdmin.ShowAdminLinks || len(viewAdmin.Nodes) != 1 {
+		t.Fatalf("unexpected viewAdmin: %+v", viewAdmin)
 	}
 }

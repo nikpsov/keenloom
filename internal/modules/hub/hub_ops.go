@@ -16,6 +16,7 @@ import (
 type CreateHubRequest struct {
 	Name               string             `json:"name"`
 	ExternalHost       string             `json:"externalHost"`
+	PortalHost         *string            `json:"portalHost,omitempty"`
 	HubSubnet          string             `json:"hubSubnet,omitempty"`
 	ControlPort        int                `json:"controlPort,omitempty"`
 	LocalSubnets       []string           `json:"localSubnets,omitempty"`
@@ -89,6 +90,15 @@ func (m *Manager) CreateHub(ctx context.Context, req CreateHubRequest) error {
 		ASC:         ascCfg,
 	}
 
+	portalHost := DefaultPortalHost
+	if req.PortalHost != nil {
+		ph, err := normalizePortalHost(*req.PortalHost)
+		if err != nil {
+			return err
+		}
+		portalHost = ph
+	}
+
 	// Очищаем старую конфигурацию, если была.
 	m.PurgeAll(ctx)
 
@@ -97,6 +107,7 @@ func (m *Manager) CreateHub(ctx context.Context, req CreateHubRequest) error {
 		Hub: &HubConfig{
 			Name:               name,
 			ExternalHost:       host,
+			PortalHost:         portalHost,
 			HubSubnet:          subnet,
 			ControlPort:        ctrlPort,
 			LocalSubnets:       normalizeCIDRList(req.LocalSubnets),
@@ -120,6 +131,7 @@ func (m *Manager) CreateHub(ctx context.Context, req CreateHubRequest) error {
 type UpdateHubRequest struct {
 	Name               *string            `json:"name,omitempty"`
 	ExternalHost       *string            `json:"externalHost,omitempty"`
+	PortalHost         *string            `json:"portalHost,omitempty"`
 	LocalSubnets       []string           `json:"localSubnets,omitempty"`
 	HasLocalSubnets    bool               `json:"hasLocalSubnets,omitempty"`
 	Services           []NodeService      `json:"services,omitempty"`
@@ -144,6 +156,13 @@ func (m *Manager) UpdateHub(ctx context.Context, req UpdateHubRequest) error {
 	}
 	if req.ExternalHost != nil && strings.TrimSpace(*req.ExternalHost) != "" {
 		cfg.Hub.ExternalHost = strings.TrimSpace(*req.ExternalHost)
+	}
+	if req.PortalHost != nil {
+		ph, err := normalizePortalHost(*req.PortalHost)
+		if err != nil {
+			return err
+		}
+		cfg.Hub.PortalHost = ph
 	}
 	if req.HasLocalSubnets || req.LocalSubnets != nil {
 		cfg.Hub.LocalSubnets = normalizeCIDRList(req.LocalSubnets)

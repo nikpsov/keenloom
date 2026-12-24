@@ -100,6 +100,25 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 		fwRules = append(fwRules, fwRule)
 	}
 
+	// Синхронизируем локальное DNS-имя Хаба (например hub.lan -> 10.100.0.1) в KeeneticOS.
+	if m.pctx.OpkgTun != nil {
+		desiredHost := strings.TrimSpace(hubCfg.PortalHost)
+		if hubCfg.AppliedPortalHost != "" && hubCfg.AppliedPortalHost != desiredHost {
+			if err := m.pctx.OpkgTun.RemoveStaticHost(ctx, hubCfg.AppliedPortalHost); err != nil {
+				m.logf("RemoveStaticHost(%s) error: %v", hubCfg.AppliedPortalHost, err)
+			}
+			hubCfg.AppliedPortalHost = ""
+		}
+		if desiredHost != "" && hubCfg.AppliedPortalHost != desiredHost {
+			if err := m.pctx.OpkgTun.SetStaticHost(ctx, desiredHost, hubTunIP); err != nil {
+				m.logf("SetStaticHost(%s -> %s) error: %v", desiredHost, hubTunIP, err)
+			} else {
+				hubCfg.AppliedPortalHost = desiredHost
+				m.logf("Локальное имя Хаба зарегистрировано: %s -> %s", desiredHost, hubTunIP)
+			}
+		}
+	}
+
 	_ = m.store.Save(cfg)
 
 	if m.pctx.Firewall != nil {

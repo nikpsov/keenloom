@@ -41,6 +41,7 @@ const (
 	DefaultHubSubnet   = "10.100.0.1/24"
 	DefaultControlPort = 9443
 	DefaultWGPort      = 51820
+	DefaultPortalHost  = "hub.lan"
 )
 
 // Config — персистентная конфигурация компонента «Хаб» (/opt/etc/keenloom/modules/hub/config.json).
@@ -53,6 +54,8 @@ type Config struct {
 type HubConfig struct {
 	Name               string              `json:"name"`
 	ExternalHost       string              `json:"externalHost"`
+	PortalHost         string              `json:"portalHost,omitempty"`
+	AppliedPortalHost  string              `json:"appliedPortalHost,omitempty"`
 	HubSubnet          string              `json:"hubSubnet"` // "10.188.0.1/24"
 	ControlPort        int                 `json:"controlPort"`
 	LocalSubnets       []string            `json:"localSubnets,omitempty"`
@@ -110,6 +113,8 @@ type HubNode struct {
 	Kind                string            `json:"kind,omitempty"`        // "" | "keenloom" | "device" | "manual_router"
 	ClientScope         string            `json:"clientScope,omitempty"` // для kind="device": "hub_lan" | "all_hub" | "internet"
 	ClientDNS           string            `json:"clientDns,omitempty"`   // для kind="device": опциональный DNS (IPv4)
+	PortalAccess        *bool             `json:"portalAccess,omitempty"`
+	PortalAdminLinks    *bool             `json:"portalAdminLinks,omitempty"`
 	Enabled             bool              `json:"enabled"`
 	Transport           string            `json:"transport"` // "ndms-wg"
 	TunnelIP            string            `json:"tunnelIp"`  // статический IP, например "10.100.0.2"
@@ -350,6 +355,8 @@ type NodeRuntimeView struct {
 	Kind                string            `json:"kind"`
 	ClientScope         string            `json:"clientScope,omitempty"`
 	ClientDNS           string            `json:"clientDns,omitempty"`
+	PortalAccess        bool              `json:"portalAccess,omitempty"`
+	PortalAdminLinks    bool              `json:"portalAdminLinks,omitempty"`
 	HasPrivateKey       bool              `json:"hasPrivateKey,omitempty"`
 	Enabled             bool              `json:"enabled"`
 	Transport           string            `json:"transport"`
@@ -425,4 +432,37 @@ func (n HubNode) IsManualRouter() bool {
 
 func (n HubNode) EffectiveClientScope() string {
 	return normalizeClientScope(n.ClientScope)
+}
+
+func (n HubNode) AllowPortalAccess() bool {
+	if !n.IsDevice() {
+		return false
+	}
+	return n.PortalAccess == nil || *n.PortalAccess
+}
+
+func (n HubNode) ShowPortalAdminLinks() bool {
+	if !n.IsDevice() {
+		return false
+	}
+	return n.PortalAdminLinks == nil || *n.PortalAdminLinks
+}
+
+func normalizePortalHost(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return "", nil
+	}
+	if len(s) > 128 {
+		return "", errors.New("локальное имя слишком длинное")
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.') {
+			return "", errors.New("локальное имя может содержать только латинские буквы, цифры, дефис и точку (например hub.lan)")
+		}
+	}
+	if s[0] == '.' || s[0] == '-' || s[len(s)-1] == '.' || s[len(s)-1] == '-' || strings.Contains(s, "..") {
+		return "", errors.New("некорректный формат локального имени (например hub.lan)")
+	}
+	return s, nil
 }

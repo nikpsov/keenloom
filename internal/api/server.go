@@ -109,6 +109,14 @@ func NewServer(cfg ServerConfig) *Server {
 	root.HandleFunc("GET /api/auth/status", authH.Status)
 	root.HandleFunc("POST /api/auth/login", authH.Login)
 	root.HandleFunc("POST /api/auth/logout", authH.Logout)
+	if cfg.Components != nil {
+		isAdmin := func(r *http.Request) bool {
+			return auth.IsAdminRequest(sessions, cfg.DevNoAuth, r)
+		}
+		cfg.Components.MountPublicAPIs(root, isAdmin, func(modID string, next http.Handler) http.Handler {
+			return requireComponentActive(cfg.Components, modID, next)
+		})
+	}
 	root.Handle("/api/", auth.RequireSession(sessions, cfg.DevNoAuth, protected))
 	root.Handle("/", frontendHandler())
 
