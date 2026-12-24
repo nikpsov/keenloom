@@ -35,6 +35,10 @@ type Settings struct {
 	GitHubRepo                  string `json:"githubRepo,omitempty"`       // "owner/repo" для списка веток и сборок
 	UpdateConnection            string `json:"updateConnection,omitempty"` // exit:, iface:, proxy: or provider:
 	UpdateDNS                   string `json:"updateDns,omitempty"`
+	UpdateFallbackOnly          bool   `json:"updateFallbackOnly,omitempty"`
+	KeenDNSCloudEnabled         bool   `json:"keenDnsCloudEnabled"`
+	KeenDNSCloudMode            string `json:"keenDnsCloudMode,omitempty"`   // "off", "auto", "always"
+	KeenDNSCloudTarget          string `json:"keenDnsCloudTarget,omitempty"` // exit:<id> or iface:<name>
 	AutoSnapshotOnUpdate        bool   `json:"autoSnapshotOnUpdate"`
 	AutoSnapshotIncludeBinaries bool   `json:"autoSnapshotIncludeBinaries"`
 }
@@ -47,6 +51,18 @@ func (s Settings) AutoSnapshotEnabled() bool {
 // AutoSnapshotBinariesEnabled возвращает true, если в авто-снапшот нужно включать программу и ядра (по умолчанию false).
 func (s Settings) AutoSnapshotBinariesEnabled() bool {
 	return s.AutoSnapshotIncludeBinaries
+}
+
+// EffectiveKeenDNSCloudMode возвращает нормализованный режим облака KeenDNS: "off", "auto" или "always".
+func (s Settings) EffectiveKeenDNSCloudMode() string {
+	m := strings.ToLower(strings.TrimSpace(s.KeenDNSCloudMode))
+	if m != "" {
+		return m
+	}
+	if s.KeenDNSCloudEnabled {
+		return "auto"
+	}
+	return "off"
 }
 
 func DefaultSettings() Settings {
@@ -84,6 +100,23 @@ func (s Settings) Validate() error {
 			return fmt.Errorf("укажите IP-адрес DNS-сервера, доступного через подключение для обновлений")
 		}
 	}
+	mode := s.EffectiveKeenDNSCloudMode()
+	if mode != "off" && mode != "auto" && mode != "always" {
+		return fmt.Errorf("некорректный режим облака KeenDNS")
+	}
+	if mode != "off" && strings.TrimSpace(s.KeenDNSCloudTarget) == "" {
+		return fmt.Errorf("выберите туннель для облака KeenDNS")
+	}
+	if target := strings.TrimSpace(s.KeenDNSCloudTarget); target != "" {
+		kind, name, ok := strings.Cut(target, ":")
+		if !ok || (kind != "exit" && kind != "iface") || name == "" || len(name) > 128 ||
+			strings.ContainsAny(name, "/\x00\r\n\t") {
+			return fmt.Errorf("некорректный туннель для облака KeenDNS")
+		}
+		if kind == "iface" && !isValidKernelIfaceName(name) {
+			return fmt.Errorf("некорректное имя интерфейса для облака KeenDNS")
+		}
+	}
 	if s.ListenPort < 1024 || s.ListenPort > 65535 {
 		return fmt.Errorf("порт Web UI должен быть в диапазоне 1024..65535")
 	}
@@ -117,6 +150,20 @@ func validateHTTPURL(field, raw string) error {
 		return fmt.Errorf("поле %s должно содержать корректный http/https URL", field)
 	}
 	return nil
+}
+
+func isValidKernelIfaceName(name string) bool {
+	if len(name) == 0 || len(name) > 15 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 type SettingsStore struct {

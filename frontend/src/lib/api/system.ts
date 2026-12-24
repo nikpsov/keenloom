@@ -6,6 +6,8 @@ import type {
 	BackupSectionInfo,
 	ComponentInfo,
 	ExternalHostInfo,
+	KeenDNSCloudData,
+	KeenDNSCloudMode,
 	PolicyInfo,
 	RouterDNSInfo,
 	Settings,
@@ -13,7 +15,8 @@ import type {
 	SystemInfo,
 	SystemResources,
 	UpdateBranchesResponse,
-	UpdateInfo
+	UpdateInfo,
+	UpdateRouteStatus
 } from './types';
 
 export interface ResourceRecording {
@@ -53,6 +56,13 @@ export const systemApi = {
 		request<{ restarting: boolean; message: string }>('/api/system/restart', { method: 'POST' }),
 
 	getSettings: () => request<Settings>('/api/settings'),
+	getKeenDNSCloud: () => request<KeenDNSCloudData>('/api/system/keendns-cloud'),
+	putKeenDNSCloud: (payload: { mode: KeenDNSCloudMode; target: string }) =>
+		request<KeenDNSCloudData>('/api/system/keendns-cloud', {
+			method: 'PUT',
+			body: JSON.stringify(payload)
+		}),
+	getUpdateRouteStatus: () => request<UpdateRouteStatus>('/api/system/update/route-status'),
 	listUpdateConnections: () =>
 		request<{ id: string; label: string; group: string; available: boolean }[]>('/api/system/update/connections'),
 	patchSettings: (patch: Partial<Settings>) =>

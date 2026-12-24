@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"github.com/nikpsov/keenloom/internal/cores"
 	"github.com/nikpsov/keenloom/internal/exitreg"
 	"github.com/nikpsov/keenloom/internal/integrations/awgmanager"
+	"github.com/nikpsov/keenloom/internal/keendnscloud"
 	"github.com/nikpsov/keenloom/internal/modules/hub"
 	"github.com/nikpsov/keenloom/internal/modules/vkturn"
 	"github.com/nikpsov/keenloom/internal/ndms"
@@ -123,7 +126,8 @@ func main() {
 		coreDir = filepath.Join(paths.DataDir, "cores")
 	}
 	proxies := updateproxy.Registry{awgmanager.Provider{}}
-	updateTransport := netctrl.UpdateTransport{Proxies: proxies, Settings: settings, Exits: exits}
+	updateRouteTracker := &netctrl.UpdateRouteTracker{}
+	updateTransport := netctrl.UpdateTransport{Proxies: proxies, Settings: settings, Exits: exits, Tracker: updateRouteTracker}
 	coreMgr := cores.NewManager(coreDir, "", config.DefaultCoresPublicKey, &http.Client{
 		Transport: updateTransport, Timeout: 5 * time.Minute,
 	})
@@ -149,6 +153,8 @@ func main() {
 	compMgr.Register(vkturn.NewModule())
 	compMgr.Register(hub.NewModule())
 	compMgr.Bootstrap(rootCtx)
+
+	kdnsMgr := setupKeenDNSCloud(rootCtx, settings, rci, exits)
 
 	backupMgr := backup.NewManager(backup.Options{
 		Paths:      paths,
@@ -182,8 +188,10 @@ func main() {
 		HooksInstalled:    hooksInstalled,
 		Components:        compMgr,
 		Updater:           ipkUpdater,
-		Backups:           backupMgr,
-		SSE:               sseHub,
+		Backups:            backupMgr,
+		KeenDNSCloud:       kdnsMgr,
+		UpdateRouteTracker: updateRouteTracker,
+		SSE:                sseHub,
 		LogsDir:           paths.LogsDir(),
 		EntwareArch:       coreMgr.Arch(),
 	})
@@ -222,6 +230,7 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	kdnsMgr.Shutdown(ctx)
 	compMgr.Shutdown(ctx)
 	apiSrv.Close()
 	if err := httpSrv.Shutdown(ctx); err != nil {
@@ -260,6 +269,7 @@ func runCleanup(paths config.Paths) {
 		}
 	}
 
+	keendnscloud.Cleanup(ctx)
 	netctrl.FlushAllKeenloomRules()
 	_ = ndms.RevokeRCIToken(ctx, paths.RCITokenFile())
 	ndms.RemoveHooks()
@@ -367,4 +377,76 @@ func runPreUpdateSnapshot(paths config.Paths) {
 	} else {
 		log.Printf("[keenloom] pre-update snapshot ready: %s (binaries=%v)", snap.ID, snap.IncludesBinaries)
 	}
+}
+
+func setupKeenDNSCloud(
+	ctx context.Context,
+	settings *config.SettingsStore,
+	rci *ndms.Client,
+	exits *exitreg.Registry,
+) *keendnscloud.Manager {
+	hookPath := ""
+	if runtime.GOOS == "linux" {
+		if st, err := os.Stat("/opt/etc/ndm/netfilter.d"); err == nil && st.IsDir() {
+			hookPath = keendnscloud.DefaultHookPath
+		}
+	}
+	mgr := keendnscloud.New(keendnscloud.Deps{
+		Run:    keendnscloud.DefaultRun,
+		Output: keendnscloud.DefaultOutput,
+		ResolveTarget: func(target string) (string, bool) {
+			kind, name, ok := strings.Cut(strings.TrimSpace(target), ":")
+			if !ok || name == "" {
+				return "", false
+			}
+			switch kind {
+			case "iface":
+				if !keendnscloud.ValidInterface(name) {
+					return "", false
+				}
+				return name, keendnscloud.InterfaceUsable(name)
+			case "exit":
+				if exits == nil {
+					return "", false
+				}
+				desc, found := exits.Get(name)
+				if !found || desc.KernelIface == "" {
+					return "", false
+				}
+				return desc.KernelIface, desc.State == "up" && keendnscloud.InterfaceUsable(desc.KernelIface)
+			default:
+				return "", false
+			}
+		},
+		Relays: func(rctx context.Context) ([]netip.Addr, []string, error) {
+			return rci.GetKeenDNSRelays(rctx)
+		},
+		ProbeDirect: keendnscloud.DefaultProbeDirect,
+		ProbeTunnel: keendnscloud.DefaultProbeTunnel,
+		Lookup: func(lctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(lctx, "ip4", host)
+		},
+		ResetAgent: func(rctx context.Context) {
+			_, _ = keendnscloud.ResetCloudAgent(rctx)
+		},
+		HookPath: hookPath,
+		Warn: func(msg string) {
+			log.Printf("[keendns-cloud] warning: %s", msg)
+		},
+	})
+
+	if runtime.GOOS == "linux" {
+		go func() {
+			st := settings.Get()
+			if err := mgr.Apply(ctx, keendnscloud.Config{
+				Mode:    st.EffectiveKeenDNSCloudMode(),
+				Enabled: st.KeenDNSCloudEnabled,
+				Target:  st.KeenDNSCloudTarget,
+			}); err != nil {
+				log.Printf("[keendns-cloud] initial apply failed: %v", err)
+			}
+			mgr.Run(ctx)
+		}()
+	}
+	return mgr
 }

@@ -54,7 +54,7 @@
 
 ## Маршрут обновлений
 
-Для `proxy:<URL>` транспорт использует HTTP или SOCKS5 без авторизации. Для `provider:<источник>:<id>` реестр `internal/updateproxy` разрешает адрес перед каждым HTTP-запросом, включая перенаправления. Имя целевого хоста передаётся прокси. Ошибка разрешения или подключения прерывает запрос без прямого повтора.
+Для `proxy:<URL>` транспорт использует HTTP или SOCKS5 без авторизации. Для `provider:<источник>:<id>` реестр `internal/updateproxy` разрешает адрес перед каждым HTTP-запросом, включая перенаправления. Имя целевого хоста передаётся прокси. При `updateFallbackOnly=false` ошибка разрешения или подключения прерывает запрос без прямого повтора; при `updateFallbackOnly=true` `UpdateTransport` сначала пробует прямой запрос (таймаут 5 с, кэш сбоя на 2 мин) и переключается на выбранное подключение только при недоступности прямого канала, фиксируя фактический маршрут в `UpdateRouteTracker`.
 
 Адаптер `internal/integrations/awgmanager` читает из `/opt/etc/awg-manager/subscriptions.json` только поля `id`, `label`, `enabled` и `listenPort`. Адрес всегда локальный. При ошибке чтения группа пропускается, сохранённый ID остаётся в настройках. Для удаления интеграции достаточно убрать регистрацию и импорт в `cmd/keenloom` и каталог адаптера.
 
@@ -64,7 +64,16 @@
 
 - Конфиги (flash, только через `config.WriteFileAtomic`): `/opt/etc/keenloom/` (`settings.json`, `components.json`, `rci.token`, `modules/<id>/`).
 - Рантайм (`tmpfs`): `/var/run/keenloom/` (`logs/`, `sockets/`, `pids/`, `hooks/`, `netfilter.lock`, `router-login.json`).
-- Хуки NDMS: `/opt/etc/ndm/{iflayerchanged,ifcreated,ifdestroyed,ifipchanged}.d/55-keenloom.sh` и `/opt/etc/ndm/netfilter.d/85-keenloom.sh`.
+- Хуки NDMS: `/opt/etc/ndm/{iflayerchanged,ifcreated,ifdestroyed,ifipchanged}.d/55-keenloom.sh`, `/opt/etc/ndm/netfilter.d/85-keenloom.sh` и `/opt/etc/ndm/netfilter.d/86-keenloom-keendns.sh` (при включённом направлении облака KeenDNS через туннель).
+
+## Облако KeenDNS через туннель (`internal/keendnscloud/`)
+
+Пакет `internal/keendnscloud` направляет служебный облачный трафик самого роутера (KeenDNS в облачном режиме, приложение Keenetic, RMM) через выбранный интерфейс (`exit:<id>` из `exitreg` или `iface:<name>`) на уровне ядра без зависимости от `sing-box`.
+
+- Используются выделенные ресурсы без конфликтов с NDMS (`0x0fffffff`), `fircd` (`0x40ff0000`) и `awg-manager` (`0x80000000`, таблица `1095`): `fwmark` `0x20000000/0x20000000` (бит 29), служебная метка обхода для пробников прямого канала `0x10000000/0x10000000` (бит 28), таблица и приоритет `ip rule` `1096`, `ipset` `KL_KDNS` (`hash:net`), цепочки `KL_KDNS` (`mangle OUTPUT`, только `--ctstate NEW` + `CONNMARK`) и `KL_KDNS_NAT` (`nat POSTROUTING MASQUERADE`).
+- Набор адресов собирается из статических `/24` подсетей облака Keenetic/Netcraze, DNS-резолва базовых брокеров/мастеров и активных реле из RCI `/show/ndns` и `/show/cloud` (`Client.GetKeenDNSRelays`) с фильтрацией частных/FakeIP диапазонов и атомарной подменой `ipset swap`.
+- Режимы и защита от «чёрной дыры»: поддерживаются режимы `off`, `auto` (туннель включается только после 2 подряд сбоев TCP-пробы `:443` прямого канала в обход `KL_KDNS` и возвращается напрямую после 3 подряд успешных проб) и `always`. Сквозная TCP-проба `:443` через `SO_BINDTODEVICE` проверяет реальную связность туннеля (защищает от ситуации, когда `opkgtunN` поднят, но сервер VK TURN не отвечает): при падении интерфейса или 2 подряд сбоях пробы туннеля маршрут в таблице `1096` очищается с откатом на основной WAN и перезапуском `coalagent` (`SIGTERM`).
+- Хук `/opt/etc/ndm/netfilter.d/86-keenloom-keendns.sh` записывается через `config.WriteFileAtomicIfChanged` и снимается при отключении, штатной остановке службы (`Shutdown`) и в `keenloom -cleanup`.
 
 ## Владение интерфейсами и очистка
 

@@ -48,6 +48,7 @@ type Client struct {
 	lastTokRegen time.Time
 	info         RouterInfo
 	infoLoaded   bool
+	keendns      keendnsCache
 }
 
 func NewClient(opts ClientOptions) *Client {

@@ -19,6 +19,7 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		UpdateBranch                *string `json:"updateBranch"`
 		UpdateConnection            *string `json:"updateConnection"`
 		UpdateDNS                   *string `json:"updateDns"`
+		UpdateFallbackOnly          *bool   `json:"updateFallbackOnly"`
 		GitHubRepo                  *string `json:"githubRepo"`
 		AutoSnapshotOnUpdate        *bool   `json:"autoSnapshotOnUpdate"`
 		AutoSnapshotIncludeBinaries *bool   `json:"autoSnapshotIncludeBinaries"`
@@ -48,6 +49,9 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		if patch.UpdateDNS != nil {
 			s.UpdateDNS = *patch.UpdateDNS
 		}
+		if patch.UpdateFallbackOnly != nil {
+			s.UpdateFallbackOnly = *patch.UpdateFallbackOnly
+		}
 		if patch.GitHubRepo != nil {
 			s.GitHubRepo = *patch.GitHubRepo
 		}
@@ -61,6 +65,10 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "VALIDATION_ERROR")
 		return
+	}
+
+	if updated.UpdateConnection != prev.UpdateConnection || updated.UpdateFallbackOnly != prev.UpdateFallbackOnly {
+		h.updateRouteTracker.Reset()
 	}
 
 	h.sse.Publish("settings.updated", updated)

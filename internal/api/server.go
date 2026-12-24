@@ -8,7 +8,9 @@ import (
 	"github.com/nikpsov/keenloom/internal/components"
 	"github.com/nikpsov/keenloom/internal/config"
 	"github.com/nikpsov/keenloom/internal/exitreg"
+	"github.com/nikpsov/keenloom/internal/keendnscloud"
 	"github.com/nikpsov/keenloom/internal/ndms"
+	"github.com/nikpsov/keenloom/internal/netctrl"
 	"github.com/nikpsov/keenloom/internal/updateproxy"
 	"github.com/nikpsov/keenloom/internal/updater"
 )
@@ -26,8 +28,10 @@ type ServerConfig struct {
 	HooksInstalled    bool
 	Components        *components.Manager
 	Updater           *updater.Updater
-	Backups           *backup.Manager
-	SSE               *SSEHub
+	Backups            *backup.Manager
+	KeenDNSCloud       *keendnscloud.Manager
+	UpdateRouteTracker *netctrl.UpdateRouteTracker
+	SSE                *SSEHub
 	LogsDir           string
 	EntwareArch       string
 }
@@ -51,6 +55,8 @@ func NewServer(cfg ServerConfig) *Server {
 	sysH.SetDiagnostics(cfg.Components, cfg.LogsDir, cfg.EntwareArch)
 	sysH.proxies = cfg.UpdateProxies
 	sysH.SetBackups(cfg.Backups)
+	sysH.SetKeenDNSCloud(cfg.KeenDNSCloud)
+	sysH.SetUpdateRouteTracker(cfg.UpdateRouteTracker)
 	compH := NewComponentHandlers(cfg.Components)
 
 	protected := http.NewServeMux()
@@ -66,8 +72,11 @@ func NewServer(cfg ServerConfig) *Server {
 	protected.HandleFunc("GET /api/ndms/policies", sysH.Policies)
 	protected.HandleFunc("GET /api/settings", sysH.GetSettings)
 	protected.HandleFunc("PATCH /api/settings", sysH.PatchSettings)
+	protected.HandleFunc("GET /api/system/keendns-cloud", sysH.GetKeenDNSCloud)
+	protected.HandleFunc("PUT /api/system/keendns-cloud", sysH.PutKeenDNSCloud)
 	protected.HandleFunc("GET /api/system/update", sysH.CheckUpdate)
 	protected.HandleFunc("GET /api/system/update/connections", sysH.ListUpdateConnections)
+	protected.HandleFunc("GET /api/system/update/route-status", sysH.GetUpdateRouteStatus)
 	protected.HandleFunc("GET /api/system/update/branches", sysH.ListUpdateBranches)
 	protected.HandleFunc("GET /api/system/update/changelog", sysH.UpdateChangelog)
 	protected.HandleFunc("POST /api/system/update/apply", sysH.ApplyUpdate)

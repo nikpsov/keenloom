@@ -13,7 +13,9 @@ import (
 	"github.com/nikpsov/keenloom/internal/components"
 	"github.com/nikpsov/keenloom/internal/config"
 	"github.com/nikpsov/keenloom/internal/exitreg"
+	"github.com/nikpsov/keenloom/internal/keendnscloud"
 	"github.com/nikpsov/keenloom/internal/ndms"
+	"github.com/nikpsov/keenloom/internal/netctrl"
 	"github.com/nikpsov/keenloom/internal/statuscache"
 	"github.com/nikpsov/keenloom/internal/sysmon"
 	"github.com/nikpsov/keenloom/internal/updateproxy"
@@ -39,8 +41,10 @@ type SystemHandlers struct {
 	opkgTun        *ndms.OpkgTunManager
 	exits          *exitreg.Registry
 	updater        *updater.Updater
-	backups        *backup.Manager
-	components     *components.Manager
+	backups            *backup.Manager
+	keenDNSCloud       *keendnscloud.Manager
+	updateRouteTracker *netctrl.UpdateRouteTracker
+	components         *components.Manager
 	logsDir        string
 	entwareArch    string
 	hooksInstalled bool
@@ -56,6 +60,18 @@ type SystemHandlers struct {
 
 func (h *SystemHandlers) SetBackups(mgr *backup.Manager) {
 	h.backups = mgr
+}
+
+func (h *SystemHandlers) SetKeenDNSCloud(mgr *keendnscloud.Manager) {
+	h.keenDNSCloud = mgr
+}
+
+func (h *SystemHandlers) SetUpdateRouteTracker(tr *netctrl.UpdateRouteTracker) {
+	h.updateRouteTracker = tr
+}
+
+func (h *SystemHandlers) GetUpdateRouteStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, h.updateRouteTracker.Status(h.settings.Get()))
 }
 
 func (h *SystemHandlers) SetDiagnostics(compMgr *components.Manager, logsDir, entwareArch string) {

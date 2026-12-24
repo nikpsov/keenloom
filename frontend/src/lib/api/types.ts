@@ -254,7 +254,51 @@ export interface Settings {
 	autoSnapshotOnUpdate?: boolean;
 	updateConnection?: string;
 	updateDns?: string;
+	updateFallbackOnly?: boolean;
+	keenDnsCloudEnabled?: boolean;
+	keenDnsCloudMode?: 'off' | 'auto' | 'always';
+	keenDnsCloudTarget?: string;
 	autoSnapshotIncludeBinaries?: boolean;
+}
+
+export type KeenDNSCloudMode = 'off' | 'auto' | 'always';
+
+export interface KeenDNSCloudStatus {
+	mode: KeenDNSCloudMode;
+	enabled: boolean;
+	active: boolean;
+	route: 'off' | 'direct' | 'tunnel' | 'fallback';
+	directOk?: boolean;
+	tunnelOk?: boolean;
+	reason?: string;
+	interface?: string;
+	addresses: number;
+	updatedAt?: number;
+	error?: string;
+}
+
+export interface KeenDNSCloudConnection {
+	id: string;
+	label: string;
+	group: string;
+	available: boolean;
+}
+
+export interface KeenDNSCloudData {
+	mode: KeenDNSCloudMode;
+	enabled: boolean;
+	target: string;
+	supported: boolean;
+	status: KeenDNSCloudStatus;
+	connections: KeenDNSCloudConnection[];
+}
+
+export interface UpdateRouteStatus {
+	mode: 'direct' | 'auto' | 'always';
+	lastRoute?: 'direct' | 'tunnel' | 'proxy';
+	detail?: string;
+	directOk?: boolean;
+	checkedAt?: number;
 }
 
 export interface ExternalHostCandidate {

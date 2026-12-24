@@ -102,3 +102,33 @@ func TestEffectiveCoresManifestURL(t *testing.T) {
 		}
 	})
 }
+
+func TestKeenDNSCloudSettingsValidation(t *testing.T) {
+	base := DefaultSettings()
+
+	s := base
+	s.KeenDNSCloudEnabled = true
+	if err := s.Validate(); err == nil {
+		t.Fatal("expected error when enabled with empty target")
+	}
+
+	s.KeenDNSCloudTarget = "exit:client-1"
+	if err := s.Validate(); err != nil {
+		t.Fatalf("unexpected error for exit target: %v", err)
+	}
+
+	s.KeenDNSCloudTarget = "iface:opkgtun5"
+	if err := s.Validate(); err != nil {
+		t.Fatalf("unexpected error for iface target: %v", err)
+	}
+
+	s.KeenDNSCloudTarget = "iface:bad;rm -rf /"
+	if err := s.Validate(); err == nil {
+		t.Fatal("expected error for shell-injection iface name")
+	}
+
+	s.KeenDNSCloudTarget = "proxy:socks5://127.0.0.1:1080"
+	if err := s.Validate(); err == nil {
+		t.Fatal("expected error for proxy target")
+	}
+}
