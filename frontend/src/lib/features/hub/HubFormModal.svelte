@@ -402,7 +402,7 @@
 											onchange={() => (selectedSubnets = toggleSubnet(selectedSubnets, sub.cidr))}
 										/>
 										<div class="flex flex-col gap-0.5 min-w-0 flex-1">
-											<span class="font-medium leading-tight truncate">{sub.name}{#if !isEdit && sub.description} ({sub.description}){/if}</span>
+											<span class="font-medium leading-tight truncate">{sub.description?.trim() || sub.name}</span>
 											<code class="mono text-[12.5px] text-muted">{sub.cidr}</code>
 										</div>
 									</label>

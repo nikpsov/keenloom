@@ -159,7 +159,7 @@ func (m *Manager) recordUptime(id string, online bool, now time.Time) {
 	}
 }
 
-func (m *Manager) minutesUpSlice(id string, now time.Time) []*int {
+func (m *Manager) uptimeSlices(id string, now time.Time) (upMins []*int, obsMins []*int) {
 	m.rtMu.RLock()
 	u := m.uptime[id]
 	var snap [24]uptimeSlot
@@ -168,10 +168,11 @@ func (m *Manager) minutesUpSlice(id string, now time.Time) []*int {
 	}
 	m.rtMu.RUnlock()
 	if u == nil {
-		return nil
+		return nil, nil
 	}
 	curHr := now.Unix() / 3600
-	out := make([]*int, 24)
+	upMins = make([]*int, 24)
+	obsMins = make([]*int, 24)
 	hasAny := false
 	for i := 0; i < 24; i++ {
 		hr := curHr - int64(23-i)
@@ -181,23 +182,31 @@ func (m *Manager) minutesUpSlice(id string, now time.Time) []*int {
 		}
 		slot := snap[idx]
 		if slot.hour == hr && slot.obsSec > 0 {
+			obs := (slot.obsSec + 30) / 60
+			if obs < 1 {
+				obs = 1
+			}
+			if obs > 60 {
+				obs = 60
+			}
 			downSec := slot.obsSec - slot.upSec
 			if downSec < 0 {
 				downSec = 0
 			}
-			downMins := (downSec + 30) / 60
-			if downMins > 60 {
-				downMins = 60
+			down := (downSec + 30) / 60
+			if down > obs {
+				down = obs
 			}
-			v := 60 - downMins
-			out[i] = &v
+			up := obs - down
+			upMins[i] = &up
+			obsMins[i] = &obs
 			hasAny = true
 		}
 	}
 	if !hasAny {
-		return nil
+		return nil, nil
 	}
-	return out
+	return upMins, obsMins
 }
 
 func (m *Manager) setNodeRuntime(id string, st nodeRuntimeState) {
@@ -205,6 +214,17 @@ func (m *Manager) setNodeRuntime(id string, st nodeRuntimeState) {
 	if m.nodeRT == nil {
 		m.nodeRT = make(map[string]nodeRuntimeState)
 	}
+	m.nodeRT[id] = st
+	m.rtMu.Unlock()
+}
+
+func (m *Manager) markNodeDisconnected(id string, now time.Time) {
+	m.rtMu.Lock()
+	if m.nodeRT == nil {
+		m.nodeRT = make(map[string]nodeRuntimeState)
+	}
+	st := m.nodeRT[id]
+	st.disconnectedAt = now
 	m.nodeRT[id] = st
 	m.rtMu.Unlock()
 }
@@ -220,7 +240,9 @@ func (m *Manager) nodeWithRuntime(n HubNode) HubNode {
 	if n.Meta != nil {
 		metaCopy = *n.Meta
 	}
-	metaCopy.LastCheckin = rt.lastCheckin
+	if !rt.lastCheckin.IsZero() {
+		metaCopy.LastCheckin = rt.lastCheckin
+	}
 	metaCopy.DisconnectedAt = rt.disconnectedAt
 	n.Meta = &metaCopy
 	return n

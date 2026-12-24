@@ -151,6 +151,7 @@ type RemotePeerInfo struct {
 	VirtualSourceBridge string            `json:"virtualSourceBridge,omitempty"`
 	VirtualSourceCIDR   string            `json:"virtualSourceCidr,omitempty"`
 	MinutesUp           []*int            `json:"minutesUp,omitempty"`
+	ObservedMin         []*int            `json:"observedMin,omitempty"`
 	SyncedTransportVer  string            `json:"syncedTransportVer,omitempty"`
 }
 
@@ -355,6 +356,7 @@ type NodeRuntimeView struct {
 	RemoteEndpoint      string            `json:"remoteEndpoint,omitempty"`
 	TransportReady      bool              `json:"transportReady,omitempty"`
 	MinutesUp           []*int            `json:"minutesUp,omitempty"`
+	ObservedMin         []*int            `json:"observedMin,omitempty"`
 }
 
 func normalizeProfile(p string) string {

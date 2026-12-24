@@ -451,6 +451,7 @@ export interface HubRemotePeerInfo {
 	virtualSourceBridge?: string;
 	virtualSourceCidr?: string;
 	minutesUp?: (number | null)[];
+	observedMin?: (number | null)[];
 }
 
 export interface HubPendingTransport {
@@ -493,6 +494,7 @@ export interface HubNodeView {
 	remoteEndpoint?: string;
 	transportReady?: boolean;
 	minutesUp?: (number | null)[];
+	observedMin?: (number | null)[];
 }
 
 export interface HubPublicView {

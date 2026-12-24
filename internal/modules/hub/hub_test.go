@@ -790,11 +790,19 @@ func TestUptimeRecordingAndCleanup(t *testing.T) {
 	m.recordUptime("n1", true, base.Add(2*time.Minute))
 	m.recordUptime("n1", false, base.Add(4*time.Minute))
 
-	slice := m.minutesUpSlice("n1", base.Add(4*time.Minute))
-	if len(slice) != 24 || slice[23] == nil {
-		t.Fatalf("expected current hour uptime bucket, got %v", slice)
+	up, obs := m.uptimeSlices("n1", base.Add(4*time.Minute))
+	if len(up) != 24 || up[23] == nil || obs[23] == nil {
+		t.Fatalf("expected current hour uptime bucket, got up=%v obs=%v", up, obs)
 	}
-	if *slice[23] != 58 {
-		t.Fatalf("expected 58 minutes up (2 min down), got %d", *slice[23])
+	if *up[23] != 2 || *obs[23] != 4 {
+		t.Fatalf("expected 2/4 minutes up/obs, got %d/%d", *up[23], *obs[23])
+	}
+
+	// Проверка сохранения lastCheckin при markNodeDisconnected (goodbye).
+	m.setNodeRuntime("n1", nodeRuntimeState{lastCheckin: base})
+	m.markNodeDisconnected("n1", base.Add(5*time.Minute))
+	rt := m.nodeWithRuntime(HubNode{ID: "n1"})
+	if rt.Meta == nil || !rt.Meta.LastCheckin.Equal(base) || rt.Meta.DisconnectedAt.IsZero() {
+		t.Fatalf("expected preserved lastCheckin and set disconnectedAt, got %+v", rt.Meta)
 	}
 }

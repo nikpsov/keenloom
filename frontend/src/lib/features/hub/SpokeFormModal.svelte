@@ -370,7 +370,7 @@
 												onchange={() => (selectedSubnets = toggleSubnet(selectedSubnets, sub.cidr))}
 											/>
 											<div class="flex flex-col gap-1 min-w-0 flex-1">
-												<span class="font-medium leading-tight truncate">{sub.name}</span>
+												<span class="font-medium leading-tight truncate">{sub.description?.trim() || sub.name}</span>
 												<div class="flex flex-wrap items-center gap-1.5">
 													<code class="mono text-[12.5px] text-muted">{sub.cidr}</code>
 													{#if mappedVirt}

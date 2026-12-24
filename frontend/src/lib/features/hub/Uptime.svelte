@@ -1,13 +1,38 @@
 <script lang="ts">
-	let { values, detailed = false }: { values?: (number | null)[]; detailed?: boolean } = $props();
+	let {
+		values,
+		observed,
+		detailed = false
+	}: {
+		values?: (number | null)[];
+		observed?: (number | null)[];
+		detailed?: boolean;
+	} = $props();
 	let bins = $derived(values ?? Array<null>(24).fill(null));
-	let known = $derived(bins.filter((v): v is number => v !== null));
-	let down = $derived(known.reduce((sum, v) => sum + 60 - v, 0));
+	let obsBins = $derived(observed ?? bins.map((v) => (v === null ? null : 60)));
+	let stats = $derived.by(() => {
+		let totalUp = 0;
+		let totalObs = 0;
+		let knownHours = 0;
+		for (let i = 0; i < 24; i++) {
+			const up = bins[i];
+			if (up === null) continue;
+			const obs = obsBins[i] ?? 60;
+			if (obs <= 0) continue;
+			totalUp += Math.min(up, obs);
+			totalObs += obs;
+			knownHours++;
+		}
+		return { totalUp, totalObs, totalDown: Math.max(0, totalObs - totalUp), knownHours };
+	});
 	let percent = $derived(
-		known.length ? (100 - (down * 100) / (known.length * 60)).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + '%' : '—'
+		stats.totalObs > 0
+			? ((stats.totalUp * 100) / stats.totalObs).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + '%'
+			: '—'
 	);
 	let selected = $state(23);
 	let value = $derived(bins[selected]);
+	let obsVal = $derived(obsBins[selected] ?? (value === null ? null : 60));
 	const startHour = $derived((new Date().getHours() + 1) % 24);
 	function hour(i: number) {
 		return String((startHour + i) % 24).padStart(2, '0') + ':00';
@@ -19,12 +44,18 @@
 			'–' +
 			hour(selected + 1) +
 			' · ' +
-			(value === null ? 'Нет данных' : value === 60 ? 'Без перебоев' : 60 - value + ' мин без связи')
+			(value === null || obsVal === null
+				? 'Нет данных'
+				: value >= obsVal
+					? 'Без перебоев'
+					: Math.max(1, obsVal - value) + ' мин без связи')
 	);
 	let summary = $derived(
-		!known.length
+		!stats.knownHours
 			? 'Нет данных'
-			: down + ' мин без связи' + (known.length < 24 ? ' · Нет данных за ' + (24 - known.length) + ' ч' : '')
+			: stats.totalDown +
+					' мин без связи' +
+					(stats.knownHours < 24 ? ' · Нет данных за ' + (24 - stats.knownHours) + ' ч' : '')
 	);
 </script>
 
@@ -32,7 +63,13 @@
 	{#if detailed}<strong>Связь за сутки</strong>{/if}
 	<div class="bars">
 		{#each bins as v, i}
-			<i class:missing={v === null} class:partial={v !== null && v > 0 && v < 60} class:lost={v === 0} class:active={detailed && selected === i}></i>
+			{@const obs = obsBins[i] ?? 60}
+			<i
+				class:missing={v === null}
+				class:partial={v !== null && v > 0 && v < obs}
+				class:lost={v !== null && v === 0}
+				class:active={detailed && selected === i}
+			></i>
 		{/each}
 		{#if detailed}
 			<input

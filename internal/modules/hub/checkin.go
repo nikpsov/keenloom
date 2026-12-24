@@ -460,6 +460,7 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 			}
 			otherRT := m.nodeWithRuntime(other)
 			remoteNodeSubnets = append(remoteNodeSubnets, effectiveNodeSubnets(otherRT)...)
+			upSlice, obsSlice := m.uptimeSlices(otherRT.ID, now)
 			rp := RemotePeerInfo{
 				ID:                  otherRT.ID,
 				Name:                otherRT.Name,
@@ -471,7 +472,8 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 				VirtualSubnet:       otherRT.VirtualSubnet,
 				VirtualSourceBridge: otherRT.VirtualSourceBridge,
 				VirtualSourceCIDR:   otherRT.VirtualSourceCIDR,
-				MinutesUp:           m.minutesUpSlice(otherRT.ID, now),
+				MinutesUp:           upSlice,
+				ObservedMin:         obsSlice,
 			}
 			if otherRT.Meta != nil {
 				rp.Model = otherRT.Meta.Model
@@ -555,7 +557,7 @@ func (m *Manager) handleGoodbye(_ context.Context, token string) (int, error) {
 	}
 	n := cfg.Hub.Nodes[idx]
 	now := time.Now()
-	m.setNodeRuntime(n.ID, nodeRuntimeState{disconnectedAt: now})
+	m.markNodeDisconnected(n.ID, now)
 	m.recordUptime(n.ID, false, now)
 	m.logf("узел %s (%s) отключился (goodbye)", n.Name, n.TunnelIP)
 	m.publish("hub.node.changed", map[string]any{"nodeId": n.ID})

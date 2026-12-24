@@ -34,7 +34,6 @@
 	let selectedId = $state('');
 	let expandedId = $state('');
 	let query = $state('');
-	let linkFilter = $state<'Все' | 'Избранное' | 'Нужна настройка'>('Все');
 	let nodeFilter = $state('all');
 	let groupLinksByNode = $state(loadGroupLinks());
 	let attentionOnly = $state(false);
@@ -103,8 +102,8 @@
 		return sub?.description?.trim() || sub?.name || '';
 	}
 
-	function conflictLocalBridge(hubSubnets: string[]): string {
-		return status?.localSubnets?.find((s) => hubSubnets.includes(s.cidr))?.name || 'Bridge0';
+	function conflictLocalSubnet(hubSubnets: string[]) {
+		return status?.localSubnets?.find((s) => hubSubnets.includes(s.cidr));
 	}
 
 	function formatOSVersion(raw?: string): string {
@@ -139,7 +138,7 @@
 	function formatCheckinAge(iso?: string): string {
 		if (!iso) return '';
 		const ts = Date.parse(iso);
-		if (!Number.isFinite(ts)) return '';
+		if (!Number.isFinite(ts) || ts <= 0) return '';
 		const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
 		if (diffSec < 60) return `${diffSec} с назад`;
 		const mins = Math.floor(diffSec / 60);
@@ -404,6 +403,8 @@
 		}
 		if (status?.role === 'spoke' && status.spoke) {
 			const sp = status.spoke;
+			const hubSubs = sp.profile === 'bidirectional' ? sp.hubSubnets ?? [] : [];
+			const conflictSub = sp.hubVirtualSubnet ? conflictLocalSubnet(hubSubs) : undefined;
 			return {
 				id: 'hub',
 				name: sp.hubName,
@@ -414,9 +415,11 @@
 				profile: sp.profile,
 				allowSpokeToSpoke: sp.allowSpokeToSpoke,
 				modelOverride: sp.hubModelOverride,
-				approvedSubnets: sp.profile === 'bidirectional' ? sp.hubSubnets ?? [] : [],
+				approvedSubnets: hubSubs,
 				subnetNames: sp.hubSubnetNames,
-				virtualSubnet: sp.hubVirtualSubnet,
+				virtualSubnet: conflictSub ? sp.hubVirtualSubnet : undefined,
+				virtualSourceCidr: conflictSub?.cidr,
+				virtualSourceBridge: conflictSub ? sp.hubSubnetNames?.[conflictSub.cidr] : undefined,
 				services: sp.profile === 'bidirectional' ? sp.hubServices ?? [] : [],
 				meta: {
 					model: sp.hubModel,
@@ -450,6 +453,7 @@
 			virtualSourceBridge: rp.virtualSourceBridge,
 			virtualSourceCidr: rp.virtualSourceCidr,
 			minutesUp: rp.minutesUp,
+			observedMin: rp.observedMin,
 			meta: {
 				model: rp.model,
 				displayModel: rp.displayModel,
@@ -504,15 +508,14 @@
 	);
 
 	const matchedServices = $derived(
-		allServices.filter(({ node, service, starred, link }) => {
+		allServices.filter(({ node, service }) => {
 			if (effectiveNodeFilter !== 'all' && node.id !== effectiveNodeFilter) return false;
 			const haystack = `${node.name} ${service.name}`.toLowerCase();
-			const qMatch = query
+			return query
 				.trim()
 				.toLowerCase()
 				.split(/\s+/)
 				.every((word) => haystack.includes(word));
-			return qMatch && (linkFilter === 'Все' || (linkFilter === 'Избранное' ? starred : Boolean(link.error)));
 		})
 	);
 
@@ -766,12 +769,12 @@
 		</dl>
 
 		{#if !isHub && n.enabled}
-			{#key n.id}<Uptime values={n.minutesUp} detailed />{/key}
+			{#key n.id}<Uptime values={n.minutesUp} observed={n.observedMin} detailed />{/key}
 		{/if}
 
 		{#if n.enabled}
 			<section class="kl-hub-networks">
-				<div class="kl-hub-line"><b class="kl-section-label">{isHub ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
+				<div class="kl-hub-line"><b class="kl-section-label">{isHub && !isSpokeRole ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
 				{#if standaloneVirt && n.virtualSubnet}
 					{@const srcCidr = resolvedVirtualSourceCidr(n)}
 					<div class="kl-hub-network mapped">
@@ -802,7 +805,7 @@
 		<div class="kl-hub-line kl-hub-links-head">
 			<b class="kl-section-label">Ссылки</b>
 			{#if (n.services ?? []).length > 0}
-				<button type="button" class="kl-hub-link" onclick={() => { tab = 1; query = n.name; linkFilter = 'Все'; }}>
+				<button type="button" class="kl-hub-link" onclick={() => { tab = 1; nodeFilter = n.id; query = ''; }}>
 					В каталоге <Icon name="chevron-right" size={13} />
 				</button>
 			{/if}
@@ -1033,7 +1036,7 @@
 			{/if}
 		</div>
 		{#if tab === 0 && !isHub && n.enabled}
-			<div class="kl-uptime-line"><Uptime values={n.minutesUp} /></div>
+			<div class="kl-uptime-line"><Uptime values={n.minutesUp} observed={n.observedMin} /></div>
 		{/if}
 		{#if tab === 0 && expandedId === n.id}
 			<div class="kl-hub-compact">{@render detailsCard(n, true)}</div>
@@ -1165,19 +1168,7 @@
 
 					<div class="kl-hub-tools">
 						<div class="kl-links-controls">
-							<label class="kl-hub-search">
-								<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-									<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
-								</svg>
-								<input
-									type="search"
-									class="kl-input"
-									placeholder="Найти ссылку или узел"
-									aria-label="Найти ссылку или узел"
-									bind:value={query}
-								/>
-							</label>
-							{#if nodesWithServices.length > 1}
+							{#if nodesWithServices.length > 0}
 								<label class="kl-node-filter">
 									<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 										<path d="M3 5h18l-7 8v6l-4-2v-4L3 5z" />
@@ -1195,11 +1186,35 @@
 									</select>
 								</label>
 							{/if}
+							<div class="kl-search-wrap">
+								<label class="kl-hub-search">
+									<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+									</svg>
+									<input
+										type="search"
+										class="kl-input"
+										placeholder="Найти ссылку или узел"
+										aria-label="Найти ссылку или узел"
+										bind:value={query}
+									/>
+								</label>
+								{#if query.trim() || effectiveNodeFilter !== 'all'}
+									<button
+										type="button"
+										class="kl-icon-btn kl-clear-filters-btn"
+										title="Сбросить фильтры и поиск"
+										aria-label="Сбросить фильтры и поиск"
+										onclick={() => { nodeFilter = 'all'; query = ''; }}
+									>
+										<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+											<path d="M18 6 6 18M6 6l12 12" />
+										</svg>
+									</button>
+								{/if}
+							</div>
 						</div>
 						<div class="kl-hub-filters">
-							{#each ['Все', 'Избранное', 'Нужна настройка'] as const as f}
-								<button type="button" aria-pressed={linkFilter === f} onclick={() => (linkFilter = f)}>{f}</button>
-							{/each}
 							<button
 								type="button"
 								class="kl-group-toggle"
@@ -1225,11 +1240,9 @@
 								? 'Доступ от этого узла к сетям Хаба не открыт.'
 								: !allServices.length
 									? 'Пока нет ссылок.'
-									: linkFilter === 'Избранное' && !query && effectiveNodeFilter === 'all'
-										? 'Нажмите звезду рядом со ссылкой, чтобы добавить её сюда.'
-										: 'Ничего не найдено.'}
-							{#if query || linkFilter !== 'Все' || effectiveNodeFilter !== 'all'}
-								<button type="button" class="kl-hub-link" onclick={() => { linkFilter = 'Все'; nodeFilter = 'all'; query = ''; }}>
+									: 'Ничего не найдено.'}
+							{#if query.trim() || effectiveNodeFilter !== 'all'}
+								<button type="button" class="kl-hub-link" onclick={() => { nodeFilter = 'all'; query = ''; }}>
 									Сбросить фильтры
 								</button>
 							{/if}
@@ -1520,7 +1533,9 @@
 						{@const spModelLabel = hubAsNode ? detectedModel(hubAsNode) : ''}
 						{@const spVers = hubAsNode ? formatVersions(hubAsNode) : ''}
 						{@const spLocalNets = sp.localSubnets ?? []}
-						{@const spNetCount = spLocalNets.length + (spLocalNets.length === 0 && sp.virtualSubnet ? 1 : 0)}
+						{@const spConflictSub = sp.virtualSubnet ? conflictLocalSubnet(sp.hubSubnets ?? []) : undefined}
+						{@const spHasStandaloneVirt = Boolean(sp.virtualSubnet) && (!spConflictSub || !spLocalNets.includes(spConflictSub.cidr))}
+						{@const spNetCount = spLocalNets.length + (spHasStandaloneVirt ? 1 : 0)}
 						<div class="kl-hub-manage">
 							<div class="kl-card kl-hub-card kl-hub-manage-card">
 								<div class="kl-hub-manage-row kl-spoke-manage-row">
@@ -1573,20 +1588,20 @@
 											<span class="sub">{spNetCount}</span>
 										</div>
 										<div class="kl-subnet-list">
-											{#if spLocalNets.length > 0}
-												{#each spLocalNets as cidr}
-													{@const isVirt = Boolean(sp.virtualSubnet) && (sp.hubSubnets ?? []).includes(cidr)}
-													<div class="kl-subnet-item" class:mapped={isVirt}>
-														<span>{localBridgeName(cidr) || 'Локальная сеть'}</span>
-														<span class="sub mono">{cidr}{#if isVirt} → {sp.virtualSubnet}{/if}</span>
-													</div>
-												{/each}
-											{:else if sp.virtualSubnet}
+											{#if spHasStandaloneVirt && sp.virtualSubnet}
 												<div class="kl-subnet-item mapped">
-													<span>{conflictLocalBridge(sp.hubSubnets ?? [])}</span>
-													<span class="sub mono">→ {sp.virtualSubnet}</span>
+													<span>{spConflictSub?.description?.trim() || spConflictSub?.name || 'Локальная сеть'}</span>
+													<span class="sub mono">{spConflictSub ? `${spConflictSub.cidr} → ${sp.virtualSubnet}` : `→ ${sp.virtualSubnet}`}</span>
 												</div>
-											{:else}
+											{/if}
+											{#each spLocalNets as cidr}
+												{@const isVirt = Boolean(sp.virtualSubnet) && spConflictSub?.cidr === cidr}
+												<div class="kl-subnet-item" class:mapped={isVirt}>
+													<span>{localBridgeName(cidr) || 'Локальная сеть'}</span>
+													<span class="sub mono">{cidr}{#if isVirt} → {sp.virtualSubnet}{/if}</span>
+												</div>
+											{/each}
+											{#if spNetCount === 0}
 												<span class="sub">Не открыты</span>
 											{/if}
 										</div>
@@ -2233,11 +2248,18 @@
 		min-width: min(100%, 260px);
 		flex-wrap: wrap;
 	}
+	.kl-search-wrap {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: 1;
+		min-width: min(100%, 220px);
+		max-width: 420px;
+	}
 	.kl-hub-search {
 		position: relative;
 		flex: 1;
-		min-width: min(100%, 220px);
-		max-width: 380px;
+		min-width: 0;
 	}
 	.kl-hub-search svg {
 		position: absolute;
@@ -2250,12 +2272,17 @@
 		padding-left: 40px;
 		width: 100%;
 	}
+	.kl-clear-filters-btn {
+		flex: none;
+		border: 1px solid var(--border);
+		background: var(--surface);
+	}
 	.kl-node-filter {
 		position: relative;
 		display: inline-flex;
 		align-items: center;
-		min-width: 150px;
-		max-width: 240px;
+		width: 264px;
+		flex: none;
 	}
 	.kl-node-filter svg {
 		position: absolute;
@@ -2266,6 +2293,7 @@
 	.kl-node-filter select {
 		padding-left: 32px;
 		width: 100%;
+		text-overflow: ellipsis;
 	}
 	.kl-hub-filters {
 		gap: 4px;
@@ -2613,7 +2641,7 @@
 			gap: 12px;
 			align-items: stretch;
 		}
-		.kl-hub-tools-right, .kl-hub-summary, .kl-hub-search, .kl-links-controls, .kl-node-filter {
+		.kl-hub-tools-right, .kl-hub-summary, .kl-search-wrap, .kl-hub-search, .kl-links-controls, .kl-node-filter {
 			width: 100%;
 			max-width: none;
 		}
