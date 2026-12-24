@@ -14,6 +14,7 @@
 	import HubFormModal from '$lib/features/hub/HubFormModal.svelte';
 	import HubNodeModal from '$lib/features/hub/HubNodeModal.svelte';
 	import InviteModal from '$lib/features/hub/InviteModal.svelte';
+	import WGConfigModal from '$lib/features/hub/WGConfigModal.svelte';
 	import ServiceIcon from '$lib/features/hub/ServiceIcon.svelte';
 	import Uptime from '$lib/features/hub/Uptime.svelte';
 	import { detectedModel, serviceLink, virtualSource } from '$lib/features/hub/services';
@@ -94,6 +95,28 @@
 	let inviteOpen = $state(false);
 	let inviteTitle = $state('');
 	let inviteText = $state('');
+
+	let wgConfigOpen = $state(false);
+	let wgConfigNodeId = $state('');
+	let wgConfigTitle = $state('');
+
+	function isDeviceNode(n: HubNodeView): boolean {
+		return n.kind === 'device';
+	}
+
+	function isManualRouterNode(n: HubNodeView): boolean {
+		return n.kind === 'manual_router';
+	}
+
+	function isManagedNode(n: HubNodeView): boolean {
+		return !n.kind || n.kind === 'keenloom';
+	}
+
+	function clientScopeLabel(scope?: string): string {
+		if (scope === 'all_hub') return 'Вся сеть Хаба';
+		if (scope === 'internet') return 'Весь интернет';
+		return 'Сеть Хаба';
+	}
 
 	let logOpen = $state(false);
 
@@ -246,9 +269,13 @@
 	}
 
 	async function handleNodeCreated(res: { node: HubNodeView; invite: string }) {
-		inviteTitle = `Ссылка подключения — ${res.node.name}`;
-		inviteText = res.invite;
-		inviteOpen = true;
+		if (!isManagedNode(res.node)) {
+			openNodeWGConfig(res.node);
+		} else {
+			inviteTitle = `Ссылка подключения — ${res.node.name}`;
+			inviteText = res.invite;
+			inviteOpen = true;
+		}
 		await refreshSilent();
 	}
 
@@ -261,15 +288,46 @@
 		});
 	}
 
+	function openNodeWGConfig(node: HubNodeView) {
+		wgConfigNodeId = node.id;
+		wgConfigTitle = isDeviceNode(node) ? `QR-код и конфиг — ${node.name}` : `Конфиг и CLI — ${node.name}`;
+		wgConfigOpen = true;
+	}
+
+	async function handleRotateNodeKey(node: HubNodeView) {
+		const ok = await ui.confirm({
+			title: `Перевыпустить ключ для «${node.name}»?`,
+			message: 'Старый ключ WireGuard будет немедленно отозван. Потребуется заново отсканировать QR-код или загрузить новый .conf.',
+			confirmLabel: 'Перевыпустить',
+			danger: true
+		});
+		if (!ok) return;
+		await runBusy(async () => {
+			await api.hubRotateNodeKey(node.id);
+			app.notifySuccess(`Ключ для «${node.name}» обновлён`);
+			await refreshSilent();
+			openNodeWGConfig(node);
+		});
+	}
+
 	async function handleApplyPendingTransport() {
 		const hub = status?.hub;
 		if (!hub?.pendingTransport) return;
-		const ready = hub.nodes.filter((n) => n.transportReady).length;
-		const total = hub.nodes.length;
-		if (ready < total) {
+		const managed = hub.nodes.filter(isManagedNode);
+		const manualCount = hub.nodes.length - managed.length;
+		const ready = managed.filter((n) => n.transportReady).length;
+		const total = managed.length;
+		if (ready < total || manualCount > 0) {
+			const parts: string[] = [];
+			if (ready < total) {
+				parts.push(`К переходу готовы ${ready} из ${total} узлов Keenloom. Несинхронизированные узлы потребуют обновления ссылки klhub:// вручную.`);
+			}
+			if (manualCount > 0) {
+				parts.push(`Устройств и роутеров без Keenloom: ${manualCount} — для них потребуется обновить .conf или QR-код вручную.`);
+			}
 			const ok = await ui.confirm({
 				title: 'Применить переход сейчас?',
-				message: `К переходу готовы ${ready} из ${total} узлов. Несинхронизированные узлы потребуют обновления ссылки klhub:// вручную.`,
+				message: parts.join(' '),
 				confirmLabel: 'Применить',
 				danger: true
 			});
@@ -478,6 +536,7 @@
 	});
 
 	function needsAttention(n: HubNodeView): boolean {
+		if (isDeviceNode(n)) return false;
 		return Boolean(n.pendingSubnets?.length) || (n.enabled && !n.online);
 	}
 
@@ -489,7 +548,8 @@
 
 	const catalogNodes = $derived.by<HubNodeView[]>(() => {
 		if (status?.role === 'spoke' && status.spoke?.profile !== 'bidirectional') return [];
-		return hubAsNode ? [hubAsNode, ...spokeNodes] : spokeNodes;
+		const routers = spokeNodes.filter((n) => !isDeviceNode(n));
+		return hubAsNode ? [hubAsNode, ...routers] : routers;
 	});
 
 	const nodesWithServices = $derived(catalogNodes.filter((n) => (n.services ?? []).length > 0));
@@ -706,10 +766,15 @@
 						class:off={!n.enabled}
 						title={!n.enabled ? 'Отключён' : n.online ? 'В сети' : 'Не в сети'}
 					>
-						{#if isHub}<Icon name="hub" size={19} />{:else}{@render routerGlyph()}{/if}
+						{#if isHub}<Icon name="hub" size={19} />{:else if isDeviceNode(n)}<Icon name="user" size={19} />{:else}{@render routerGlyph()}{/if}
 					</span>
 					<div class="kl-heading-text">
-						<strong>{n.name}{#if isHub} <span class="kl-hub-badge">Хаб</span>{/if}</strong>
+						<strong>
+							{n.name}
+							{#if isHub} <span class="kl-hub-badge">Хаб</span>{/if}
+							{#if !isHub && isDeviceNode(n)} <span class="kl-badge">Устройство</span>{/if}
+							{#if !isHub && isManualRouterNode(n)} <span class="kl-badge">Без Keenloom</span>{/if}
+						</strong>
 						<div class="kl-ip-copy"><CopyButton value={stripMask(n.tunnelIp)} muted /></div>
 					</div>
 				</div>
@@ -740,12 +805,14 @@
 			</div>
 		{/if}
 
-		{#if !isHub && (!n.online || !n.enabled || n.meta?.remoteAdmin === false) && (!isCompact || modelLabel || vers)}
+		{#if !isHub && !isDeviceNode(n) && (!n.online || !n.enabled || (isManagedNode(n) && n.meta?.remoteAdmin === false)) && (!isCompact || modelLabel || vers)}
 			<p class="kl-hub-notice">
 				{!n.enabled
 					? 'Включите узел в разделе «Управление».'
 					: !n.online
-						? 'Нет свежих данных. Проверьте питание и интернет на удалённом роутере.'
+						? isManualRouterNode(n)
+							? 'Нет активного рукопожатия WireGuard. Проверьте подключение на роутере.'
+							: 'Нет свежих данных. Проверьте питание и интернет на удалённом роутере.'
 						: 'Чтобы открыть панели, разрешите удалённый доступ на этом роутере.'}
 			</p>
 		{/if}
@@ -753,9 +820,14 @@
 		<dl class="kl-hub-dl">
 			<div><dt>Подключение</dt><dd>{isHub ? (isSpokeRole ? 'Главный хаб' : 'Локальный узел') : n.transport === 'ndms-wg' || n.transport === 'wg' ? 'WireGuard' : n.transport}</dd></div>
 			{#if !isHub}
-				<div><dt>Доступ узла</dt><dd class="kl-dd-icon">{@render accessIcon(n.profile)}<span>{profileLabel(n.profile)}</span></dd></div>
+				{#if isDeviceNode(n)}
+					<div><dt>Доступ устройства</dt><dd>{clientScopeLabel(n.clientScope)}</dd></div>
+					{#if n.clientDns}<div><dt>DNS</dt><dd class="mono">{n.clientDns}</dd></div>{/if}
+				{:else}
+					<div><dt>Доступ узла</dt><dd class="kl-dd-icon">{@render accessIcon(n.profile)}<span>{profileLabel(n.profile)}</span></dd></div>
+				{/if}
 			{/if}
-			{#if !isHub && n.profile === 'bidirectional'}
+			{#if !isHub && !isDeviceNode(n) && n.profile === 'bidirectional'}
 				<div>
 					<dt>Видеть другие узлы</dt>
 					<dd class="kl-dd-icon">
@@ -768,11 +840,19 @@
 			{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
 		</dl>
 
-		{#if !isHub && n.enabled}
+		{#if !isHub && !isManagedNode(n) && !isSpokeRole}
+			<div class="flex flex-wrap gap-2">
+				<button type="button" class="kl-btn kl-btn-sm" onclick={() => openNodeWGConfig(n)}>
+					<Icon name="qr" size={14} /> {isDeviceNode(n) ? 'QR-код и .conf' : 'Конфиг .conf и CLI'}
+				</button>
+			</div>
+		{/if}
+
+		{#if !isHub && isManagedNode(n) && n.enabled}
 			{#key n.id}<Uptime values={n.minutesUp} observed={n.observedMin} detailed />{/key}
 		{/if}
 
-		{#if n.enabled}
+		{#if n.enabled && !isDeviceNode(n)}
 			<section class="kl-hub-networks">
 				<div class="kl-hub-line"><b class="kl-section-label">{isHub && !isSpokeRole ? 'Локальные сети' : 'Доступные сети'}</b><span class="sub">{netCount}</span></div>
 				{#if standaloneVirt && n.virtualSubnet}
@@ -802,30 +882,32 @@
 			</section>
 		{/if}
 
-		<div class="kl-hub-line kl-hub-links-head">
-			<b class="kl-section-label">Ссылки</b>
-			{#if (n.services ?? []).length > 0}
-				<button type="button" class="kl-hub-link" onclick={() => { tab = 1; nodeFilter = n.id; query = ''; }}>
-					В каталоге <Icon name="chevron-right" size={13} />
-				</button>
-			{/if}
-		</div>
-		{#each n.services ?? [] as s}
-			{@const link = serviceLink(n, s)}
-			<button type="button" class="kl-hub-service" onclick={() => void openServiceAction(n, s)}>
-				<ServiceIcon icon={s.icon} />
-				<span>{s.name}</span>
-				{#if link.error}
-					<small>Настроить</small>
-				{:else}
-					<Icon name={link.copy ? 'copy' : 'external'} size={15} />
+		{#if !isDeviceNode(n)}
+			<div class="kl-hub-line kl-hub-links-head">
+				<b class="kl-section-label">Ссылки</b>
+				{#if (n.services ?? []).length > 0}
+					<button type="button" class="kl-hub-link" onclick={() => { tab = 1; nodeFilter = n.id; query = ''; }}>
+						В каталоге <Icon name="chevron-right" size={13} />
+					</button>
 				{/if}
-			</button>
-		{:else}
-			<p class="sub">Ссылок пока нет.</p>
-		{/each}
-		{#if !isSpokeRole}
-			<button type="button" class="kl-hub-link" onclick={() => openEditNode(n, 1, true)}>+ Добавить ссылку</button>
+			</div>
+			{#each n.services ?? [] as s}
+				{@const link = serviceLink(n, s)}
+				<button type="button" class="kl-hub-service" onclick={() => void openServiceAction(n, s)}>
+					<ServiceIcon icon={s.icon} />
+					<span>{s.name}</span>
+					{#if link.error}
+						<small>Настроить</small>
+					{:else}
+						<Icon name={link.copy ? 'copy' : 'external'} size={15} />
+					{/if}
+				</button>
+			{:else}
+				<p class="sub">Ссылок пока нет.</p>
+			{/each}
+			{#if !isSpokeRole}
+				<button type="button" class="kl-hub-link" onclick={() => openEditNode(n, 1, true)}>+ Добавить ссылку</button>
+			{/if}
 		{/if}
 	</div>
 {/snippet}
@@ -865,7 +947,7 @@
 							class:off={!n.enabled}
 							title={!n.enabled ? 'Отключён' : n.online ? 'В сети' : 'Не в сети'}
 						>
-							{#if isHub}<Icon name="hub" size={19} />{:else}{@render routerGlyph()}{/if}
+							{#if isHub}<Icon name="hub" size={19} />{:else if isDeviceNode(n)}<Icon name="user" size={19} />{:else}{@render routerGlyph()}{/if}
 						</span>
 					</button>
 					<span class="kl-id-text">
@@ -876,7 +958,9 @@
 						>
 							<b title={n.name}>{n.name}</b>
 							{#if isHub}<span class="kl-hub-badge">Хаб</span>{/if}
-							{#if status?.hub?.pendingTransport && !isHub}
+							{#if !isHub && isDeviceNode(n)}<span class="kl-badge">Устройство</span>{/if}
+							{#if !isHub && isManualRouterNode(n)}<span class="kl-badge">Без Keenloom</span>{/if}
+							{#if status?.hub?.pendingTransport && !isHub && isManagedNode(n)}
 								<span class="kl-badge {n.transportReady ? 'kl-badge-ok' : 'kl-badge-warn'}">
 									{n.transportReady ? '✓ Готов' : 'Sync'}
 								</span>
@@ -912,6 +996,8 @@
 					<span class="sub kl-access-label">
 						{#if isHub}
 							{isSpokeRole ? 'Главный хаб' : 'Локальный узел'}
+						{:else if isDeviceNode(n)}
+							<span>{clientScopeLabel(n.clientScope)}</span>
 						{:else}
 							{@render accessIcon(n.profile)}
 							<span>{profileLabel(n.profile)}</span>
@@ -951,6 +1037,10 @@
 						<span class="sub">Текущий роутер</span>
 					{:else if isHub && isSpokeRole && status?.spoke?.profile !== 'bidirectional'}
 						<span class="sub">Доступ к сетям Хаба закрыт</span>
+					{:else if !isHub && !isManagedNode(n) && !isSpokeRole}
+						<button type="button" class="kl-btn kl-btn-sm" onclick={(e) => { e.stopPropagation(); openNodeWGConfig(n); }}>
+							<Icon name="qr" size={14} /> {isDeviceNode(n) ? 'QR / .conf' : '.conf / CLI'}
+						</button>
 					{:else}
 						{@render adminButtons(n)}
 					{/if}
@@ -990,7 +1080,13 @@
 							</div>
 						{:else}
 							{#if !standaloneVirt}
-								<span class="sub">{n.profile === 'admin_only' ? 'Разрешено только управление роутером.' : 'Нет разрешённых сетей'}</span>
+								<span class="sub">
+									{isDeviceNode(n)
+										? clientScopeLabel(n.clientScope)
+										: n.profile === 'admin_only'
+											? 'Разрешено только управление роутером.'
+											: 'Нет разрешённых сетей'}
+								</span>
 							{/if}
 						{/each}
 					</div>
@@ -1004,15 +1100,27 @@
 					{/if}
 				</div>
 				<div class="kl-hub-actions">
-					<button
-						type="button"
-						class="kl-icon-btn kl-node-act"
-						title="Ссылка-приглашение"
-						aria-label="Ссылка подключения · {n.name}"
-						onclick={() => void openNodeInvite(n)}
-					>
-						<Icon name="key" size={15} /><span class="kl-mob-btn-label">Ссылка</span>
-					</button>
+					{#if isManagedNode(n)}
+						<button
+							type="button"
+							class="kl-icon-btn kl-node-act"
+							title="Ссылка-приглашение"
+							aria-label="Ссылка подключения · {n.name}"
+							onclick={() => void openNodeInvite(n)}
+						>
+							<Icon name="key" size={15} /><span class="kl-mob-btn-label">Ссылка</span>
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="kl-icon-btn kl-node-act"
+							title={isDeviceNode(n) ? 'QR-код и .conf' : 'Конфиг .conf и CLI'}
+							aria-label="Конфиг WireGuard · {n.name}"
+							onclick={() => openNodeWGConfig(n)}
+						>
+							<Icon name="qr" size={15} /><span class="kl-mob-btn-label">{isDeviceNode(n) ? 'QR / .conf' : '.conf'}</span>
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="kl-icon-btn kl-node-act"
@@ -1025,10 +1133,15 @@
 					<MoreMenu label="Ещё · {n.name}">
 						{#snippet children(close)}
 							<button type="button" class="kl-more-menu-item" onclick={() => { close(); void handleToggleNodeEnabled(n); }}>
-								{n.enabled ? 'Отключить узел' : 'Включить узел'}
+								{n.enabled ? (isDeviceNode(n) ? 'Отключить устройство' : 'Отключить узел') : isDeviceNode(n) ? 'Включить устройство' : 'Включить узел'}
 							</button>
+							{#if !isManagedNode(n)}
+								<button type="button" class="kl-more-menu-item" onclick={() => { close(); void handleRotateNodeKey(n); }}>
+									Перевыпустить ключ
+								</button>
+							{/if}
 							<button type="button" class="kl-more-menu-item is-danger" onclick={() => { close(); void handleDeleteNode(n); }}>
-								Удалить узел
+								{isDeviceNode(n) ? 'Удалить устройство' : 'Удалить узел'}
 							</button>
 						{/snippet}
 					</MoreMenu>
@@ -1045,7 +1158,7 @@
 				</div>
 			{/if}
 		</div>
-		{#if tab === 0 && !isHub && n.enabled}
+		{#if tab === 0 && !isHub && isManagedNode(n) && n.enabled}
 			<div class="kl-uptime-line"><Uptime values={n.minutesUp} observed={n.observedMin} /></div>
 		{/if}
 		{#if tab === 0 && expandedId === n.id}
@@ -1431,19 +1544,21 @@
 
 									{#if hub.pendingTransport}
 										{@const pt = hub.pendingTransport}
-										{@const readyNodes = hub.nodes.filter((n) => n.transportReady).length}
+										{@const managedNodes = hub.nodes.filter(isManagedNode)}
+										{@const manualNodesCount = hub.nodes.length - managedNodes.length}
+										{@const readyNodes = managedNodes.filter((n) => n.transportReady).length}
 										<div class="px-4 py-3 border-t border-border bg-subpanel flex flex-wrap items-center justify-between gap-3">
 											<div class="flex flex-col gap-0.5 text-[13px] min-w-0">
 												<div class="font-semibold flex items-center gap-2 flex-wrap">
 													<span>Подготовлен переход транспорта:</span>
 													<span class="kl-proto-tag">{pt.ascEnabled ? 'AmneziaWG' : 'WireGuard'}</span>
 													<span class="tabular">:{pt.listenPort}</span>
-													<span class="kl-badge {readyNodes === hub.nodes.length ? 'kl-badge-ok' : 'kl-badge-warn'}">
-														Готово узлов: {readyNodes} / {hub.nodes.length}
+													<span class="kl-badge {readyNodes === managedNodes.length ? 'kl-badge-ok' : 'kl-badge-warn'}">
+														Готово узлов: {readyNodes} / {managedNodes.length}
 													</span>
 												</div>
 												<div class="text-[12px] text-muted">
-													Онлайн-узлы получают новые параметры через check-in. После нажатия «Применить переход» они переподключатся автоматически.
+													Онлайн-узлы получают новые параметры через check-in. После нажатия «Применить переход» они переподключатся автоматически.{manualNodesCount > 0 ? ` Для ${manualNodesCount} устройств/роутеров без Keenloom потребуется обновить .conf или QR-код вручную.` : ''}
 												</div>
 											</div>
 											<div class="flex items-center gap-2 shrink-0">
@@ -1697,6 +1812,7 @@
 	onSaved={refreshSilent}
 />
 <InviteModal bind:open={inviteOpen} title={inviteTitle} invite={inviteText} />
+<WGConfigModal bind:open={wgConfigOpen} nodeId={wgConfigNodeId} title={wgConfigTitle} />
 <LiveLogModal
 	bind:open={logOpen}
 	title={status?.role === 'spoke' ? 'Логи подключения к Хабу' : 'Логи Хаба'}

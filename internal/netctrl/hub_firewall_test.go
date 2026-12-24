@@ -118,3 +118,43 @@ func TestRenderNetfilterHookHubNetmap(t *testing.T) {
 		t.Errorf("unexpected self-loop NAT RETURN rule in script:\n%s", script)
 	}
 }
+
+func TestRenderNetfilterHookHubClientPeers(t *testing.T) {
+	hubRule := HubFirewallRule{
+		ID:           "wg",
+		KernelIface:  "nwg5",
+		Role:         "hub",
+		HubSubnet:    "10.100.0.1/24",
+		LocalSubnets: []string{"192.168.1.0/24"},
+		ClientPeers: []HubClientPeerRule{
+			{
+				TunnelIP:      "10.100.0.5",
+				AllowHubLAN:   true,
+				RemoteSubnets: []string{"192.168.2.0/24"},
+				AllowNodes:    true,
+			},
+			{
+				TunnelIP:      "10.100.0.6",
+				AllowHubLAN:   true,
+				AllowNodes:    true,
+				AllowInternet: true,
+			},
+		},
+	}
+
+	script := RenderNetfilterHookAll(nil, []HubFirewallRule{hubRule}, "")
+	wants := []string{
+		"ensure_top_rule filter FORWARD -i nwg5 -s 10.100.0.5/32 -d 192.168.1.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule filter FORWARD -i nwg5 -o nwg5 -s 10.100.0.5/32 -d 10.100.0.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule filter FORWARD -i nwg5 -o nwg5 -s 10.100.0.5/32 -d 192.168.2.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule nat POSTROUTING -s 10.100.0.5/32 -d 192.168.1.0/24 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
+		"ensure_top_rule nat POSTROUTING -s 10.100.0.5/32 -d 192.168.2.0/24 -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
+		"ensure_top_rule filter FORWARD -i nwg5 -s 10.100.0.6/32 ! -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule nat POSTROUTING -s 10.100.0.6/32 ! -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
+	}
+	for _, want := range wants {
+		if !strings.Contains(script, want) {
+			t.Errorf("missing expected client peer rule:\n%s\nin script:\n%s", want, script)
+		}
+	}
+}

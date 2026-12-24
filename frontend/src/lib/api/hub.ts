@@ -1,5 +1,5 @@
 import { request } from './client';
-import type { HubDecodedInvite, HubNodeView, HubStatusView, HubSuggestView } from './types';
+import type { HubDecodedInvite, HubNodeView, HubNodeWGConfig, HubStatusView, HubSuggestView } from './types';
 
 export const hubApi = {
 	hubStatus: () => request<HubStatusView>('/api/modules/hub/status'),
@@ -25,6 +25,11 @@ export const hubApi = {
 	hubAddNode: (payload: {
 		services?: HubNodeView['services'];
 		name: string;
+		kind?: string;
+		clientScope?: string;
+		clientDns?: string;
+		approvedSubnets?: string[];
+		wgPublicKey?: string;
 		modelOverride?: string;
 		transport?: string;
 		profile?: string;
@@ -53,6 +58,15 @@ export const hubApi = {
 		}),
 	hubNodeInvite: (id: string) =>
 		request<{ invite: string }>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/invite`),
+	hubNodeWGConfig: (id: string, iface?: string) => {
+		const qs = iface ? `?iface=${encodeURIComponent(iface)}` : '';
+		return request<HubNodeWGConfig>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/wg-config${qs}`);
+	},
+	hubRotateNodeKey: (id: string) =>
+		request<{ id: string; hasPrivateKey: boolean }>(
+			`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/rotate-key`,
+			{ method: 'POST' }
+		),
 
 	hubDecodeInvite: (invite: string) =>
 		request<HubDecodedInvite>('/api/modules/hub/invite/decode', {

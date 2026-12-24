@@ -119,7 +119,7 @@ func (m *Manager) sampleHubUptime(now time.Time) {
 		return
 	}
 	for _, n := range cfg.Hub.Nodes {
-		if !n.Enabled {
+		if !n.Enabled || !n.IsManaged() {
 			continue
 		}
 		online := isNodeMetaOnline(m.nodeWithRuntime(n))

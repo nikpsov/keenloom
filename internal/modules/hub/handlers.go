@@ -121,11 +121,16 @@ func (h *apiHandlers) AddNode(w http.ResponseWriter, r *http.Request) {
 			Services:          node.Services,
 			ID:                node.ID,
 			Name:              node.Name,
+			Kind:              node.EffectiveKind(),
+			ClientScope:       node.ClientScope,
+			ClientDNS:         node.ClientDNS,
+			HasPrivateKey:     node.WGPrivateKey != "",
 			Enabled:           node.Enabled,
 			Transport:         node.Transport,
 			TunnelIP:          node.TunnelIP,
 			Profile:           node.Profile,
 			AllowSpokeToSpoke: node.AllowSpokeToSpoke,
+			ApprovedSubnets:   node.ApprovedSubnets,
 		},
 		"invite": invite,
 	})
@@ -209,6 +214,38 @@ func (h *apiHandlers) NodeInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"invite": invite})
+}
+
+func (h *apiHandlers) NodeWGConfig(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	iface := r.URL.Query().Get("iface")
+	res, err := h.mgr.BuildNodeWGConfig(id, iface)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrNodeNotFound) || errors.Is(err, ErrNotConfigured) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "NODE_WG_CONFIG_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *apiHandlers) RotateNodeKey(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	node, err := h.mgr.RotateNodeKey(r.Context(), id)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrNodeNotFound) || errors.Is(err, ErrNotConfigured) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error(), "ROTATE_NODE_KEY_FAILED")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":            node.ID,
+		"hasPrivateKey": node.WGPrivateKey != "",
+	})
 }
 
 func (h *apiHandlers) DecodeInvite(w http.ResponseWriter, r *http.Request) {

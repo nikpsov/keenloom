@@ -450,6 +450,8 @@ export interface UserLinkResponse {
    ========================================================================= */
 
 export type HubNodeProfile = 'admin_only' | 'hub_to_spoke' | 'bidirectional';
+export type HubNodeKind = 'keenloom' | 'device' | 'manual_router';
+export type HubClientScope = 'hub_lan' | 'all_hub' | 'internet';
 export type HubRole = '' | 'hub' | 'spoke';
 
 export interface HubIfaceSubnet {
@@ -504,6 +506,22 @@ export interface HubRemotePeerInfo {
 	observedMin?: (number | null)[];
 }
 
+export interface HubNodeWGConfig {
+	nodeId: string;
+	name: string;
+	kind: HubNodeKind | string;
+	filename: string;
+	config: string;
+	qrCodeDataUrl?: string;
+	keeneticCli?: string;
+	keeneticCliFull?: string;
+	keeneticIface?: string;
+	ascEnabled: boolean;
+	hasPrivateKey: boolean;
+	allowedIps: string[];
+	warnings?: string[];
+}
+
 export interface HubPendingTransport {
 	version: string;
 	listenPort: number;
@@ -524,6 +542,10 @@ export interface HubNodeView {
 	services?: NodeService[];
 	id: string;
 	name: string;
+	kind?: HubNodeKind | string;
+	clientScope?: HubClientScope | string;
+	clientDns?: string;
+	hasPrivateKey?: boolean;
 	enabled: boolean;
 	transport: string;
 	tunnelIp: string;
@@ -545,6 +567,22 @@ export interface HubNodeView {
 	transportReady?: boolean;
 	minutesUp?: (number | null)[];
 	observedMin?: (number | null)[];
+}
+
+export interface HubNodeWGConfig {
+	nodeId: string;
+	name: string;
+	kind: HubNodeKind | string;
+	filename: string;
+	config: string;
+	qrCodeDataUrl?: string;
+	keeneticCli?: string;
+	keeneticCliFull?: string;
+	keeneticIface?: string;
+	ascEnabled: boolean;
+	hasPrivateKey: boolean;
+	allowedIps: string[];
+	warnings?: string[];
 }
 
 export interface HubPublicView {

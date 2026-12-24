@@ -468,12 +468,15 @@ func (m *Manager) handleCheckin(ctx context.Context, token string, req CheckinRe
 	var remotePeers []RemotePeerInfo
 	if cfg.Hub.AllowSpokeToSpoke && n.AllowSpokeToSpoke && n.Profile == ProfileBidirectional {
 		for _, other := range cfg.Hub.Nodes {
-			if other.ID == n.ID || !other.Enabled || !other.AllowSpokeToSpoke || other.Profile != ProfileBidirectional {
+			if other.ID == n.ID || !other.Enabled || other.IsDevice() || !other.AllowSpokeToSpoke || other.Profile != ProfileBidirectional {
 				continue
 			}
 			otherRT := m.nodeWithRuntime(other)
 			remoteNodeSubnets = append(remoteNodeSubnets, effectiveNodeSubnets(otherRT)...)
-			upSlice, obsSlice := m.uptimeSlices(otherRT.ID, now)
+			var upSlice, obsSlice []*int
+			if otherRT.IsManaged() {
+				upSlice, obsSlice = m.uptimeSlices(otherRT.ID, now)
+			}
 			rp := RemotePeerInfo{
 				ID:                  otherRT.ID,
 				Name:                otherRT.Name,

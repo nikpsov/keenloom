@@ -86,6 +86,16 @@ type HubPeerForwardRule struct {
 	AllowSpokeToSpoke bool     // разрешить видимость других узлов с таким же флагом
 }
 
+// HubClientPeerRule описывает правила доступа для клиентского устройства (телефон / ПК),
+// подключённого к Хабу напрямую по WireGuard / AmneziaWG без собственной LAN.
+type HubClientPeerRule struct {
+	TunnelIP      string   // статический туннельный IPv4 клиента (например "10.100.0.5")
+	AllowHubLAN   bool     // доступ к локальным подсетям Хаба
+	RemoteSubnets []string // подсети удалённых узлов, доступные клиенту (режим all_hub / internet)
+	AllowNodes    bool     // доступ к служебным туннельным IP узлов (10.100.0.X) для админок
+	AllowInternet bool     // выход в интернет через Хаб (0.0.0.0/0)
+}
+
 // HubFirewallRule описывает правила фаервола, NAT-исключений и MSS для компонента «Хаб».
 type HubFirewallRule struct {
 	ID                string               // короткий ID, например "hub_wg" или "hub_spoke"
@@ -103,6 +113,7 @@ type HubFirewallRule struct {
 	AllowSpokeToHub   bool                 // на узле: разрешить исходящий FORWARD из LocalSubnets в туннель
 	AllowSpokeToSpoke bool                 // на Хабе: глобально разрешить Spoke-to-Spoke
 	ForwardPeers      []HubPeerForwardRule // на Хабе: гранулярные правила по узлам
+	ClientPeers       []HubClientPeerRule  // на Хабе: правила доступа для клиентских устройств (телефон / ПК)
 	NetmapRealCIDR    string               // на узле: реальная LAN-подсеть для 1:1 NETMAP (например 192.168.1.0/24)
 	NetmapVirtualCIDR string               // на узле: виртуальная подсеть 1:1 (например 192.168.109.0/24)
 	MasqueradeToCIDRs []string             // на Хабе: виртуальные подсети узлов (MASQUERADE на -o KernelIface при совпадении LAN)
@@ -387,6 +398,36 @@ func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule) {
 				}
 			}
 		}
+
+		// Правила доступа для клиентских устройств (телефон / ПК).
+		hubNet, _ := normalizeSubnet(hr.HubSubnet)
+		for _, cp := range hr.ClientPeers {
+			clientIP := parseValidIPv4(cp.TunnelIP)
+			if clientIP == "" {
+				continue
+			}
+			if cp.AllowInternet {
+				fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -s %s/32 ! -o %s -m comment --comment %s -j ACCEPT\n",
+					hr.KernelIface, clientIP, hr.KernelIface, tag)
+			} else if cp.AllowHubLAN {
+				for _, loc := range hr.LocalSubnets {
+					if locNet, _ := normalizeSubnet(loc); locNet != "" {
+						fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -s %s/32 -d %s -m comment --comment %s -j ACCEPT\n",
+							hr.KernelIface, clientIP, locNet, tag)
+					}
+				}
+			}
+			if cp.AllowNodes && hubNet != "" {
+				fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -o %s -s %s/32 -d %s -m comment --comment %s -j ACCEPT\n",
+					hr.KernelIface, hr.KernelIface, clientIP, hubNet, tag)
+			}
+			for _, rem := range cp.RemoteSubnets {
+				if remNet, _ := normalizeSubnet(rem); remNet != "" {
+					fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -o %s -s %s/32 -d %s -m comment --comment %s -j ACCEPT\n",
+						hr.KernelIface, hr.KernelIface, clientIP, remNet, tag)
+				}
+			}
+		}
 		return
 	}
 
@@ -447,6 +488,33 @@ func renderHubNATRules(b *bytes.Buffer, hr HubFirewallRule) {
 		fmt.Fprintf(b, "        ensure_top_rule nat PREROUTING -i %s -d %s -m comment --comment %s -j NETMAP --to %s\n", hr.KernelIface, virtNet, tag, realNet)
 		if !strings.EqualFold(hr.Role, "hub") {
 			fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -o %s -s %s -m comment --comment %s -j NETMAP --to %s\n", hr.KernelIface, realNet, tag, virtNet)
+		}
+	}
+	// Трафик клиентских устройств (телефон / ПК): маскарадим при выходе в LAN/WAN и к удалённым узлам,
+	// чтобы домашние устройства (с локальным фаерволом) и узлы (без 10.100.0.X в AllowedIPs) всегда отвечали.
+	if strings.EqualFold(hr.Role, "hub") {
+		for _, cp := range hr.ClientPeers {
+			clientIP := parseValidIPv4(cp.TunnelIP)
+			if clientIP == "" {
+				continue
+			}
+			if cp.AllowInternet {
+				fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -s %s/32 ! -o %s -m comment --comment %s -j MASQUERADE\n",
+					clientIP, hr.KernelIface, tag)
+			} else if cp.AllowHubLAN {
+				for _, loc := range hr.LocalSubnets {
+					if locNet, _ := normalizeSubnet(loc); locNet != "" {
+						fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -s %s/32 -d %s -m comment --comment %s -j MASQUERADE\n",
+							clientIP, locNet, tag)
+					}
+				}
+			}
+			for _, rem := range cp.RemoteSubnets {
+				if remNet, _ := normalizeSubnet(rem); remNet != "" {
+					fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -s %s/32 -d %s -o %s -m comment --comment %s -j MASQUERADE\n",
+						clientIP, remNet, hr.KernelIface, tag)
+				}
+			}
 		}
 	}
 	// Трафик к служебным туннельным IP (10.100.0.X на Хабе / 10.100.0.1 на Узле) всегда маскарадим
@@ -524,4 +592,12 @@ func sanitizeTag(id string) string {
 		return "SRV"
 	}
 	return b.String()
+}
+
+func parseValidIPv4(raw string) string {
+	ip := net.ParseIP(strings.TrimSpace(raw)).To4()
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
 }

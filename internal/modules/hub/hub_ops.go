@@ -194,7 +194,14 @@ func (m *Manager) UpdateHub(ctx context.Context, req UpdateHubRequest) error {
 				}
 			}
 
-			if req.StageTransport && len(cfg.Hub.Nodes) > 0 {
+			hasManaged := false
+			for _, n := range cfg.Hub.Nodes {
+				if n.IsManaged() {
+					hasManaged = true
+					break
+				}
+			}
+			if req.StageTransport && hasManaged {
 				cfg.Hub.WG.Pending = &PendingTransport{
 					Version:    randomHex(6),
 					ListenPort: targetPort,

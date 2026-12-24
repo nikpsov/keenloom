@@ -153,6 +153,12 @@ func (m *Module) MountAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /hub/nodes/{id}/invite", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.NodeInvite(w, r) })
 	})
+	mux.HandleFunc("GET /hub/nodes/{id}/wg-config", func(w http.ResponseWriter, r *http.Request) {
+		m.withAPI(w, func(h *apiHandlers) { h.NodeWGConfig(w, r) })
+	})
+	mux.HandleFunc("POST /hub/nodes/{id}/rotate-key", func(w http.ResponseWriter, r *http.Request) {
+		m.withAPI(w, func(h *apiHandlers) { h.RotateNodeKey(w, r) })
+	})
 	mux.HandleFunc("/nodes/{id}/proxy/{target}", func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.ProxyNode(w, r) })
 	})

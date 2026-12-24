@@ -24,6 +24,14 @@ const (
 	ProfileHubToSpoke    = "hub_to_spoke"
 	ProfileBidirectional = "bidirectional"
 
+	NodeKindKeenloom     = "keenloom"      // управляемый роутер с агентом keenloom (по умолчанию)
+	NodeKindDevice       = "device"        // телефон / ПК (WireGuard / AmneziaWG без своей LAN)
+	NodeKindManualRouter = "manual_router" // роутер без Entware (Keenetic / OpenWrt / MikroTik)
+
+	ClientScopeHubLAN   = "hub_lan"  // доступ только к домашней сети Хаба
+	ClientScopeAllHub   = "all_hub"  // доступ к сети Хаба и всем доступным узлам
+	ClientScopeInternet = "internet" // весь трафик через интернет Хаба (0.0.0.0/0) + доступ к сети Хаба
+
 	ViaModeGateway = "gateway" // туннель ведёт прямо на роутер-хаб (endpoint = шлюз туннеля, например 10.77.66.1)
 	ViaModeTransit = "transit" // туннель ведёт на VPS / другой сервер (endpoint = внешний HubHost, маршрут через туннель)
 	ViaModeCustom  = "custom"  // ручной внутренний IP хаба (EndpointOverride)
@@ -99,6 +107,9 @@ type HubNode struct {
 	Services            []NodeService     `json:"services,omitempty"`
 	ID                  string            `json:"id"`
 	Name                string            `json:"name"`
+	Kind                string            `json:"kind,omitempty"`        // "" | "keenloom" | "device" | "manual_router"
+	ClientScope         string            `json:"clientScope,omitempty"` // для kind="device": "hub_lan" | "all_hub" | "internet"
+	ClientDNS           string            `json:"clientDns,omitempty"`   // для kind="device": опциональный DNS (IPv4)
 	Enabled             bool              `json:"enabled"`
 	Transport           string            `json:"transport"` // "ndms-wg"
 	TunnelIP            string            `json:"tunnelIp"`  // статический IP, например "10.100.0.2"
@@ -336,6 +347,10 @@ type NodeRuntimeView struct {
 	Services            []NodeService     `json:"services,omitempty"`
 	ID                  string            `json:"id"`
 	Name                string            `json:"name"`
+	Kind                string            `json:"kind"`
+	ClientScope         string            `json:"clientScope,omitempty"`
+	ClientDNS           string            `json:"clientDns,omitempty"`
+	HasPrivateKey       bool              `json:"hasPrivateKey,omitempty"`
 	Enabled             bool              `json:"enabled"`
 	Transport           string            `json:"transport"`
 	TunnelIP            string            `json:"tunnelIp"`
@@ -368,4 +383,46 @@ func normalizeProfile(p string) string {
 	default:
 		return ProfileAdminOnly
 	}
+}
+
+func normalizeKind(k string) string {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case NodeKindDevice:
+		return NodeKindDevice
+	case NodeKindManualRouter:
+		return NodeKindManualRouter
+	default:
+		return NodeKindKeenloom
+	}
+}
+
+func normalizeClientScope(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case ClientScopeAllHub:
+		return ClientScopeAllHub
+	case ClientScopeInternet:
+		return ClientScopeInternet
+	default:
+		return ClientScopeHubLAN
+	}
+}
+
+func (n HubNode) EffectiveKind() string {
+	return normalizeKind(n.Kind)
+}
+
+func (n HubNode) IsManaged() bool {
+	return n.EffectiveKind() == NodeKindKeenloom
+}
+
+func (n HubNode) IsDevice() bool {
+	return n.EffectiveKind() == NodeKindDevice
+}
+
+func (n HubNode) IsManualRouter() bool {
+	return n.EffectiveKind() == NodeKindManualRouter
+}
+
+func (n HubNode) EffectiveClientScope() string {
+	return normalizeClientScope(n.ClientScope)
 }

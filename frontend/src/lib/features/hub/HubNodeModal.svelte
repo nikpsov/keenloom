@@ -1,7 +1,14 @@
 <script lang="ts">
 	import FormField from '$lib/components/patterns/FormField.svelte';
 	import { tick, untrack } from 'svelte';
-	import { api, type HubNodeProfile, type NodeService, type HubNodeView } from '$lib/api';
+	import {
+		api,
+		type HubClientScope,
+		type HubNodeKind,
+		type HubNodeProfile,
+		type NodeService,
+		type HubNodeView
+	} from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
@@ -9,8 +16,20 @@
 	import { detectedModel, ipv4, serviceLink } from './services';
 	import { PROFILE_TIP } from './asc';
 
+	const KIND_TIP = [
+		'Роутер с Keenloom — автоматическая синхронизация подсетей, маршрутов и 24-часовой статус по ссылке klhub://.',
+		'Телефон или ПК — выдача QR-кода и файла .conf для приложения WireGuard или AmneziaWG.',
+		'Роутер без Entware — файл .conf и команды CLI для Keenetic, OpenWrt или MikroTik без установки Keenloom.'
+	].join('\n');
+
+	const CLIENT_SCOPE_TIP = [
+		'Только домашняя сеть Хаба — доступ к роутеру Хаба и устройствам в его локальной сети.',
+		'Вся сеть Хаба — доступ к домашней сети Хаба и ко всем подключённым удалённым узлам.',
+		'Весь интернет через Хаб — весь трафик устройства пойдёт через интернет Хаба, плюс доступ ко всей сети Хаба.'
+	].join('\n');
+
 	/**
-	 * Единая модалка добавления и редактирования узла на Хабе.
+	 * Единая модалка добавления и редактирования узла / устройства на Хабе.
 	 */
 	let {
 		open = $bindable(false),
@@ -23,7 +42,7 @@
 		onSaved
 	}: {
 		open: boolean;
-		/** `null` = добавление нового узла. */
+		/** `null` = добавление нового узла или устройства. */
 		node: HubNodeView | null;
 		initialTab?: 0 | 1;
 		addOnOpen?: boolean;
@@ -35,9 +54,14 @@
 
 	const isEdit = $derived(node !== null);
 
+	let kind = $state<HubNodeKind>('keenloom');
 	let name = $state('');
 	let modelOverride = $state('');
 	let profile = $state<HubNodeProfile>('bidirectional');
+	let clientScope = $state<HubClientScope>('hub_lan');
+	let clientDns = $state('');
+	let manualSubnetsText = $state('');
+	let customPubKey = $state('');
 	let allowS2S = $state(false);
 	let virtualSubnet = $state('');
 	let saving = $state(false);
@@ -45,11 +69,32 @@
 	let tab = $state(0);
 	let editing = $state<NodeService | null>(null);
 	let form: HTMLFormElement;
-	let servicesEditor: HubServicesEditor | undefined;
+	let servicesEditor = $state<HubServicesEditor | undefined>(undefined);
+
+	const isDevice = $derived(kind === 'device');
+	const isManualRouter = $derived(kind === 'manual_router');
+	const showLinksTab = $derived(!isDevice);
 
 	const previewNode = $derived<HubNodeView | null>(
 		node ? { ...node, profile, virtualSubnet: virtualSubnet.trim() } : null
 	);
+
+	function parseSubnetsInput(raw: string): string[] {
+		return raw
+			.split(/[\s,;]+/)
+			.map((s) => s.trim())
+			.filter(Boolean);
+	}
+
+	function normalizeNodeKind(k?: string): HubNodeKind {
+		if (k === 'device' || k === 'manual_router') return k;
+		return 'keenloom';
+	}
+
+	function normalizeScope(s?: string): HubClientScope {
+		if (s === 'all_hub' || s === 'internet') return s;
+		return 'hub_lan';
+	}
 
 	function switchTab(event: KeyboardEvent) {
 		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -64,7 +109,6 @@
 		if (isOpen && !wasOpen) {
 			untrack(() => {
 				saving = false;
-				tab = initialTab;
 				editing = null;
 				const sourceServices = node?.services ?? [];
 				services = sourceServices.map((service) => ({ ...service, ip: service.ip ?? '' }));
@@ -73,22 +117,34 @@
 						? services[editServiceIndex]
 						: null;
 				if (node) {
+					kind = normalizeNodeKind(node.kind);
 					name = node.name;
 					modelOverride = node.modelOverride ?? '';
 					profile =
 						node.profile === 'admin_only' || node.profile === 'hub_to_spoke' || node.profile === 'bidirectional'
 							? node.profile
 							: 'admin_only';
+					clientScope = normalizeScope(node.clientScope);
+					clientDns = node.clientDns ?? '';
+					manualSubnetsText = (node.approvedSubnets ?? []).join(', ');
+					customPubKey = '';
 					allowS2S = node.allowSpokeToSpoke;
 					virtualSubnet = node.virtualSubnet || '';
+					tab = kind === 'device' ? 0 : initialTab;
 				} else {
+					kind = 'keenloom';
 					name = '';
 					modelOverride = '';
 					profile = 'bidirectional';
+					clientScope = 'hub_lan';
+					clientDns = '';
+					manualSubnetsText = '';
+					customPubKey = '';
 					allowS2S = allowSpokeToSpoke;
 					virtualSubnet = '';
+					tab = initialTab;
 				}
-				if (addOnOpen) {
+				if (addOnOpen && kind !== 'device') {
 					void tick().then(() => servicesEditor?.addService());
 				}
 			});
@@ -96,17 +152,25 @@
 		wasOpen = isOpen;
 	});
 
+	$effect(() => {
+		if (isDevice && tab !== 0) {
+			tab = 0;
+		}
+	});
+
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		if (saving) return;
-		for (const input of form.querySelectorAll<HTMLInputElement>('[data-service] input[inputmode="decimal"]')) {
-			const ip = input.value.trim();
-			input.setCustomValidity(ip && ipv4(ip) === null ? 'Введите IP устройства, например 192.168.1.80' : '');
-		}
-		for (const input of form.querySelectorAll<HTMLInputElement>('[data-target]')) {
-			const target = input.value.trim();
-			const link = target && previewNode ? serviceLink(previewNode, { name: '', port: 0, target }) : null;
-			input.setCustomValidity(link?.error ?? '');
+		if (!isDevice) {
+			for (const input of form.querySelectorAll<HTMLInputElement>('[data-service] input[inputmode="decimal"]')) {
+				const ip = input.value.trim();
+				input.setCustomValidity(ip && ipv4(ip) === null ? 'Введите IP устройства, например 192.168.1.80' : '');
+			}
+			for (const input of form.querySelectorAll<HTMLInputElement>('[data-target]')) {
+				const target = input.value.trim();
+				const link = target && previewNode ? serviceLink(previewNode, { name: '', port: 0, target }) : null;
+				input.setCustomValidity(link?.error ?? '');
+			}
 		}
 		const invalid = form.querySelector<HTMLInputElement>('input:invalid');
 		if (invalid) {
@@ -117,37 +181,64 @@
 			invalid.reportValidity();
 			return;
 		}
-		const cleanedServices = services.map((s) => ({
-			...s,
-			name: s.name.trim(),
-			ip: s.ip?.trim() || undefined,
-			target: s.target?.trim() || undefined,
-			icon: s.icon && s.icon !== 'Ссылка' ? s.icon : undefined
-		}));
+		const cleanedServices = isDevice
+			? []
+			: services.map((s) => ({
+					...s,
+					name: s.name.trim(),
+					ip: s.ip?.trim() || undefined,
+					target: s.target?.trim() || undefined,
+					icon: s.icon && s.icon !== 'Ссылка' ? s.icon : undefined
+				}));
+		const manualSubnets = isManualRouter ? parseSubnetsInput(manualSubnetsText) : undefined;
 		saving = true;
 		try {
 			if (node) {
-				await api.hubUpdateNode(node.id, {
-					services: cleanedServices,
-					name: name.trim() !== node.name ? name.trim() : undefined,
-					modelOverride: modelOverride.trim() !== (node.modelOverride ?? '') ? modelOverride.trim() : undefined,
-					profile: profile !== node.profile ? profile : undefined,
-					allowSpokeToSpoke: allowS2S !== node.allowSpokeToSpoke ? allowS2S : undefined,
-					virtualSubnet: virtualSubnet.trim() !== (node.virtualSubnet ?? '') ? virtualSubnet.trim() : undefined
-				});
+				const payload: Record<string, unknown> = {
+					name: name.trim() !== node.name ? name.trim() : undefined
+				};
+				if (isDevice) {
+					if (clientScope !== normalizeScope(node.clientScope)) payload.clientScope = clientScope;
+					if (clientDns.trim() !== (node.clientDns ?? '')) payload.clientDns = clientDns.trim();
+				} else {
+					payload.services = cleanedServices;
+					if (modelOverride.trim() !== (node.modelOverride ?? '')) payload.modelOverride = modelOverride.trim();
+					if (profile !== node.profile) payload.profile = profile;
+					if (allowS2S !== node.allowSpokeToSpoke) payload.allowSpokeToSpoke = allowS2S;
+					if (!isManualRouter && virtualSubnet.trim() !== (node.virtualSubnet ?? '')) {
+						payload.virtualSubnet = virtualSubnet.trim();
+					}
+					if (isManualRouter && manualSubnets) {
+						payload.approvedSubnets = manualSubnets;
+						payload.hasApproved = true;
+					}
+				}
+				await api.hubUpdateNode(node.id, payload);
 				open = false;
-				app.notifySuccess('Настройки узла сохранены');
+				app.notifySuccess(isDevice ? 'Настройки устройства сохранены' : 'Настройки узла сохранены');
 				await onSaved();
 			} else {
 				const res = await api.hubAddNode({
 					name: name.trim(),
-					...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
-					services: cleanedServices,
-					profile,
-					allowSpokeToSpoke: allowS2S
+					kind,
+					...(isDevice
+						? {
+								clientScope,
+								...(clientDns.trim() ? { clientDns: clientDns.trim() } : {})
+							}
+						: {
+								...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
+								services: cleanedServices,
+								profile,
+								allowSpokeToSpoke: allowS2S,
+								...(isManualRouter && manualSubnets?.length ? { approvedSubnets: manualSubnets } : {})
+							}),
+					...(!isEdit && kind !== 'keenloom' && customPubKey.trim() ? { wgPublicKey: customPubKey.trim() } : {})
 				});
 				open = false;
-				app.notifySuccess(`Узел «${res.node.name}» добавлен`);
+				app.notifySuccess(
+					isDevice ? `Устройство «${res.node.name}» добавлено` : `Узел «${res.node.name}» добавлен`
+				);
 				await onCreated(res);
 			}
 		} catch (err) {
@@ -156,56 +247,121 @@
 			saving = false;
 		}
 	}
+
+	const modalTitle = $derived(
+		isEdit
+			? isDevice
+				? 'Настройки устройства'
+				: 'Настройки узла'
+			: isDevice
+				? 'Добавить устройство'
+				: 'Добавить узел'
+	);
+
+	const submitLabel = $derived(
+		saving
+			? 'Сохранение…'
+			: isEdit
+				? 'Сохранить'
+				: isDevice
+					? 'Создать и получить QR / .conf'
+					: isManualRouter
+						? 'Создать и получить .conf'
+						: 'Создать и получить ссылку'
+	);
 </script>
 
-<Modal
-	bind:open
-	title={isEdit ? 'Настройки узла' : 'Добавить узел'}
-	subtitle={node?.name ?? ''}
-	width="540px"
->
+<Modal bind:open title={modalTitle} subtitle={node?.name ?? ''} width="540px">
 	{#snippet subheader()}
-		<div class="kl-tablist px-5 !mb-0" role="tablist" aria-label="Настройки узла">
-			{#each ['Общее', 'Ссылки'] as label, i}
-				<button
-					type="button"
-					class="kl-tab"
-					role="tab"
-					id="node-tab-{i}"
-					aria-selected={tab === i}
-					aria-controls="node-panel-{i}"
-					tabindex={tab === i ? 0 : -1}
-					onclick={() => (tab = i)}
-					onkeydown={switchTab}
-				>
-					{label}
-					{#if i === 1 && services.length}<span class="kl-tab-count tabular">{services.length}</span>{/if}
-				</button>
-			{/each}
-		</div>
+		{#if showLinksTab}
+			<div class="kl-tablist px-5 !mb-0" role="tablist" aria-label="Настройки узла">
+				{#each ['Общее', 'Ссылки'] as label, i}
+					<button
+						type="button"
+						class="kl-tab"
+						role="tab"
+						id="node-tab-{i}"
+						aria-selected={tab === i}
+						aria-controls="node-panel-{i}"
+						tabindex={tab === i ? 0 : -1}
+						onclick={() => (tab = i)}
+						onkeydown={switchTab}
+					>
+						{label}
+						{#if i === 1 && services.length}<span class="kl-tab-count tabular">{services.length}</span>{/if}
+					</button>
+				{/each}
+			</div>
+		{/if}
 	{/snippet}
 
 	<form bind:this={form} novalidate class="kl-dialog-form" onsubmit={handleSubmit}>
 		<div class="kl-dialog-body">
 			<div role="tabpanel" id="node-panel-0" aria-labelledby="node-tab-0" hidden={tab !== 0}>
-					<div class="flex flex-col gap-4">
-						<label class="flex flex-col gap-1.5 kl-label">
-							Имя узла
-							<input class="kl-input" type="text" placeholder="Роутер-2" bind:value={name} required />
-						</label>
+				<div class="flex flex-col gap-4">
+					{#if !isEdit}
+						<FormField for="hubNodeKind" label="Что подключаем" hint={KIND_TIP}>
+							<select id="hubNodeKind" class="kl-select" bind:value={kind}>
+								<option value="keenloom">Роутер с Keenloom (ссылка klhub://)</option>
+								<option value="device">Телефон или ПК (QR-код и .conf)</option>
+								<option value="manual_router">Роутер без Entware (.conf и CLI)</option>
+							</select>
+						</FormField>
+					{/if}
+
+					<label class="flex flex-col gap-1.5 kl-label">
+						{isDevice ? 'Название устройства' : 'Имя узла'}
+						<input
+							class="kl-input"
+							type="text"
+							placeholder={isDevice ? 'Телефон Ивана' : isManualRouter ? 'Дача (Keenetic)' : 'Роутер-2'}
+							bind:value={name}
+							required
+						/>
+					</label>
+
+					{#if isDevice}
+						<FormField for="hubClientScope" label="Доступ устройства" hint={CLIENT_SCOPE_TIP}>
+							<select id="hubClientScope" class="kl-select" bind:value={clientScope}>
+								<option value="hub_lan">Только домашняя сеть Хаба</option>
+								<option value="all_hub">Вся сеть Хаба (Хаб и узлы)</option>
+								<option value="internet">Весь интернет через Хаб</option>
+							</select>
+						</FormField>
+
+						<FormField
+							for="hubClientDns"
+							label="DNS-сервер (необязательно)"
+							hint="Для режима «Весь интернет через Хаб» по умолчанию подставляется 1.1.1.1. Можно указать локальный IP Хаба (например 192.168.1.1) для домашних имён."
+						>
+							<input
+								id="hubClientDns"
+								class="kl-input mono"
+								type="text"
+								inputmode="decimal"
+								placeholder={clientScope === 'internet' ? '1.1.1.1' : 'Не задан'}
+								bind:value={clientDns}
+							/>
+						</FormField>
+					{:else}
 						<label class="flex flex-col gap-1.5 kl-label">
 							Модель роутера
 							<input
 								class="kl-input"
 								type="text"
 								maxlength="80"
-								placeholder={(node && detectedModel({ meta: node.meta })) || 'Определится при подключении'}
+								placeholder={isManualRouter
+									? 'Например, Keenetic Hopper'
+									: (node && detectedModel({ meta: node.meta })) || 'Определится при подключении'}
 								bind:value={modelOverride}
 							/>
-							<span class="text-[12px] font-normal text-muted">
-								Оставьте поле пустым для автоматического определения модели.
-							</span>
+							{#if !isManualRouter}
+								<span class="text-[12px] font-normal text-muted">
+									Оставьте поле пустым для автоматического определения модели.
+								</span>
+							{/if}
 						</label>
+
 						<FormField for="hubNodeProf" label="Доступ узла" hint={PROFILE_TIP}>
 							<select id="hubNodeProf" class="kl-select" bind:value={profile}>
 								<option value="admin_only">Только управление</option>
@@ -213,7 +369,24 @@
 								<option value="bidirectional">Обмен сетями</option>
 							</select>
 						</FormField>
-						{#if isEdit && profile !== 'admin_only'}
+
+						{#if isManualRouter && profile !== 'admin_only'}
+							<FormField
+								for="hubManualSubnets"
+								label="Домашние подсети роутера"
+								hint="Укажите через запятую локальные подсети за этим роутером (например 192.168.2.0/24). Если подсеть совпадает с домашней сетью Хаба, смените её на одном из роутеров — устройства Хаба при этом всё равно будут доступны по виртуальной сети 10.100.1.0/24."
+							>
+								<input
+									id="hubManualSubnets"
+									class="kl-input mono"
+									type="text"
+									placeholder="192.168.2.0/24"
+									bind:value={manualSubnetsText}
+								/>
+							</FormField>
+						{/if}
+
+						{#if isEdit && !isManualRouter && profile !== 'admin_only'}
 							<FormField
 								for="hubNodeVS"
 								label="Разведение адресов (необязательно)"
@@ -222,6 +395,7 @@
 								<input id="hubNodeVS" class="kl-input mono" type="text" placeholder="10.100.2.0/24" bind:value={virtualSubnet} />
 							</FormField>
 						{/if}
+
 						{#if allowSpokeToSpoke && profile === 'bidirectional'}
 							<label class="flex items-center justify-between gap-3 pt-2 border-t border-border cursor-pointer">
 								<div>
@@ -231,23 +405,43 @@
 								<input type="checkbox" switch bind:checked={allowS2S} aria-label="Видеть другие узлы" />
 							</label>
 						{/if}
-					</div>
-				</div>
+					{/if}
 
-			<div role="tabpanel" id="node-panel-1" aria-labelledby="node-tab-1" hidden={tab !== 1}>
-				<HubServicesEditor
-					bind:this={servicesEditor}
-					bind:services
-					bind:editing
-					{previewNode}
-					hint="Для ссылки на роутер оставьте IP пустым. Для устройства в сети узла укажите домашний IP. Хаб сам подставит виртуальный адрес, если сети совпадают."
-				/>
+					{#if !isEdit && kind !== 'keenloom'}
+						<details class="kl-disclosure">
+							<summary>Дополнительно: свой публичный ключ WireGuard</summary>
+							<div class="pt-2">
+								<label class="flex flex-col gap-1.5 kl-label">
+									Публичный ключ (необязательно)
+									<input
+										class="kl-input mono"
+										type="text"
+										placeholder="Оставьте пустым для автогенерации ключей и QR-кода"
+										bind:value={customPubKey}
+									/>
+								</label>
+							</div>
+						</details>
+					{/if}
+				</div>
 			</div>
+
+			{#if showLinksTab}
+				<div role="tabpanel" id="node-panel-1" aria-labelledby="node-tab-1" hidden={tab !== 1}>
+					<HubServicesEditor
+						bind:this={servicesEditor}
+						bind:services
+						bind:editing
+						{previewNode}
+						hint="Для ссылки на роутер оставьте IP пустым. Для устройства в сети узла укажите домашний IP. Хаб сам подставит виртуальный адрес, если сети совпадают."
+					/>
+				</div>
+			{/if}
 		</div>
 		<div class="kl-dialog-footer">
 			<button type="button" class="kl-btn" onclick={() => (open = false)}>Отмена</button>
 			<button type="submit" class="kl-btn kl-btn-primary" disabled={saving}>
-				{saving ? 'Сохранение…' : isEdit ? 'Сохранить' : 'Создать и получить ссылку'}
+				{submitLabel}
 			</button>
 		</div>
 	</form>

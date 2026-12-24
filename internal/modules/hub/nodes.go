@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
@@ -63,10 +64,39 @@ func validateServices(services []NodeService) error {
 type AddNodeRequest struct {
 	Services          []NodeService `json:"services,omitempty"`
 	Name              string        `json:"name"`
+	Kind              string        `json:"kind,omitempty"`        // "keenloom" | "device" | "manual_router"
+	ClientScope       string        `json:"clientScope,omitempty"` // для device: "hub_lan" | "all_hub" | "internet"
+	ClientDNS         string        `json:"clientDns,omitempty"`   // для device: опциональный DNS IPv4
+	ApprovedSubnets   []string      `json:"approvedSubnets,omitempty"`
+	WGPublicKey       string        `json:"wgPublicKey,omitempty"` // опциональный внешний публичный ключ (для device / manual_router)
 	ModelOverride     string        `json:"modelOverride,omitempty"`
 	Transport         string        `json:"transport,omitempty"`
 	Profile           string        `json:"profile,omitempty"`
 	AllowSpokeToSpoke bool          `json:"allowSpokeToSpoke"`
+}
+
+func validateWGPublicKey(raw string) (string, error) {
+	key := strings.TrimSpace(raw)
+	if key == "" {
+		return "", nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(decoded) != 32 {
+		return "", errors.New("некорректный публичный ключ WireGuard (ожидается 32 байта в base64)")
+	}
+	return key, nil
+}
+
+func validateClientDNS(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil || !addr.Is4() {
+		return "", errors.New("укажите корректный IPv4-адрес DNS")
+	}
+	return addr.String(), nil
 }
 
 func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, string, error) {
@@ -76,37 +106,65 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		return HubNode{}, "", errors.New("укажите имя узла")
+		return HubNode{}, "", errors.New("укажите имя")
 	}
 	if cfg.Hub.WG == nil || !cfg.Hub.WG.Enabled {
 		return HubNode{}, "", errors.New("интерфейс WireGuard Хаба не инициализирован")
 	}
+	kind := normalizeKind(req.Kind)
 	tunIP, err := allocateNextNodeIP(cfg.Hub.HubSubnet, cfg.Hub.Nodes)
 	if err != nil {
 		return HubNode{}, "", err
 	}
 
-	priv, pub, err := GenerateWGKeyPair()
-	if err != nil {
-		return HubNode{}, "", err
+	var priv, pub string
+	if customPub := strings.TrimSpace(req.WGPublicKey); customPub != "" && kind != NodeKindKeenloom {
+		pub, err = validateWGPublicKey(customPub)
+		if err != nil {
+			return HubNode{}, "", err
+		}
+	} else {
+		priv, pub, err = GenerateWGKeyPair()
+		if err != nil {
+			return HubNode{}, "", err
+		}
 	}
 
 	if err := validateServices(req.Services); err != nil {
 		return HubNode{}, "", err
 	}
+	clientDNS, err := validateClientDNS(req.ClientDNS)
+	if err != nil {
+		return HubNode{}, "", err
+	}
+
 	node := HubNode{
 		Services:          req.Services,
 		ID:                "n-" + randomHex(4),
 		Name:              name,
+		Kind:              kind,
 		ModelOverride:     strings.TrimSpace(req.ModelOverride),
 		Enabled:           true,
 		Transport:         TransportNDMSWG,
 		TunnelIP:          tunIP,
 		Profile:           normalizeProfile(req.Profile),
 		AllowSpokeToSpoke: req.AllowSpokeToSpoke,
-		Token:             randomToken(24),
 		WGPrivateKey:      priv,
 		WGPublicKey:       pub,
+	}
+	switch kind {
+	case NodeKindKeenloom:
+		node.Token = randomToken(24)
+	case NodeKindDevice:
+		node.ClientScope = normalizeClientScope(req.ClientScope)
+		node.ClientDNS = clientDNS
+		node.Profile = ProfileAdminOnly
+		node.AllowSpokeToSpoke = false
+		node.Services = nil
+	case NodeKindManualRouter:
+		if len(req.ApprovedSubnets) > 0 {
+			node.ApprovedSubnets = filterSafeSubnets(req.ApprovedSubnets, cfg.Hub.LocalSubnets)
+		}
 	}
 
 	cfg.Hub.Nodes = append(cfg.Hub.Nodes, node)
@@ -116,9 +174,12 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 	if err := m.applyHubRuntime(ctx); err != nil {
 		log.Printf("[hub] applyHubRuntime after AddNode: %v", err)
 	}
-	invite, err := m.buildInvite(cfg.Hub, node)
-	if err != nil {
-		return node, "", err
+	var invite string
+	if node.IsManaged() {
+		invite, err = m.buildInvite(cfg.Hub, node)
+		if err != nil {
+			return node, "", err
+		}
 	}
 	m.publish("hub.node.changed", map[string]any{"nodeId": node.ID})
 	return node, invite, nil
@@ -127,6 +188,8 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 type UpdateNodeRequest struct {
 	Services          []NodeService `json:"services,omitempty"`
 	Name              *string       `json:"name,omitempty"`
+	ClientScope       *string       `json:"clientScope,omitempty"`
+	ClientDNS         *string       `json:"clientDns,omitempty"`
 	ModelOverride     *string       `json:"modelOverride,omitempty"`
 	Enabled           *bool         `json:"enabled,omitempty"`
 	Profile           *string       `json:"profile,omitempty"`
@@ -149,7 +212,7 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 		}
 		n := &cfg.Hub.Nodes[idx]
 		before := *n
-		if req.Services != nil {
+		if req.Services != nil && !n.IsDevice() {
 			if err := validateServices(req.Services); err != nil {
 				return false, err
 			}
@@ -164,29 +227,43 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 		if req.Enabled != nil {
 			n.Enabled = *req.Enabled
 		}
-		if req.Profile != nil {
-			n.Profile = normalizeProfile(*req.Profile)
-		}
-		if req.AllowSpokeToSpoke != nil {
-			n.AllowSpokeToSpoke = *req.AllowSpokeToSpoke
-		}
-		if req.HasApproved || req.ApprovedSubnets != nil {
-			n.ApprovedSubnets = filterSafeSubnets(req.ApprovedSubnets, cfg.Hub.LocalSubnets)
-		}
-		if req.VirtualSubnet != nil {
-			vs := strings.TrimSpace(*req.VirtualSubnet)
-			if vs == "" {
-				n.VirtualSubnet = ""
-			} else if canon, _, _, err := ndms.NormalizeNetworkCIDR(vs); err == nil {
-				n.VirtualSubnet = canon
+		if n.IsDevice() {
+			if req.ClientScope != nil {
+				n.ClientScope = normalizeClientScope(*req.ClientScope)
+			}
+			if req.ClientDNS != nil {
+				dns, err := validateClientDNS(*req.ClientDNS)
+				if err != nil {
+					return false, err
+				}
+				n.ClientDNS = dns
+			}
+		} else {
+			if req.Profile != nil {
+				n.Profile = normalizeProfile(*req.Profile)
+			}
+			if req.AllowSpokeToSpoke != nil {
+				n.AllowSpokeToSpoke = *req.AllowSpokeToSpoke
+			}
+			if req.HasApproved || req.ApprovedSubnets != nil {
+				n.ApprovedSubnets = filterSafeSubnets(req.ApprovedSubnets, cfg.Hub.LocalSubnets)
+			}
+			if req.VirtualSubnet != nil {
+				vs := strings.TrimSpace(*req.VirtualSubnet)
+				if vs == "" {
+					n.VirtualSubnet = ""
+				} else if canon, _, _, err := ndms.NormalizeNetworkCIDR(vs); err == nil {
+					n.VirtualSubnet = canon
+				}
 			}
 		}
 		saved = *n
 		// Ссылки хранятся на Хабе и не участвуют в настройке туннеля и маршрутов.
 		networkChanged = before.Name != n.Name || before.Enabled != n.Enabled || before.Profile != n.Profile ||
 			before.AllowSpokeToSpoke != n.AllowSpokeToSpoke || before.VirtualSubnet != n.VirtualSubnet ||
+			before.ClientScope != n.ClientScope ||
 			!equalStringSlices(before.ApprovedSubnets, n.ApprovedSubnets)
-		return networkChanged || before.ModelOverride != n.ModelOverride || !slices.Equal(before.Services, n.Services), nil
+		return networkChanged || before.ModelOverride != n.ModelOverride || before.ClientDNS != n.ClientDNS || !slices.Equal(before.Services, n.Services), nil
 	})
 	if err != nil {
 		return HubNode{}, err
@@ -195,6 +272,42 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 		if err := m.applyHubRuntime(ctx); err != nil {
 			return saved, err
 		}
+	}
+	m.publish("hub.node.changed", map[string]any{"nodeId": nodeID})
+	return saved, nil
+}
+
+// RotateNodeKey перевыпускает ключевую пару WireGuard для устройства или ручного роутера,
+// немедленно отзывая старый публичный ключ на интерфейсе Хаба.
+func (m *Manager) RotateNodeKey(ctx context.Context, nodeID string) (HubNode, error) {
+	cfg := m.store.Get()
+	if cfg.Role != RoleHub || cfg.Hub == nil {
+		return HubNode{}, ErrNotConfigured
+	}
+	idx := findNodeIdx(cfg.Hub.Nodes, nodeID)
+	if idx < 0 {
+		return HubNode{}, ErrNodeNotFound
+	}
+	n := &cfg.Hub.Nodes[idx]
+	if n.IsManaged() {
+		return HubNode{}, errors.New("перевыпуск ключа доступен только для устройств и роутеров без Keenloom")
+	}
+	oldPub := n.WGPublicKey
+	priv, pub, err := GenerateWGKeyPair()
+	if err != nil {
+		return HubNode{}, err
+	}
+	n.WGPrivateKey = priv
+	n.WGPublicKey = pub
+	saved := *n
+	if err := m.store.Save(cfg); err != nil {
+		return HubNode{}, err
+	}
+	if cfg.Hub.WG != nil && cfg.Hub.WG.NDMSIface != "" && oldPub != "" && m.pctx.OpkgTun != nil {
+		_ = m.pctx.OpkgTun.SyncWireGuardPeers(ctx, cfg.Hub.WG.NDMSIface, buildWGHubPeers(cfg.Hub), []string{oldPub})
+	}
+	if err := m.applyHubRuntime(ctx); err != nil {
+		log.Printf("[hub] applyHubRuntime after RotateNodeKey: %v", err)
 	}
 	m.publish("hub.node.changed", map[string]any{"nodeId": nodeID})
 	return saved, nil

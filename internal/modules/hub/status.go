@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/components"
@@ -117,6 +118,10 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 				Services:            n.Services,
 				ID:                  n.ID,
 				Name:                n.Name,
+				Kind:                n.EffectiveKind(),
+				ClientScope:         n.ClientScope,
+				ClientDNS:           n.ClientDNS,
+				HasPrivateKey:       strings.TrimSpace(n.WGPrivateKey) != "",
 				Enabled:             n.Enabled,
 				Transport:           n.Transport,
 				TunnelIP:            n.TunnelIP,
@@ -132,7 +137,7 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 				Meta:                n.Meta,
 			}
 			// Если узел прислал штатный goodbye, игнорируем старый WG handshake до следующего check-in.
-			gracefullyDisconnected := n.Meta != nil && !n.Meta.DisconnectedAt.IsZero() && n.Meta.LastCheckin.IsZero()
+			gracefullyDisconnected := n.IsManaged() && n.Meta != nil && !n.Meta.DisconnectedAt.IsZero() && n.Meta.LastCheckin.IsZero()
 			if st, ok := wgStats[n.WGPublicKey]; ok {
 				nv.LastHandshake = st.LastHandshake
 				nv.RxBytes = st.RxBytes
@@ -142,15 +147,17 @@ func (m *Manager) GetStatus(ctx context.Context) HubStatusView {
 					nv.Online = st.Online
 				}
 			}
-			if !gracefullyDisconnected && !nv.Online && isNodeMetaOnline(n) {
+			if n.IsManaged() && !gracefullyDisconnected && !nv.Online && isNodeMetaOnline(n) {
 				nv.Online = true
 			}
 			if !n.Enabled {
 				nv.Online = false
 			}
-			nv.MinutesUp, nv.ObservedMin = m.uptimeSlices(n.ID, time.Now())
-			if h.WG != nil && h.WG.Pending != nil && n.SyncedTransportVer == h.WG.Pending.Version {
-				nv.TransportReady = true
+			if n.IsManaged() {
+				nv.MinutesUp, nv.ObservedMin = m.uptimeSlices(n.ID, time.Now())
+				if h.WG != nil && h.WG.Pending != nil && n.SyncedTransportVer == h.WG.Pending.Version {
+					nv.TransportReady = true
+				}
 			}
 			nodes = append(nodes, nv)
 		}

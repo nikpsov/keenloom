@@ -449,7 +449,7 @@ func buildWGHubPeers(h *HubConfig) []ndms.WireGuardPeerSpec {
 			continue
 		}
 		allowed := []string{n.TunnelIP + "/32"}
-		if n.Profile == ProfileHubToSpoke || n.Profile == ProfileBidirectional {
+		if !n.IsDevice() && (n.Profile == ProfileHubToSpoke || n.Profile == ProfileBidirectional) {
 			allowed = append(allowed, effectiveNodeSubnets(n)...)
 		}
 		peers = append(peers, ndms.WireGuardPeerSpec{
@@ -465,7 +465,7 @@ func collectHubRoutesForTransport(h *HubConfig, transport string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, n := range h.Nodes {
-		if !n.Enabled || n.Transport != transport {
+		if !n.Enabled || n.Transport != transport || n.IsDevice() {
 			continue
 		}
 		if n.Profile != ProfileHubToSpoke && n.Profile != ProfileBidirectional {
@@ -483,10 +483,14 @@ func collectHubRoutesForTransport(h *HubConfig, transport string) []string {
 
 func buildHubFirewallRule(h *HubConfig, id, kernelIface string, udpPort int, extraUDP []int, tcpPort int, transport string) netctrl.HubFirewallRule {
 	var peers []netctrl.HubPeerForwardRule
+	var clientPeers []netctrl.HubClientPeerRule
 	var allRemote []string
 	var masqCIDRs []string
+	var allNodeSubnets []string
+	seenNodeSubnets := map[string]bool{}
+
 	for _, n := range h.Nodes {
-		if !n.Enabled || n.Transport != transport {
+		if !n.Enabled || n.Transport != transport || n.IsDevice() {
 			continue
 		}
 		subs := effectiveNodeSubnets(n)
@@ -495,6 +499,14 @@ func buildHubFirewallRule(h *HubConfig, id, kernelIface string, udpPort int, ext
 			Profile:           n.Profile,
 			AllowSpokeToSpoke: n.AllowSpokeToSpoke,
 		})
+		if n.Profile == ProfileHubToSpoke || n.Profile == ProfileBidirectional {
+			for _, s := range subs {
+				if !seenNodeSubnets[s] {
+					seenNodeSubnets[s] = true
+					allNodeSubnets = append(allNodeSubnets, s)
+				}
+			}
+		}
 		if n.VirtualSubnet != "" || n.Profile == ProfileHubToSpoke {
 			// При конфликте LAN (есть VirtualSubnet) или в одностороннем режиме hub_to_spoke
 			// Узел не может принимать реальную подсеть Хаба в AllowedIPs -> маскарадим трафик
@@ -503,6 +515,22 @@ func buildHubFirewallRule(h *HubConfig, id, kernelIface string, udpPort int, ext
 		} else {
 			allRemote = append(allRemote, subs...)
 		}
+	}
+	for _, n := range h.Nodes {
+		if !n.Enabled || n.Transport != transport || !n.IsDevice() {
+			continue
+		}
+		scope := n.EffectiveClientScope()
+		cp := netctrl.HubClientPeerRule{
+			TunnelIP:      n.TunnelIP,
+			AllowHubLAN:   true,
+			AllowNodes:    scope == ClientScopeAllHub || scope == ClientScopeInternet,
+			AllowInternet: scope == ClientScopeInternet,
+		}
+		if cp.AllowNodes && len(allNodeSubnets) > 0 {
+			cp.RemoteSubnets = append([]string(nil), allNodeSubnets...)
+		}
+		clientPeers = append(clientPeers, cp)
 	}
 	return netctrl.HubFirewallRule{
 		ID:                id,
@@ -517,6 +545,7 @@ func buildHubFirewallRule(h *HubConfig, id, kernelIface string, udpPort int, ext
 		RemoteSubnets:     allRemote,
 		AllowSpokeToSpoke: h.AllowSpokeToSpoke,
 		ForwardPeers:      peers,
+		ClientPeers:       clientPeers,
 		MasqueradeToCIDRs: masqCIDRs,
 	}
 }
