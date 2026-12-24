@@ -21,6 +21,8 @@ import (
 	"github.com/nikpsov/keenloom/internal/turnbroker"
 )
 
+const defaultClientConnectTimeout = 90 * time.Second
+
 type runningEntry struct {
 	proc             *runtime.ManagedProcess
 	fdServer         *netctrl.FDPassServer
@@ -31,6 +33,16 @@ type runningEntry struct {
 	fwRule           *netctrl.ServerFirewallRule
 	internalUDPPorts []int
 	stopCh           chan struct{}
+	connectDone      chan struct{}
+	connectOnce      sync.Once
+}
+
+func (e *runningEntry) markConnectDone() {
+	e.connectOnce.Do(func() {
+		if e.connectDone != nil {
+			close(e.connectDone)
+		}
+	})
 }
 
 type Manager struct {
@@ -44,9 +56,10 @@ type Manager struct {
 	broker        *turnbroker.Broker
 	exits         *exitreg.Registry
 	firewall      *netctrl.FirewallManager
-	onEvent       func(event string, payload any)
-	scanPortsFn   func() netctrl.UsedPorts
-	listSubnetsFn func(context.Context) ([]ndms.IfaceSubnet, error)
+	onEvent              func(event string, payload any)
+	scanPortsFn          func() netctrl.UsedPorts
+	listSubnetsFn        func(context.Context) ([]ndms.IfaceSubnet, error)
+	clientConnectTimeout time.Duration
 
 	mu      sync.Mutex
 	running map[string]*runningEntry

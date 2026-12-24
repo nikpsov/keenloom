@@ -51,6 +51,9 @@ check_core() {
     if [ -f "$repo_dir/go_client/rtp_streams.go" ]; then extra+=(rtp_streams.go); fi
     # Проверяем передачу буферов и сохранение состояния до кросс-сборки.
     (cd "$repo_dir/go_client" && CGO_ENABLED=0 go test -count=1 -run '^TestKeenloom' keenloom_buffers.go keenloom_buffers_test.go keenloom_wire_test.go obfs.go wrap.go "${extra[@]}")
+    if [ -f "$repo_dir/go_client/liveness.go" ] && [ -f "$repo_dir/go_client/liveness_test.go" ]; then
+        (cd "$repo_dir/go_client" && CGO_ENABLED=0 go test -count=1 -run '^TestKeenloom' liveness.go liveness_test.go)
+    fi
     (cd "$repo_dir" && CGO_ENABLED=0 go test -count=1 -run '^TestKeenloom' ./server)
 }
 

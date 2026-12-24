@@ -22,7 +22,7 @@
     "repo": "SpaceNeuroX/proxy-turn-vk-android",
     "branch": "master",
     "revision": "81179e5476d5a761872479383e82a7404f64beb0",
-    "version": "1.5.1-kl7",
+    "version": "1.5.1-kl8",
     "binaries": [
       "qwdtt-client",
       "qwdtt-server"

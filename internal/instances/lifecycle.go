@@ -262,6 +262,7 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 			m.mu.Unlock()
 			return
 		}
+		cur.markConnectDone()
 		var (
 			delay  time.Duration
 			stopCh chan struct{}
@@ -360,6 +361,7 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 		fwRule:           fwRule,
 		internalUDPPorts: internalUDPPorts,
 		stopCh:           make(chan struct{}),
+		connectDone:      make(chan struct{}),
 	}
 	m.mu.Lock()
 	m.running[id] = entry
@@ -370,7 +372,42 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 		m.syncFirewall()
 	}
 	m.emitState(entry.status)
+	if inst.Role == engines.RoleClient {
+		m.watchClientConnectTimeout(id, entry)
+	}
 	return nil
+}
+
+func (m *Manager) watchClientConnectTimeout(id string, entry *runningEntry) {
+	timeout := m.clientConnectTimeout
+	if timeout <= 0 {
+		timeout = defaultClientConnectTimeout
+	}
+	go func() {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-entry.stopCh:
+			return
+		case <-entry.connectDone:
+			return
+		case <-timer.C:
+		}
+		m.mu.Lock()
+		stillConnecting := m.running[id] == entry && entry.status.State == "connecting"
+		m.mu.Unlock()
+		if !stillConnecting {
+			return
+		}
+		msg := fmt.Sprintf("[keenloom] %s: не получена конфигурация туннеля за %s — перезапуск", id, timeout)
+		log.Print(msg)
+		if entry.ringLog != nil {
+			entry.ringLog.Append(msg)
+		}
+		if err := entry.proc.SignalTerminate(); err != nil {
+			log.Printf("[keenloom] terminate %s on connect timeout: %v", id, err)
+		}
+	}()
 }
 
 func (m *Manager) Stop(ctx context.Context, id string) {
@@ -509,6 +546,11 @@ func (m *Manager) applyClientConfig(ctx context.Context, inst engines.Instance, 
 		}
 	}
 	m.setStatus(id, engines.RuntimeStatus{ID: id, State: "up", IP: ip + "/32", MTU: mtu})
+	m.mu.Lock()
+	if cur, ok := m.running[id]; ok {
+		cur.markConnectDone()
+	}
+	m.mu.Unlock()
 	if m.exits != nil {
 		m.exits.Upsert(exitreg.ExitDescriptor{
 			InstanceID:  inst.ID,

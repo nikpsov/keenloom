@@ -1,0 +1,95 @@
+diff --git a/go_client/liveness.go b/go_client/liveness.go
+index d175631..ac37dfc 100644
+--- a/go_client/liveness.go
++++ b/go_client/liveness.go
+@@ -64,6 +64,14 @@ func newSessionLiveness(now time.Time) *sessionLiveness {
+ 	return newSessionLivenessShared(now, &serverAnswersKeepalive)
+ }
+ 
++// newRawSessionLiveness включает проверку живости сразу: RAW-сервер всегда
++// отвечает на keepalive (0xFF), поэтому после перезапуска клиента или сервера
++// воркер не должен зависать бесконечно без единого ответа.
++func newRawSessionLiveness(now time.Time) *sessionLiveness {
++	serverAnswersKeepalive.Store(true)
++	return newSessionLivenessShared(now, &serverAnswersKeepalive)
++}
++
+ // newSessionLivenessShared — с явным общим признаком (для тестов).
+ func newSessionLivenessShared(now time.Time, pongSeen *atomic.Bool) *sessionLiveness {
+ 	l := &sessionLiveness{pongSeen: pongSeen}
+diff --git a/go_client/liveness_test.go b/go_client/liveness_test.go
+index 148bd71..3538f09 100644
+--- a/go_client/liveness_test.go
++++ b/go_client/liveness_test.go
+@@ -187,3 +187,16 @@ func TestLivenessGraceNeverShortensWindow(t *testing.T) {
+ 		t.Fatalf("grace moved a fresh lastRx backwards: %d", got)
+ 	}
+ }
++
++func TestKeenloomRawLivenessDetectsSilentServerWithoutPriorPong(t *testing.T) {
++	prev := serverAnswersKeepalive.Swap(false)
++	defer serverAnswersKeepalive.Store(prev)
++
++	t0 := time.Unix(2_000_000, 0)
++	l := newRawSessionLiveness(t0)
++	s := &sim{t: t, now: t0, t0: t0, l: l, p: newLivenessPlanner(l, t0)}
++	dead := s.run(time.Minute, false, false)
++	if dead == 0 || dead > 16*time.Second {
++		t.Fatalf("raw mode without prior pong: dead at %v, want ≤ 16 s", dead)
++	}
++}
+diff --git a/go_client/session.go b/go_client/session.go
+index af523b3..41fd930 100644
+--- a/go_client/session.go
++++ b/go_client/session.go
+@@ -446,6 +446,7 @@ func RunSession(
+ 				return false, confErr
+ 			}
+ 			log.Printf("[ВОРКЕР #%d] Ошибка RAW-конфига: %v", sessionID, confErr)
++			return false, confErr
+ 		} else if ip != "" {
+ 			conf := fmt.Sprintf("RAWCONF:%s|%s|%d", ip, dnsCSV, mtu)
+ 			select {
+@@ -458,6 +459,7 @@ func RunSession(
+ 			}
+ 		} else {
+ 			log.Printf("[ВОРКЕР #%d] Сервер пока не выдал IP туннеля, повторю позже", sessionID)
++			return false, fmt.Errorf("сервер пока не выдал IP туннеля")
+ 		}
+ 	} else if getConfig && configCh != nil {
+ 		conf, confErr := RequestConfig(activeConn, localPort, deviceID, password)
+@@ -467,6 +469,7 @@ func RunSession(
+ 				return false, confErr
+ 			}
+ 			log.Printf("[ВОРКЕР #%d] Ошибка конфига: %v", sessionID, confErr)
++			return false, confErr
+ 		} else if conf != "" {
+ 			select {
+ 			case configCh <- conf:
+@@ -478,10 +481,12 @@ func RunSession(
+ 			}
+ 		} else {
+ 			log.Printf("[ВОРКЕР #%d] Сервер пока не выдал WireGuard-конфиг, повторю позже", sessionID)
++			return false, fmt.Errorf("сервер пока не выдал WireGuard-конфиг")
+ 		}
+ 	} else {
+ 		if authErr := SendAuth(activeConn, deviceID, password); authErr != nil {
+ 			log.Printf("[ВОРКЕР #%d] Ошибка авторизации: %v", sessionID, authErr)
++			return false, authErr
+ 		}
+ 	}
+ 
+@@ -531,7 +536,12 @@ func RunSession(
+ 	// конкурирующая за conn с основным Writer'ом ниже) — кладётся в
+ 	// slot.PrioCh неблокирующе, тем же путём, что и мелкие ACK-пакеты, и
+ 	// уходит через единственную writer-горутину.
+-	liveness := newSessionLiveness(time.Now())
++	var liveness *sessionLiveness
++	if tp.RawMode {
++		liveness = newRawSessionLiveness(time.Now())
++	} else {
++		liveness = newSessionLiveness(time.Now())
++	}
+ 	go func() {
+ 		defer proxyWg.Done()
+ 		t := time.NewTicker(livenessTick)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -175,7 +176,13 @@ func (p *ManagedProcess) SignalTerminate() error {
 	if !running || cmd == nil || cmd.Process == nil {
 		return nil
 	}
-	return cmd.Process.Signal(syscall.SIGTERM)
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		if goruntime.GOOS == "windows" {
+			return cmd.Process.Kill()
+		}
+		return err
+	}
+	return nil
 }
 
 func (p *ManagedProcess) Stop(ctx context.Context) {
