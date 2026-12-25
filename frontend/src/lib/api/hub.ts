@@ -9,7 +9,7 @@ import type {
 } from './types';
 
 export const hubApi = {
-	hubPortal: () => request<HubPortalView>('/api/portal/hub'),
+	hubPortal: () => request<HubPortalView>('/api/portal/hub/data'),
 	hubStatus: () => request<HubStatusView>('/api/modules/hub/status'),
 	hubLogs: (tail = 200) => request<{ lines: string[] | null }>(`/api/modules/hub/logs?tail=${tail}`),
 	hubSuggest: () => request<HubSuggestView>('/api/modules/hub/suggest'),

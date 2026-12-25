@@ -154,8 +154,17 @@
 				{:else}
 					<p class="kl-hint m-0">
 						Загрузите файл <code>{data.filename}</code> в веб-интерфейсе роутера (в Keenetic:
-						<strong>Другие подключения → WireGuard → Загрузить из файла</strong>), затем перейдите на вкладку <strong>Команды CLI</strong>.
+						<strong>Интернет → Другие подключения → WireGuard → Загрузить из файла</strong>).
 					</p>
+					<div class="kl-callout text-[12.5px] flex flex-col gap-1">
+						<strong>Нужна ли вкладка «Команды CLI»?</strong>
+						<span>
+							• <strong>Для Keenetic без Entware — да, один раз:</strong> веб-интерфейс Keenetic после импорта <code>.conf</code> не открывает доступ из туннеля в LAN и не прописывает маршруты{data.ascEnabled ? ', а также не поддерживает параметры обфускации AmneziaWG' : ''}. Команды вставляются прямо в браузере (<code>http://&lt;IP-роутера&gt;/a</code>), программы не нужны.
+						</span>
+						<span>
+							• <strong>Для OpenWrt / MikroTik / Linux:</strong> команды CLI KeeneticOS не нужны, достаточно файла <code>.conf</code>.
+						</span>
+					</div>
 				{/if}
 
 				{#if data.qrCodeDataUrl}
@@ -269,11 +278,22 @@
 
 					<p class="kl-hint m-0 text-[12px]">
 						{#if cliTab === 'post'}
-							Выполните после загрузки <code>.conf</code> в веб-интерфейсе Keenetic, чтобы открыть доступ к LAN, прописать маршруты{data.ascEnabled ? ' и включить обфускацию AmneziaWG' : ''}.
+							Откройте в браузере веб-консоль Keenetic (<code>http://&lt;IP-роутера&gt;/a</code>) после загрузки <code>.conf</code> и выполните блок ниже — Telnet и SSH не нужны.
 						{:else}
-							Полная настройка туннеля в командной строке Keenetic (раздел <code>/a</code> или Telnet/SSH) без загрузки файла.
+							Если не хотите загружать файл <code>.conf</code>: откройте в браузере <code>http://&lt;IP-роутера&gt;/a</code> и вставьте весь блок — туннель создастся и сохранится целиком.
 						{/if}
 					</p>
+
+					<ul class="m-0 pl-4 text-[12px] text-muted flex flex-col gap-0.5">
+						<li><code>security-level private</code> — разрешает доступ из Хаба к устройствам в домашней сети этого роутера</li>
+						{#if data.ascEnabled}
+							<li><code>wireguard asc …</code> — включает обфускацию AmneziaWG (в обычном веб-интерфейсе Keenetic этих полей нет)</li>
+						{/if}
+						{#if data.allowedIps?.length}
+							<li><code>ip route …</code> — добавляет маршруты к сетям Хаба, чтобы не вводить их вручную по одному</li>
+						{/if}
+						<li><code>system configuration save</code> — сохраняет настройки, чтобы они не сбросились после перезагрузки</li>
+					</ul>
 
 					<textarea
 						class="kl-input mono text-[12px]"

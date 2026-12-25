@@ -63,7 +63,11 @@
 		refreshing = true;
 		error = '';
 		try {
-			portal = await api.hubPortal();
+			const res = await api.hubPortal();
+			if (!res || !res.hubName) {
+				throw new Error('Сервер вернул пустой ответ портала. Обновите страницу.');
+			}
+			portal = res;
 		} catch (err) {
 			error = getErrorMessage(err);
 		} finally {

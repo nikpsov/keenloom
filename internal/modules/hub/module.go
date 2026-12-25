@@ -186,9 +186,11 @@ func (m *Module) MountAPI(mux *http.ServeMux) {
 }
 
 func (m *Module) MountPublicAPI(mux *http.ServeMux, isAdmin func(*http.Request) bool) {
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
 		m.withAPI(w, func(h *apiHandlers) { h.Portal(w, r, isAdmin) })
-	})
+	}
+	mux.HandleFunc("GET /data", handler)
+	mux.HandleFunc("GET /", handler)
 }
 
 func (m *Module) withAPI(w http.ResponseWriter, fn func(*apiHandlers)) {
