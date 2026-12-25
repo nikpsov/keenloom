@@ -18,14 +18,14 @@
 
 	const KIND_TIP = [
 		'Роутер с Keenloom — автоматическая синхронизация подсетей, маршрутов и 24-часовой статус по ссылке klhub://.',
-		'Телефон или ПК — выдача QR-кода и файла .conf для приложения WireGuard или AmneziaWG.',
-		'Роутер без Entware — файл .conf и команды CLI для Keenetic, OpenWrt или MikroTik без установки Keenloom.'
+		'Телефон или ПК — выдача QR-кода, файла .conf для WireGuard / AmneziaWG и доступ к порталу «Моя сеть и Ссылки».'
 	].join('\n');
 
 	const CLIENT_SCOPE_TIP = [
-		'Только домашняя сеть Хаба — доступ к роутеру Хаба и устройствам в его локальной сети.',
-		'Вся сеть Хаба — доступ к домашней сети Хаба и ко всем подключённым удалённым узлам.',
-		'Весь интернет через Хаб — весь трафик устройства пойдёт через интернет Хаба, плюс доступ ко всей сети Хаба.'
+		'Только интернет — выход в интернет через Хаб без доступа к домашней сети, узлам и порталу (удобно для гостей и друзей).',
+		'Только домашняя сеть Хаба — доступ к роутеру Хаба и устройствам в его локальной сети (интернет устройства идёт напрямую).',
+		'Вся сеть Хаба — доступ к домашней сети Хаба и ко всем подключённым удалённым узлам (интернет устройства идёт напрямую).',
+		'Интернет и вся сеть Хаба — весь трафик устройства пойдёт через интернет Хаба, плюс доступ ко всей сети Хаба.'
 	].join('\n');
 
 	/**
@@ -62,7 +62,6 @@
 	let clientDns = $state('');
 	let portalAccess = $state(true);
 	let portalAdminLinks = $state(true);
-	let manualSubnetsText = $state('');
 	let customPubKey = $state('');
 	let allowS2S = $state(false);
 	let virtualSubnet = $state('');
@@ -74,27 +73,19 @@
 	let servicesEditor = $state<HubServicesEditor | undefined>(undefined);
 
 	const isDevice = $derived(kind === 'device');
-	const isManualRouter = $derived(kind === 'manual_router');
+	const isInternetOnly = $derived(isDevice && clientScope === 'internet_only');
 	const showLinksTab = $derived(!isDevice);
 
 	const previewNode = $derived<HubNodeView | null>(
 		node ? { ...node, profile, virtualSubnet: virtualSubnet.trim() } : null
 	);
 
-	function parseSubnetsInput(raw: string): string[] {
-		return raw
-			.split(/[\s,;]+/)
-			.map((s) => s.trim())
-			.filter(Boolean);
-	}
-
 	function normalizeNodeKind(k?: string): HubNodeKind {
-		if (k === 'device' || k === 'manual_router') return k;
-		return 'keenloom';
+		return k === 'device' ? 'device' : 'keenloom';
 	}
 
 	function normalizeScope(s?: string): HubClientScope {
-		if (s === 'all_hub' || s === 'internet') return s;
+		if (s === 'internet_only' || s === 'all_hub' || s === 'internet') return s;
 		return 'hub_lan';
 	}
 
@@ -130,7 +121,6 @@
 					clientDns = node.clientDns ?? '';
 					portalAccess = node.portalAccess ?? true;
 					portalAdminLinks = node.portalAdminLinks ?? true;
-					manualSubnetsText = (node.approvedSubnets ?? []).join(', ');
 					customPubKey = '';
 					allowS2S = node.allowSpokeToSpoke;
 					virtualSubnet = node.virtualSubnet || '';
@@ -144,7 +134,6 @@
 					clientDns = '';
 					portalAccess = true;
 					portalAdminLinks = true;
-					manualSubnetsText = '';
 					customPubKey = '';
 					allowS2S = allowSpokeToSpoke;
 					virtualSubnet = '';
@@ -196,7 +185,6 @@
 					target: s.target?.trim() || undefined,
 					icon: s.icon && s.icon !== 'Ссылка' ? s.icon : undefined
 				}));
-		const manualSubnets = isManualRouter ? parseSubnetsInput(manualSubnetsText) : undefined;
 		saving = true;
 		try {
 			if (node) {
@@ -213,12 +201,8 @@
 					if (modelOverride.trim() !== (node.modelOverride ?? '')) payload.modelOverride = modelOverride.trim();
 					if (profile !== node.profile) payload.profile = profile;
 					if (allowS2S !== node.allowSpokeToSpoke) payload.allowSpokeToSpoke = allowS2S;
-					if (!isManualRouter && virtualSubnet.trim() !== (node.virtualSubnet ?? '')) {
+					if (virtualSubnet.trim() !== (node.virtualSubnet ?? '')) {
 						payload.virtualSubnet = virtualSubnet.trim();
-					}
-					if (isManualRouter && manualSubnets) {
-						payload.approvedSubnets = manualSubnets;
-						payload.hasApproved = true;
 					}
 				}
 				await api.hubUpdateNode(node.id, payload);
@@ -233,17 +217,16 @@
 						? {
 								clientScope,
 								...(clientDns.trim() ? { clientDns: clientDns.trim() } : {}),
-								portalAccess,
-								portalAdminLinks
+								portalAccess: !isInternetOnly && portalAccess,
+								portalAdminLinks: !isInternetOnly && portalAdminLinks
 							}
 						: {
 								...(modelOverride.trim() ? { modelOverride: modelOverride.trim() } : {}),
 								services: cleanedServices,
 								profile,
-								allowSpokeToSpoke: allowS2S,
-								...(isManualRouter && manualSubnets?.length ? { approvedSubnets: manualSubnets } : {})
+								allowSpokeToSpoke: allowS2S
 							}),
-					...(!isEdit && kind !== 'keenloom' && customPubKey.trim() ? { wgPublicKey: customPubKey.trim() } : {})
+					...(!isEdit && isDevice && customPubKey.trim() ? { wgPublicKey: customPubKey.trim() } : {})
 				});
 				open = false;
 				app.notifySuccess(
@@ -275,9 +258,7 @@
 				? 'Сохранить'
 				: isDevice
 					? 'Создать и получить QR / .conf'
-					: isManualRouter
-						? 'Создать и получить .conf'
-						: 'Создать и получить ссылку'
+					: 'Создать и получить ссылку'
 	);
 </script>
 
@@ -314,7 +295,6 @@
 							<select id="hubNodeKind" class="kl-select" bind:value={kind}>
 								<option value="keenloom">Роутер с Keenloom (ссылка klhub://)</option>
 								<option value="device">Телефон или ПК (QR-код и .conf)</option>
-								<option value="manual_router">Роутер без Entware (.conf и CLI)</option>
 							</select>
 						</FormField>
 					{/if}
@@ -324,7 +304,7 @@
 						<input
 							class="kl-input"
 							type="text"
-							placeholder={isDevice ? 'Телефон Ивана' : isManualRouter ? 'Дача (Keenetic)' : 'Роутер-2'}
+							placeholder={isDevice ? 'Телефон Ивана' : 'Роутер-2'}
 							bind:value={name}
 							required
 						/>
@@ -333,16 +313,17 @@
 					{#if isDevice}
 						<FormField for="hubClientScope" label="Доступ устройства" hint={CLIENT_SCOPE_TIP}>
 							<select id="hubClientScope" class="kl-select" bind:value={clientScope}>
+								<option value="internet_only">Только интернет (без локальных сетей)</option>
 								<option value="hub_lan">Только домашняя сеть Хаба</option>
 								<option value="all_hub">Вся сеть Хаба (Хаб и узлы)</option>
-								<option value="internet">Весь интернет через Хаб</option>
+								<option value="internet">Интернет и вся сеть Хаба</option>
 							</select>
 						</FormField>
 
 						<FormField
 							for="hubClientDns"
 							label="DNS-сервер (необязательно)"
-							hint="По умолчанию подставляется туннельный IP Хаба — через него работает локальное имя (например hub.lan) и DNS роутера. При необходимости укажите свой IPv4 DNS."
+							hint="По умолчанию подставляется туннельный IP Хаба — через него работает локальное имя Хаба (например hub.keenloom.net) и DNS роутера. При необходимости укажите свой IPv4 DNS."
 						>
 							<input
 								id="hubClientDns"
@@ -354,22 +335,41 @@
 							/>
 						</FormField>
 
-						<label class="flex items-center justify-between gap-3 pt-2 border-t border-border cursor-pointer">
-							<div>
-								<div class="text-[14px] font-medium">Портал «Моя сеть и Ссылки» без пароля</div>
-								<div class="text-[12px] text-muted">Разрешить этому устройству открывать /portal только для просмотра по ключу WireGuard</div>
-							</div>
-							<input type="checkbox" switch bind:checked={portalAccess} aria-label="Доступ к порталу без пароля" />
-						</label>
-
-						{#if portalAccess}
-							<label class="flex items-center justify-between gap-3 cursor-pointer">
+						{#if !isInternetOnly}
+							<label class="flex items-center justify-between gap-3 pt-2 border-t border-border cursor-pointer">
 								<div>
-									<div class="text-[14px] font-medium">Показывать кнопки панелей роутеров</div>
-									<div class="text-[12px] text-muted">Кнопки быстрого перехода KL и OS на вкладке «Моя сеть» в портале</div>
+									<div class="text-[14px] font-medium">Портал «Моя сеть и Ссылки» без пароля</div>
+									<div class="text-[12px] text-muted">Разрешить этому устройству открывать портал только для просмотра по ключу WireGuard</div>
 								</div>
-								<input type="checkbox" switch bind:checked={portalAdminLinks} aria-label="Показывать кнопки панелей роутеров" />
+								<input type="checkbox" switch bind:checked={portalAccess} aria-label="Доступ к порталу без пароля" />
 							</label>
+
+							{#if portalAccess}
+								<label class="flex items-center justify-between gap-3 cursor-pointer">
+									<div>
+										<div class="text-[14px] font-medium">Показывать кнопки панелей роутеров</div>
+										<div class="text-[12px] text-muted">Кнопки быстрого перехода KL и OS на вкладке «Моя сеть» в портале</div>
+									</div>
+									<input type="checkbox" switch bind:checked={portalAdminLinks} aria-label="Показывать кнопки панелей роутеров" />
+								</label>
+							{/if}
+						{/if}
+
+						{#if !isEdit}
+							<details class="kl-disclosure">
+								<summary>Дополнительно: свой публичный ключ WireGuard</summary>
+								<div class="pt-2">
+									<label class="flex flex-col gap-1.5 kl-label">
+										Публичный ключ (необязательно)
+										<input
+											class="kl-input mono"
+											type="text"
+											placeholder="Оставьте пустым для автогенерации ключей и QR-кода"
+											bind:value={customPubKey}
+										/>
+									</label>
+								</div>
+							</details>
 						{/if}
 					{:else}
 						<label class="flex flex-col gap-1.5 kl-label">
@@ -378,16 +378,12 @@
 								class="kl-input"
 								type="text"
 								maxlength="80"
-								placeholder={isManualRouter
-									? 'Например, Keenetic Hopper'
-									: (node && detectedModel({ meta: node.meta })) || 'Определится при подключении'}
+								placeholder={(node && detectedModel({ meta: node.meta })) || 'Определится при подключении'}
 								bind:value={modelOverride}
 							/>
-							{#if !isManualRouter}
-								<span class="text-[12px] font-normal text-muted">
-									Оставьте поле пустым для автоматического определения модели.
-								</span>
-							{/if}
+							<span class="text-[12px] font-normal text-muted">
+								Оставьте поле пустым для автоматического определения модели.
+							</span>
 						</label>
 
 						<FormField for="hubNodeProf" label="Доступ узла" hint={PROFILE_TIP}>
@@ -398,23 +394,7 @@
 							</select>
 						</FormField>
 
-						{#if isManualRouter && profile !== 'admin_only'}
-							<FormField
-								for="hubManualSubnets"
-								label="Домашние подсети роутера"
-								hint="Укажите через запятую локальные подсети за этим роутером (например 192.168.2.0/24). Если подсеть совпадает с домашней сетью Хаба, смените её на одном из роутеров — устройства Хаба при этом всё равно будут доступны по виртуальной сети 10.100.1.0/24."
-							>
-								<input
-									id="hubManualSubnets"
-									class="kl-input mono"
-									type="text"
-									placeholder="192.168.2.0/24"
-									bind:value={manualSubnetsText}
-								/>
-							</FormField>
-						{/if}
-
-						{#if isEdit && !isManualRouter && profile !== 'admin_only'}
+						{#if isEdit && profile !== 'admin_only'}
 							<FormField
 								for="hubNodeVS"
 								label="Разведение адресов (необязательно)"
@@ -433,23 +413,6 @@
 								<input type="checkbox" switch bind:checked={allowS2S} aria-label="Видеть другие узлы" />
 							</label>
 						{/if}
-					{/if}
-
-					{#if !isEdit && kind !== 'keenloom'}
-						<details class="kl-disclosure">
-							<summary>Дополнительно: свой публичный ключ WireGuard</summary>
-							<div class="pt-2">
-								<label class="flex flex-col gap-1.5 kl-label">
-									Публичный ключ (необязательно)
-									<input
-										class="kl-input mono"
-										type="text"
-										placeholder="Оставьте пустым для автогенерации ключей и QR-кода"
-										bind:value={customPubKey}
-									/>
-								</label>
-							</div>
-						</details>
 					{/if}
 				</div>
 			</div>

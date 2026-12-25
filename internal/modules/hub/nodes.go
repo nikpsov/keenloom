@@ -165,10 +165,6 @@ func (m *Manager) AddNode(ctx context.Context, req AddNodeRequest) (HubNode, str
 		node.Profile = ProfileAdminOnly
 		node.AllowSpokeToSpoke = false
 		node.Services = nil
-	case NodeKindManualRouter:
-		if len(req.ApprovedSubnets) > 0 {
-			node.ApprovedSubnets = filterSafeSubnets(req.ApprovedSubnets, cfg.Hub.LocalSubnets)
-		}
 	}
 
 	cfg.Hub.Nodes = append(cfg.Hub.Nodes, node)
@@ -306,7 +302,7 @@ func (m *Manager) RotateNodeKey(ctx context.Context, nodeID string) (HubNode, er
 	}
 	n := &cfg.Hub.Nodes[idx]
 	if n.IsManaged() {
-		return HubNode{}, errors.New("перевыпуск ключа доступен только для устройств и роутеров без Keenloom")
+		return HubNode{}, errors.New("перевыпуск ключа доступен только для устройств (телефон / ПК)")
 	}
 	oldPub := n.WGPublicKey
 	priv, pub, err := GenerateWGKeyPair()
@@ -441,10 +437,11 @@ func allocateNextNodeIP(hubSubnet string, nodes []HubNode) (string, error) {
 	gw := net.IPv4(base[0], base[1], base[2], 1).String()
 	used[gw] = true
 	used[ip.To4().String()] = true
+	used[DerivePortalIP(hubSubnet)] = true
 	for _, n := range nodes {
 		used[n.TunnelIP] = true
 	}
-	for host := 2; host <= 254; host++ {
+	for host := 2; host <= 253; host++ {
 		cand := net.IPv4(base[0], base[1], base[2], byte(host))
 		if !ipNet.Contains(cand) {
 			break

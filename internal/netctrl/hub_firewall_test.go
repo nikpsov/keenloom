@@ -121,11 +121,13 @@ func TestRenderNetfilterHookHubNetmap(t *testing.T) {
 
 func TestRenderNetfilterHookHubClientPeers(t *testing.T) {
 	hubRule := HubFirewallRule{
-		ID:           "wg",
-		KernelIface:  "nwg5",
-		Role:         "hub",
-		HubSubnet:    "10.100.0.1/24",
-		LocalSubnets: []string{"192.168.1.0/24"},
+		ID:               "wg",
+		KernelIface:      "nwg5",
+		Role:             "hub",
+		HubSubnet:        "10.100.0.1/24",
+		PortalIP:         "10.100.0.254",
+		PortalListenPort: 7780,
+		LocalSubnets:     []string{"192.168.1.0/24"},
 		ClientPeers: []HubClientPeerRule{
 			{
 				TunnelIP:      "10.100.0.5",
@@ -139,11 +141,18 @@ func TestRenderNetfilterHookHubClientPeers(t *testing.T) {
 				AllowNodes:    true,
 				AllowInternet: true,
 			},
+			{
+				TunnelIP:      "10.100.0.7",
+				AllowInternet: true,
+				InternetOnly:  true,
+			},
 		},
 	}
 
 	script := RenderNetfilterHookAll(nil, []HubFirewallRule{hubRule}, "")
 	wants := []string{
+		"ensure_top_rule filter INPUT -m conntrack --ctstate DNAT -p tcp --dport 7780 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule nat PREROUTING -d 10.100.0.254/32 -p tcp --dport 80 -m comment --comment KEENLOOM_HUB_wg -j REDIRECT --to-ports 7780",
 		"ensure_top_rule filter FORWARD -i nwg5 -s 10.100.0.5/32 -d 192.168.1.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
 		"ensure_top_rule filter FORWARD -i nwg5 -o nwg5 -s 10.100.0.5/32 -d 10.100.0.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
 		"ensure_top_rule filter FORWARD -i nwg5 -o nwg5 -s 10.100.0.5/32 -d 192.168.2.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
@@ -151,6 +160,9 @@ func TestRenderNetfilterHookHubClientPeers(t *testing.T) {
 		"ensure_top_rule nat POSTROUTING -s 10.100.0.5/32 -d 192.168.2.0/24 -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
 		"ensure_top_rule filter FORWARD -i nwg5 -s 10.100.0.6/32 ! -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
 		"ensure_top_rule nat POSTROUTING -s 10.100.0.6/32 ! -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
+		"ensure_top_rule filter FORWARD -i nwg5 -s 10.100.0.7/32 -d 192.168.0.0/16 -m comment --comment KEENLOOM_HUB_wg -j REJECT",
+		"ensure_top_rule filter INPUT -i nwg5 -s 10.100.0.7/32 -m comment --comment KEENLOOM_HUB_wg -j REJECT",
+		"ensure_top_rule filter INPUT -i nwg5 -s 10.100.0.7/32 -p udp --dport 53 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
 	}
 	for _, want := range wants {
 		if !strings.Contains(script, want) {

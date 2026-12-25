@@ -24,13 +24,13 @@ const (
 	ProfileHubToSpoke    = "hub_to_spoke"
 	ProfileBidirectional = "bidirectional"
 
-	NodeKindKeenloom     = "keenloom"      // управляемый роутер с агентом keenloom (по умолчанию)
-	NodeKindDevice       = "device"        // телефон / ПК (WireGuard / AmneziaWG без своей LAN)
-	NodeKindManualRouter = "manual_router" // роутер без Entware (Keenetic / OpenWrt / MikroTik)
+	NodeKindKeenloom = "keenloom" // управляемый роутер с агентом keenloom (по умолчанию)
+	NodeKindDevice   = "device"   // телефон / ПК (WireGuard / AmneziaWG без своей LAN)
 
-	ClientScopeHubLAN   = "hub_lan"  // доступ только к домашней сети Хаба
-	ClientScopeAllHub   = "all_hub"  // доступ к сети Хаба и всем доступным узлам
-	ClientScopeInternet = "internet" // весь трафик через интернет Хаба (0.0.0.0/0) + доступ к сети Хаба
+	ClientScopeInternetOnly = "internet_only" // только выход в интернет через Хаб (без доступа к LAN и узлам)
+	ClientScopeHubLAN       = "hub_lan"       // доступ только к домашней сети Хаба
+	ClientScopeAllHub       = "all_hub"       // доступ к сети Хаба и всем доступным узлам
+	ClientScopeInternet     = "internet"      // весь трафик через интернет Хаба (0.0.0.0/0) + доступ к сети Хаба
 
 	ViaModeGateway = "gateway" // туннель ведёт прямо на роутер-хаб (endpoint = шлюз туннеля, например 10.77.66.1)
 	ViaModeTransit = "transit" // туннель ведёт на VPS / другой сервер (endpoint = внешний HubHost, маршрут через туннель)
@@ -41,7 +41,7 @@ const (
 	DefaultHubSubnet   = "10.100.0.1/24"
 	DefaultControlPort = 9443
 	DefaultWGPort      = 51820
-	DefaultPortalHost  = "hub.lan"
+	DefaultPortalHost  = "hub.keenloom.net"
 )
 
 // Config — персистентная конфигурация компонента «Хаб» (/opt/etc/keenloom/modules/hub/config.json).
@@ -396,8 +396,6 @@ func normalizeKind(k string) string {
 	switch strings.ToLower(strings.TrimSpace(k)) {
 	case NodeKindDevice:
 		return NodeKindDevice
-	case NodeKindManualRouter:
-		return NodeKindManualRouter
 	default:
 		return NodeKindKeenloom
 	}
@@ -405,6 +403,8 @@ func normalizeKind(k string) string {
 
 func normalizeClientScope(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
+	case ClientScopeInternetOnly:
+		return ClientScopeInternetOnly
 	case ClientScopeAllHub:
 		return ClientScopeAllHub
 	case ClientScopeInternet:
@@ -426,26 +426,35 @@ func (n HubNode) IsDevice() bool {
 	return n.EffectiveKind() == NodeKindDevice
 }
 
-func (n HubNode) IsManualRouter() bool {
-	return n.EffectiveKind() == NodeKindManualRouter
-}
-
 func (n HubNode) EffectiveClientScope() string {
 	return normalizeClientScope(n.ClientScope)
 }
 
 func (n HubNode) AllowPortalAccess() bool {
-	if !n.IsDevice() {
+	if !n.IsDevice() || n.EffectiveClientScope() == ClientScopeInternetOnly {
 		return false
 	}
 	return n.PortalAccess == nil || *n.PortalAccess
 }
 
 func (n HubNode) ShowPortalAdminLinks() bool {
-	if !n.IsDevice() {
+	if !n.AllowPortalAccess() {
 		return false
 	}
 	return n.PortalAdminLinks == nil || *n.PortalAdminLinks
+}
+
+// DerivePortalIP возвращает зарезервированный служебный IP портала в подсети Хаба (например 10.100.0.254),
+// на который вешается локальное DNS-имя и REDIRECT порта 80 -> ListenPort без конфликта с KeeneticOS на .1:80.
+func DerivePortalIP(hubSubnet string) string {
+	raw := strings.TrimSpace(hubSubnet)
+	if idx := strings.IndexByte(raw, '/'); idx >= 0 {
+		raw = raw[:idx]
+	}
+	if parts := strings.Split(raw, "."); len(parts) == 4 {
+		return fmt.Sprintf("%s.%s.%s.254", parts[0], parts[1], parts[2])
+	}
+	return "10.100.0.254"
 }
 
 func normalizePortalHost(raw string) (string, error) {

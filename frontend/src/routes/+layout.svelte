@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { app } from '$lib/app.svelte';
 	import { theme } from '$lib/theme.svelte';
@@ -17,7 +18,24 @@
 
 	let mobileOpen = $state(false);
 	let supportOpen = $state(false);
+	let portalProbeDone = $state(false);
 	const isPortal = $derived(page.url.pathname === '/portal' || page.url.pathname.startsWith('/portal/'));
+
+	$effect(() => {
+		if (isPortal || !app.authReady || app.auth.authenticated || portalProbeDone) return;
+		if (page.url.pathname !== '/' || page.url.searchParams.get('admin') === '1') {
+			portalProbeDone = true;
+			return;
+		}
+		portalProbeDone = true;
+		void fetch('/api/portal/hub/data', { credentials: 'same-origin' })
+			.then((res) => {
+				if (res.ok) {
+					void goto('/portal', { replaceState: true });
+				}
+			})
+			.catch(() => {});
+	});
 
 	const pageMeta = $derived.by(() => {
 		switch (page.url.pathname) {

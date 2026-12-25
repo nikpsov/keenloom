@@ -450,8 +450,8 @@ export interface UserLinkResponse {
    ========================================================================= */
 
 export type HubNodeProfile = 'admin_only' | 'hub_to_spoke' | 'bidirectional';
-export type HubNodeKind = 'keenloom' | 'device' | 'manual_router';
-export type HubClientScope = 'hub_lan' | 'all_hub' | 'internet';
+export type HubNodeKind = 'keenloom' | 'device';
+export type HubClientScope = 'internet_only' | 'hub_lan' | 'all_hub' | 'internet';
 export type HubRole = '' | 'hub' | 'spoke';
 
 export interface HubIfaceSubnet {
@@ -581,9 +581,6 @@ export interface HubNodeWGConfig {
 	portalUrl?: string;
 	portalHostUrl?: string;
 	portalQrCodeDataUrl?: string;
-	keeneticCli?: string;
-	keeneticCliFull?: string;
-	keeneticIface?: string;
 	ascEnabled: boolean;
 	hasPrivateKey: boolean;
 	allowedIps: string[];
@@ -618,6 +615,7 @@ export interface HubPortalView {
 	hubTunnelIp: string;
 	hubModel?: string;
 	hubOsVersion?: string;
+	hubKeenloomVer?: string;
 	hubKeenloomPort?: number;
 	hubNdmsHttpPort?: number;
 	hubLocalSubnets?: string[];

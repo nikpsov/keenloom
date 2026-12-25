@@ -58,19 +58,21 @@ func TestDeviceWGConfigAndFirewall(t *testing.T) {
 	mgr := setupTestHubManager(t, true)
 	ctx := context.Background()
 
-	// Сначала добавим обычный узел с подсетью 192.168.2.0/24.
+	// Добавляем обычный узел Keenloom с подсетью 192.168.2.0/24.
 	spoke, _, err := mgr.AddNode(ctx, AddNodeRequest{
 		Name:              "Дача",
-		Kind:              NodeKindManualRouter,
+		Kind:              NodeKindKeenloom,
 		Profile:           ProfileBidirectional,
 		AllowSpokeToSpoke: true,
-		ApprovedSubnets:   []string{"192.168.2.0/24"},
 	})
 	if err != nil {
-		t.Fatalf("AddNode manual_router: %v", err)
+		t.Fatalf("AddNode spoke: %v", err)
 	}
-	if !spoke.IsManualRouter() || len(spoke.ApprovedSubnets) != 1 {
-		t.Fatalf("unexpected manual_router node: %+v", spoke)
+	if _, err := mgr.UpdateNode(ctx, spoke.ID, UpdateNodeRequest{
+		ApprovedSubnets: []string{"192.168.2.0/24"},
+		HasApproved:     true,
+	}); err != nil {
+		t.Fatalf("UpdateNode spoke subnets: %v", err)
 	}
 
 	// Добавляем телефон с доступом ко всей сети Хаба.
@@ -100,6 +102,9 @@ func TestDeviceWGConfigAndFirewall(t *testing.T) {
 	if !strings.HasPrefix(wgCfg.QRCodeDataURL, "data:image/png;base64,") {
 		t.Fatalf("expected PNG QR data URL")
 	}
+	if wgCfg.PortalURL != "http://10.100.0.254" || wgCfg.PortalHostURL != "http://hub.keenloom.net" {
+		t.Fatalf("unexpected portal URLs: %q / %q", wgCfg.PortalURL, wgCfg.PortalHostURL)
+	}
 	for _, want := range []string{
 		"Address = " + dev.TunnelIP + "/32",
 		"DNS = 192.168.1.1",
@@ -115,29 +120,6 @@ func TestDeviceWGConfigAndFirewall(t *testing.T) {
 			t.Errorf("device .conf missing %q:\n%s", want, wgCfg.Config)
 		}
 	}
-	if wgCfg.KeeneticCLI != "" {
-		t.Errorf("device should not have KeeneticCLI, got %q", wgCfg.KeeneticCLI)
-	}
-
-	// Проверяем конфиг и CLI для ручного роутера без Entware.
-	rCfg, err := mgr.BuildNodeWGConfig(spoke.ID, "Wireguard2")
-	if err != nil {
-		t.Fatalf("BuildNodeWGConfig(manual_router): %v", err)
-	}
-	for _, want := range []string{
-		"interface Wireguard2",
-		"security-level private",
-		"wireguard asc 4 40 70 20 30 111 222 333 444",
-		"ip route 192.168.1.0 255.255.255.0 Wireguard2 auto",
-		"system configuration save",
-	} {
-		if !strings.Contains(rCfg.KeeneticCLI, want) {
-			t.Errorf("KeeneticCLI missing %q:\n%s", want, rCfg.KeeneticCLI)
-		}
-	}
-	if !strings.Contains(rCfg.KeeneticCLIFull, "wireguard peer ") {
-		t.Errorf("KeeneticCLIFull missing peer block:\n%s", rCfg.KeeneticCLIFull)
-	}
 
 	// Проверяем правила фаервола Хаба.
 	fw := buildHubFirewallRule(mgr.store.Get().Hub, "wg", "nwg0", 51820, nil, 0, TransportNDMSWG)
@@ -145,7 +127,7 @@ func TestDeviceWGConfigAndFirewall(t *testing.T) {
 		t.Fatalf("want 1 ClientPeer, got %d", len(fw.ClientPeers))
 	}
 	cp := fw.ClientPeers[0]
-	if cp.TunnelIP != dev.TunnelIP || !cp.AllowHubLAN || !cp.AllowNodes || cp.AllowInternet {
+	if cp.TunnelIP != dev.TunnelIP || !cp.AllowHubLAN || !cp.AllowNodes || cp.AllowInternet || cp.InternetOnly {
 		t.Fatalf("unexpected ClientPeer: %+v", cp)
 	}
 	if len(cp.RemoteSubnets) != 1 || cp.RemoteSubnets[0] != "192.168.2.0/24" {
@@ -163,7 +145,7 @@ func TestDeviceWGConfigAndFirewall(t *testing.T) {
 	}
 }
 
-func TestDeviceInternetScopeAndCustomPubKey(t *testing.T) {
+func TestDeviceInternetOnlyAndCustomPubKey(t *testing.T) {
 	mgr := setupTestHubManager(t, false)
 	ctx := context.Background()
 
@@ -172,36 +154,32 @@ func TestDeviceInternetScopeAndCustomPubKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dev, _, err := mgr.AddNode(ctx, AddNodeRequest{
-		Name:        "Laptop",
+		Name:        "GuestPhone",
 		Kind:        NodeKindDevice,
-		ClientScope: ClientScopeInternet,
+		ClientScope: ClientScopeInternetOnly,
 		WGPublicKey: customPub,
 	})
 	if err != nil {
 		t.Fatalf("AddNode custom pubkey: %v", err)
 	}
-	if dev.WGPrivateKey != "" || dev.WGPublicKey != customPub {
-		t.Fatalf("expected empty private key and matching custom pubkey")
+	if dev.AllowPortalAccess() {
+		t.Fatalf("internet_only device must NOT have portal access")
 	}
 
 	wgCfg, err := mgr.BuildNodeWGConfig(dev.ID, "")
 	if err != nil {
 		t.Fatalf("BuildNodeWGConfig: %v", err)
 	}
-	if wgCfg.HasPrivateKey || wgCfg.QRCodeDataURL != "" {
-		t.Fatalf("custom pubkey device should not have QR or HasPrivateKey")
+	if wgCfg.HasPrivateKey || wgCfg.QRCodeDataURL != "" || wgCfg.PortalURL != "" {
+		t.Fatalf("internet_only custom pubkey device must not have QR or PortalURL: %+v", wgCfg)
 	}
 	if !strings.Contains(wgCfg.Config, "AllowedIPs = 0.0.0.0/0") {
-		t.Errorf("internet scope must set AllowedIPs = 0.0.0.0/0:\n%s", wgCfg.Config)
+		t.Errorf("internet_only scope must set AllowedIPs = 0.0.0.0/0:\n%s", wgCfg.Config)
 	}
-	if !strings.Contains(wgCfg.Config, "DNS = 10.100.0.1") {
-		t.Errorf("internet scope must default DNS to Hub tunnel IP 10.100.0.1:\n%s", wgCfg.Config)
-	}
-	if wgCfg.PortalURL != "http://10.100.0.1:9000/portal" || wgCfg.PortalHostURL != "http://hub.lan:9000/portal" {
-		t.Errorf("unexpected portal URLs: %q / %q", wgCfg.PortalURL, wgCfg.PortalHostURL)
-	}
-	if !strings.HasPrefix(wgCfg.PortalQRCodeDataURL, "data:image/png;base64,") {
-		t.Errorf("expected portal QR data URL")
+
+	fw := buildHubFirewallRule(mgr.store.Get().Hub, "wg", "nwg0", 51820, nil, 0, TransportNDMSWG)
+	if len(fw.ClientPeers) != 1 || !fw.ClientPeers[0].InternetOnly || fw.ClientPeers[0].AllowHubLAN || fw.ClientPeers[0].AllowNodes {
+		t.Fatalf("unexpected internet_only firewall peer: %+v", fw.ClientPeers)
 	}
 }
 
@@ -209,15 +187,18 @@ func TestPortalViewAccessAndScoping(t *testing.T) {
 	mgr := setupTestHubManager(t, false)
 	ctx := context.Background()
 
-	_, _, err := mgr.AddNode(ctx, AddNodeRequest{
-		Name:            "Дача",
-		Kind:            NodeKindManualRouter,
-		Profile:         ProfileBidirectional,
-		ApprovedSubnets: []string{"192.168.2.0/24"},
+	spoke, _, err := mgr.AddNode(ctx, AddNodeRequest{
+		Name:    "Дача",
+		Kind:    NodeKindKeenloom,
+		Profile: ProfileBidirectional,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = mgr.UpdateNode(ctx, spoke.ID, UpdateNodeRequest{
+		ApprovedSubnets: []string{"192.168.2.0/24"},
+		HasApproved:     true,
+	})
 
 	devLAN, _, err := mgr.AddNode(ctx, AddNodeRequest{
 		Name:        "Планшет",
@@ -237,10 +218,21 @@ func TestPortalViewAccessAndScoping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	devGuest, _, err := mgr.AddNode(ctx, AddNodeRequest{
+		Name:        "Гость",
+		Kind:        NodeKindDevice,
+		ClientScope: ClientScopeInternetOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	// Неизвестный IP без админ-сессии получает 403.
+	// Неизвестный IP и гостевое устройство internet_only получают 403.
 	if _, code, _ := mgr.GetPortalView(ctx, "192.168.1.50:54321", false); code != 403 {
 		t.Fatalf("expected 403 for unknown IP, got %d", code)
+	}
+	if _, code, _ := mgr.GetPortalView(ctx, devGuest.TunnelIP+":54321", false); code != 403 {
+		t.Fatalf("expected 403 for internet_only device, got %d", code)
 	}
 
 	// Устройство с ClientScopeHubLAN видит только Хаб (без узлов).

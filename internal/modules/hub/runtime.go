@@ -87,10 +87,16 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 			fwRule.NetmapVirtualCIDR = DeriveHubVirtualSubnet(hubCfg.HubSubnet)
 		}
 		// Открываем веб-панели Хаба (KeenLoom + Keenetic) со стороны туннеля для узлов с объединением подсетей.
+		var listenPort int
 		if m.pctx.Settings != nil {
 			if lp := m.pctx.Settings.Get().ListenPort; lp > 0 {
+				listenPort = lp
 				fwRule.AdminPorts = append(fwRule.AdminPorts, lp)
 			}
+		}
+		if listenPort > 0 {
+			fwRule.PortalIP = DerivePortalIP(hubCfg.HubSubnet)
+			fwRule.PortalListenPort = listenPort
 		}
 		if m.pctx.OpkgTun != nil {
 			if hp, ok := m.pctx.OpkgTun.GetHTTPPort(ctx); ok && hp > 0 {
@@ -100,8 +106,9 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 		fwRules = append(fwRules, fwRule)
 	}
 
-	// Синхронизируем локальное DNS-имя Хаба (например hub.lan -> 10.100.0.1) в KeeneticOS.
+	// Синхронизируем локальное DNS-имя Хаба (например hub.keenloom.net -> 10.100.0.254) в KeeneticOS.
 	if m.pctx.OpkgTun != nil {
+		portalIP := DerivePortalIP(hubCfg.HubSubnet)
 		desiredHost := strings.TrimSpace(hubCfg.PortalHost)
 		if hubCfg.AppliedPortalHost != "" && hubCfg.AppliedPortalHost != desiredHost {
 			if err := m.pctx.OpkgTun.RemoveStaticHost(ctx, hubCfg.AppliedPortalHost); err != nil {
@@ -109,12 +116,12 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 			}
 			hubCfg.AppliedPortalHost = ""
 		}
-		if desiredHost != "" && hubCfg.AppliedPortalHost != desiredHost {
-			if err := m.pctx.OpkgTun.SetStaticHost(ctx, desiredHost, hubTunIP); err != nil {
-				m.logf("SetStaticHost(%s -> %s) error: %v", desiredHost, hubTunIP, err)
-			} else {
+		if desiredHost != "" && portalIP != "" {
+			if err := m.pctx.OpkgTun.SetStaticHost(ctx, desiredHost, portalIP); err != nil {
+				m.logf("SetStaticHost(%s -> %s) error: %v", desiredHost, portalIP, err)
+			} else if hubCfg.AppliedPortalHost != desiredHost {
 				hubCfg.AppliedPortalHost = desiredHost
-				m.logf("Локальное имя Хаба зарегистрировано: %s -> %s", desiredHost, hubTunIP)
+				m.logf("Локальное имя Хаба зарегистрировано: %s -> %s", desiredHost, portalIP)
 			}
 		}
 	}
@@ -543,9 +550,10 @@ func buildHubFirewallRule(h *HubConfig, id, kernelIface string, udpPort int, ext
 		scope := n.EffectiveClientScope()
 		cp := netctrl.HubClientPeerRule{
 			TunnelIP:      n.TunnelIP,
-			AllowHubLAN:   true,
+			AllowHubLAN:   scope != ClientScopeInternetOnly,
 			AllowNodes:    scope == ClientScopeAllHub || scope == ClientScopeInternet,
-			AllowInternet: scope == ClientScopeInternet,
+			AllowInternet: scope == ClientScopeInternet || scope == ClientScopeInternetOnly,
+			InternetOnly:  scope == ClientScopeInternetOnly,
 		}
 		if cp.AllowNodes && len(allNodeSubnets) > 0 {
 			cp.RemoteSubnets = append([]string(nil), allNodeSubnets...)

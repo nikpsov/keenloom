@@ -44,7 +44,7 @@
 	let tab = $state<'main' | 'net' | 'links'>('main');
 	let name = $state('server-hub');
 	let modelOverride = $state('');
-	let portalHost = $state('hub.lan');
+	let portalHost = $state('hub.keenloom.net');
 	let services = $state<NodeService[]>([]);
 	let editingService = $state<NodeService | null>(null);
 	let servicesEditor = $state<HubServicesEditor>();
@@ -149,7 +149,7 @@
 			name = 'server-hub';
 			modelOverride = '';
 			host = suggest?.externalHost || '';
-			portalHost = 'hub.lan';
+			portalHost = 'hub.keenloom.net';
 			subnet = suggest?.hubSubnet || '10.100.0.1/24';
 			wgPort = suggest?.wgPort || 51820;
 			ctrlPort = suggest?.controlPort || 9443;
@@ -392,15 +392,15 @@
 
 						<FormField
 							for="hubFormPortalHost"
-							label="Локальное имя Хаба (DNS)"
-							hint="Регистрируется в KeeneticOS (ip host) на туннельный IP Хаба, чтобы с телефона или ПК открывать портал ссылок по короткому адресу (например http://hub.lan:9000/portal). Оставьте пустым, чтобы не создавать запись."
+							label="Локальное имя портала Хаба (DNS)"
+							hint="Регистрируется в KeeneticOS (ip host) на служебный IP портала (10.100.0.254), чтобы открывать портал прямо по короткому имени без порта и пути (например hub.keenloom.net). Выбирайте домен в зоне .net / .ru / .org, чтобы браузер сразу открывал сайт, а не поиск."
 						>
 							<input
 								id="hubFormPortalHost"
 								class="kl-input mono"
 								type="text"
 								maxlength="128"
-								placeholder="hub.lan"
+								placeholder="hub.keenloom.net"
 								bind:value={portalHost}
 							/>
 						</FormField>

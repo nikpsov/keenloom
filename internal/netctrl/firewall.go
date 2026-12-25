@@ -95,6 +95,7 @@ type HubClientPeerRule struct {
 	RemoteSubnets []string // подсети удалённых узлов, доступные клиенту (режим all_hub / internet)
 	AllowNodes    bool     // доступ к служебным туннельным IP узлов (10.100.0.X) для админок
 	AllowInternet bool     // выход в интернет через Хаб (0.0.0.0/0)
+	InternetOnly  bool     // только интернет: блокировать доступ к LAN Хаба, узлам и подсетям
 }
 
 // HubFirewallRule описывает правила фаервола, NAT-исключений и MSS для компонента «Хаб».
@@ -103,6 +104,8 @@ type HubFirewallRule struct {
 	KernelIface       string               // "nwg5" или "opkgtun5"
 	Role              string               // "hub" | "spoke"
 	HubSubnet         string               // служебная подсеть хаба ("10.188.0.0/24")
+	PortalIP          string               // служебный IP портала (например "10.100.0.254") для REDIRECT 80 -> PortalListenPort
+	PortalListenPort  int                  // порт веб-интерфейса keenloom для REDIRECT портала
 	UDPPort           int                  // внешний UDP-порт транспорта
 	ExtraUDPPorts     []int                // доп. UDP-порты (например RAW-порт qWDTT)
 	TCPPort           int                  // доп. TCP-порт (например binding MRTT)
@@ -344,6 +347,9 @@ func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule, fullServers []Ser
 			fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -p tcp --dport %d -m comment --comment %s -j ACCEPT\n", hr.KernelIface, ap, tag)
 		}
 	}
+	if hr.PortalIP != "" && hr.PortalListenPort > 0 {
+		fmt.Fprintf(b, "        ensure_top_rule filter INPUT -m conntrack --ctstate DNAT -p tcp --dport %d -m comment --comment %s -j ACCEPT\n", hr.PortalListenPort, tag)
+	}
 
 	// Порядок LIFO: сначала терминальный REJECT, выше — ESTABLISHED,RELATED и разрешённые пары подсетей.
 	if strings.EqualFold(hr.Role, "hub") {
@@ -445,6 +451,26 @@ func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule, fullServers []Ser
 			if cp.AllowInternet {
 				fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -s %s/32 ! -o %s -m comment --comment %s -j ACCEPT\n",
 					hr.KernelIface, clientIP, hr.KernelIface, tag)
+				if cp.InternetOnly {
+					// Порядок LIFO: REJECT вставляется ВЫШЕ общего ACCEPT, блокируя доступ к LAN Хаба и частным сетям.
+					fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -s %s/32 -d 192.168.0.0/16 -m comment --comment %s -j REJECT\n",
+						hr.KernelIface, clientIP, tag)
+					fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -s %s/32 -d 172.16.0.0/12 -m comment --comment %s -j REJECT\n",
+						hr.KernelIface, clientIP, tag)
+					for _, loc := range hr.LocalSubnets {
+						if locNet, _ := normalizeSubnet(loc); locNet != "" {
+							fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -s %s/32 -d %s -m comment --comment %s -j REJECT\n",
+								hr.KernelIface, clientIP, locNet, tag)
+						}
+					}
+					// Блокируем INPUT с устройства на сам роутер, оставляя только DNS (:53).
+					fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -m comment --comment %s -j REJECT\n",
+						hr.KernelIface, clientIP, tag)
+					fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n",
+						hr.KernelIface, clientIP, tag)
+					fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -p udp --dport 53 -m comment --comment %s -j ACCEPT\n",
+						hr.KernelIface, clientIP, tag)
+				}
 			} else if cp.AllowHubLAN {
 				for _, loc := range hr.LocalSubnets {
 					if locNet, _ := normalizeSubnet(loc); locNet != "" {
@@ -572,6 +598,14 @@ func renderHubNATRules(b *bytes.Buffer, hr HubFirewallRule, fullServers []Server
 				continue
 			}
 			fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -s %s/32 -o %s -m comment --comment %s -j MASQUERADE\n", tunIP, hr.KernelIface, tag)
+		}
+	}
+	// Редирект порта 80 на служебном IP портала (например 10.100.0.254:80 -> ListenPort),
+	// чтобы http://hub.keenloom.net и http://10.100.0.254 открывали Портал без указания порта и без конфликта с KeeneticOS на .1:80.
+	if strings.EqualFold(hr.Role, "hub") && hr.PortalListenPort > 0 {
+		if pIP := parseValidIPv4(hr.PortalIP); pIP != "" {
+			fmt.Fprintf(b, "        ensure_top_rule nat PREROUTING -d %s/32 -p tcp --dport 80 -m comment --comment %s -j REDIRECT --to-ports %d\n",
+				pIP, tag, hr.PortalListenPort)
 		}
 	}
 	// Трафик к служебным туннельным IP (10.100.0.X на Хабе / 10.100.0.1 на Узле) всегда маскарадим

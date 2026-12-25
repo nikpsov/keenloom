@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/ndms"
+	"github.com/nikpsov/keenloom/internal/version"
 )
 
 // PortalNodeView — безопасное read-only представление узла для страницы /portal (без секретов и настроек).
@@ -40,6 +41,7 @@ type PortalView struct {
 	HubTunnelIP      string            `json:"hubTunnelIp"`
 	HubModel         string            `json:"hubModel,omitempty"`
 	HubOSVersion     string            `json:"hubOsVersion,omitempty"`
+	HubKeenloomVer   string            `json:"hubKeenloomVer,omitempty"`
 	HubKeenloomPort  int               `json:"hubKeenloomPort,omitempty"`
 	HubNDMSHTTPPort  int               `json:"hubNdmsHttpPort,omitempty"`
 	HubLocalSubnets  []string          `json:"hubLocalSubnets,omitempty"`
@@ -222,6 +224,7 @@ func (m *Manager) GetPortalView(ctx context.Context, remoteAddr string, isAdmin 
 		HubTunnelIP:      hubTunIP,
 		HubModel:         hubModel,
 		HubOSVersion:     hubOS,
+		HubKeenloomVer:   version.Version,
 		HubKeenloomPort:  hubKLPort,
 		HubNDMSHTTPPort:  hubNDMSPort,
 		HubLocalSubnets:  h.LocalSubnets,
