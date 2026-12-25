@@ -491,7 +491,16 @@ func (m *Manager) MountPublicAPIs(root *http.ServeMux, isAdmin func(*http.Reques
 		modMux := http.NewServeMux()
 		pm.MountPublicAPI(modMux, isAdmin)
 		prefix := "/api/portal/" + id
-		var h http.Handler = http.StripPrefix(prefix, modMux)
+		norm := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "" {
+				r2 := r.Clone(r.Context())
+				r2.URL.Path = "/"
+				modMux.ServeHTTP(w, r2)
+				return
+			}
+			modMux.ServeHTTP(w, r)
+		})
+		var h http.Handler = http.StripPrefix(prefix, norm)
 		if wrap != nil {
 			h = wrap(id, h)
 		}

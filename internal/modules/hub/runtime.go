@@ -514,6 +514,7 @@ func buildHubFirewallRule(h *HubConfig, id, kernelIface string, udpPort int, ext
 		}
 		subs := effectiveNodeSubnets(n)
 		peers = append(peers, netctrl.HubPeerForwardRule{
+			TunnelIP:          n.TunnelIP,
 			Subnets:           subs,
 			Profile:           n.Profile,
 			AllowSpokeToSpoke: n.AllowSpokeToSpoke,

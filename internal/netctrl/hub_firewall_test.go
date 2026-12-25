@@ -158,3 +158,41 @@ func TestRenderNetfilterHookHubClientPeers(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderNetfilterHookVKTurnFullAccessToHub(t *testing.T) {
+	srvRules := []ServerFirewallRule{
+		{ID: "srv_full", KernelIface: "opkgtun5", Subnet: "10.77.66.1/24", AccessMode: "full", NATOutIface: "eth3"},
+		{ID: "srv_inet", KernelIface: "opkgtun6", Subnet: "10.77.67.1/24", AccessMode: "internet"},
+	}
+	hubRules := []HubFirewallRule{
+		{
+			ID:                "wg",
+			KernelIface:       "nwg5",
+			Role:              "hub",
+			HubSubnet:         "10.100.0.1/24",
+			LocalSubnets:      []string{"192.168.1.0/24"},
+			AllowSpokeToSpoke: true,
+			ForwardPeers: []HubPeerForwardRule{
+				{TunnelIP: "10.100.0.2", Subnets: []string{"192.168.2.0/24"}, Profile: "bidirectional", AllowSpokeToSpoke: true},
+				{TunnelIP: "10.100.0.3", Subnets: []string{"192.168.3.0/24"}, Profile: "bidirectional", AllowSpokeToSpoke: true},
+			},
+		},
+	}
+
+	script := RenderNetfilterHookAll(srvRules, hubRules, "")
+	wants := []string{
+		"ensure_top_rule filter FORWARD -i opkgtun5 -d 192.168.2.0/24 -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule nat POSTROUTING -s 10.77.66.0/24 -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
+		"ensure_top_rule filter FORWARD -i nwg5 -s 10.100.0.2/32 -d 192.168.1.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule filter FORWARD -i nwg5 -o nwg5 -s 10.100.0.2/32 -d 192.168.3.0/24 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule nat POSTROUTING -s 10.100.0.2/32 -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
+	}
+	for _, want := range wants {
+		if !strings.Contains(script, want) {
+			t.Errorf("missing expected VK TURN full-access Hub rule:\n%s\nin script:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, "-i opkgtun6 -d 192.168.2.0/24 -o nwg5") {
+		t.Errorf("internet-only VK TURN server must NOT get access to Hub node subnets")
+	}
+}

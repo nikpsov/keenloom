@@ -81,6 +81,7 @@ func normalizeSubnet(raw string) (networkCIDR, gatewayIP string) {
 
 // HubPeerForwardRule описывает разрешённые подсети одного узла на стороне Хаба.
 type HubPeerForwardRule struct {
+	TunnelIP          string   // туннельный IP узла (например "10.100.0.2") для трафика от самого роутера / его VK TURN клиентов
 	Subnets           []string // подсети за узлом ("192.168.9.0/24")
 	Profile           string   // "admin_only" | "hub_to_spoke" | "bidirectional"
 	AllowSpokeToSpoke bool     // разрешить видимость других узлов с таким же флагом
@@ -241,8 +242,14 @@ func RenderNetfilterHookAll(rules []ServerFirewallRule, hubRules []HubFirewallRu
 				fmt.Fprintf(&b, "        ensure_top_rule filter INPUT -i %s -p udp --dport 53 -m comment --comment %s -j ACCEPT\n", r.KernelIface, tag)
 			}
 		}
+		var fullServers []ServerFirewallRule
+		for _, r := range rules {
+			if r.KernelIface != "" && !strings.EqualFold(strings.TrimSpace(r.AccessMode), "internet") {
+				fullServers = append(fullServers, r)
+			}
+		}
 		for _, hr := range hubRules {
-			renderHubFilterRules(&b, hr)
+			renderHubFilterRules(&b, hr, fullServers)
 		}
 		b.WriteString("    fi\n")
 
@@ -275,7 +282,7 @@ func RenderNetfilterHookAll(rules []ServerFirewallRule, hubRules []HubFirewallRu
 			}
 		}
 		for _, hr := range hubRules {
-			renderHubNATRules(&b, hr)
+			renderHubNATRules(&b, hr, fullServers)
 		}
 		b.WriteString("    fi\n")
 
@@ -310,7 +317,7 @@ func RenderNetfilterHookAll(rules []ServerFirewallRule, hubRules []HubFirewallRu
 	return b.String()
 }
 
-func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule) {
+func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule, fullServers []ServerFirewallRule) {
 	tag := "KEENLOOM_HUB_" + sanitizeTag(hr.ID)
 	fmt.Fprintf(b, "        flush_tag_chain filter INPUT %s\n", tag)
 	fmt.Fprintf(b, "        flush_tag_chain filter FORWARD %s\n", tag)
@@ -357,10 +364,15 @@ func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule) {
 			if prof != "hub_to_spoke" && prof != "bidirectional" {
 				continue
 			}
+			peerTunIP := parseValidIPv4(p.TunnelIP)
 			for _, loc := range hr.LocalSubnets {
 				locNet, _ := normalizeSubnet(loc)
 				if locNet == "" {
 					continue
+				}
+				if prof == "bidirectional" && peerTunIP != "" {
+					// Разрешаем трафик с туннельного IP самого узла (включая маскарадных клиентов VK TURN на узле) в LAN Хаба.
+					fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -s %s/32 -d %s -m comment --comment %s -j ACCEPT\n", hr.KernelIface, peerTunIP, locNet, tag)
 				}
 				for _, rem := range p.Subnets {
 					remNet, _ := normalizeSubnet(rem)
@@ -373,28 +385,52 @@ func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule) {
 					}
 				}
 			}
+			// Клиенты локальных серверов VK TURN с режимом «Интернет + LAN» (full) получают тот же доступ к подсетям узлов, что и LAN Хаба.
+			for _, srv := range fullServers {
+				for _, rem := range p.Subnets {
+					remNet, _ := normalizeSubnet(rem)
+					if remNet == "" {
+						continue
+					}
+					fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -d %s -o %s -m comment --comment %s -j ACCEPT\n", srv.KernelIface, remNet, hr.KernelIface, tag)
+				}
+			}
 		}
 
 		// Spoke-to-Spoke между узлами с включённым флагом AllowSpokeToSpoke.
 		if hr.AllowSpokeToSpoke {
-			var s2sSubnets []string
+			type s2sPeer struct {
+				tunIP   string
+				subnets []string
+			}
+			var s2sPeers []s2sPeer
 			for _, p := range hr.ForwardPeers {
 				if !p.AllowSpokeToSpoke || strings.ToLower(strings.TrimSpace(p.Profile)) != "bidirectional" {
 					continue
 				}
+				var subs []string
 				for _, s := range p.Subnets {
 					if sn, _ := normalizeSubnet(s); sn != "" {
-						s2sSubnets = append(s2sSubnets, sn)
+						subs = append(subs, sn)
 					}
 				}
+				s2sPeers = append(s2sPeers, s2sPeer{tunIP: parseValidIPv4(p.TunnelIP), subnets: subs})
 			}
-			for i := 0; i < len(s2sSubnets); i++ {
-				for j := 0; j < len(s2sSubnets); j++ {
+			for i := range s2sPeers {
+				for j := range s2sPeers {
 					if i == j {
 						continue
 					}
-					fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -o %s -s %s -d %s -m comment --comment %s -j ACCEPT\n",
-						hr.KernelIface, hr.KernelIface, s2sSubnets[i], s2sSubnets[j], tag)
+					for _, dst := range s2sPeers[j].subnets {
+						for _, src := range s2sPeers[i].subnets {
+							fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -o %s -s %s -d %s -m comment --comment %s -j ACCEPT\n",
+								hr.KernelIface, hr.KernelIface, src, dst, tag)
+						}
+						if s2sPeers[i].tunIP != "" {
+							fmt.Fprintf(b, "        ensure_top_rule filter FORWARD -i %s -o %s -s %s/32 -d %s -m comment --comment %s -j ACCEPT\n",
+								hr.KernelIface, hr.KernelIface, s2sPeers[i].tunIP, dst, tag)
+						}
+					}
 				}
 			}
 		}
@@ -451,7 +487,7 @@ func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule) {
 	}
 }
 
-func renderHubNATRules(b *bytes.Buffer, hr HubFirewallRule) {
+func renderHubNATRules(b *bytes.Buffer, hr HubFirewallRule, fullServers []ServerFirewallRule) {
 	if hr.KernelIface == "" {
 		return
 	}
@@ -515,6 +551,27 @@ func renderHubNATRules(b *bytes.Buffer, hr HubFirewallRule) {
 						clientIP, remNet, hr.KernelIface, tag)
 				}
 			}
+		}
+	}
+	// Клиенты локальных серверов VK TURN с режимом «Интернет + LAN» (full):
+	// маскарадим их трафик, уходящий в туннель Хаба/Узла (даже если у сервера задана отдельная политика NATOutIface),
+	// чтобы удалённые узлы и Хаб всегда возвращали ответы через WireGuard.
+	for _, srv := range fullServers {
+		if srvNet, _ := normalizeSubnet(srv.Subnet); srvNet != "" {
+			fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -s %s -o %s -m comment --comment %s -j MASQUERADE\n", srvNet, hr.KernelIface, tag)
+		}
+	}
+	// На Хабе: при Spoke-to-Spoke маскарадим трафик от туннельных IP узлов (включая их VK TURN клиентов) к подсетям других узлов.
+	if strings.EqualFold(hr.Role, "hub") && hr.AllowSpokeToSpoke {
+		for _, p := range hr.ForwardPeers {
+			if !p.AllowSpokeToSpoke || strings.ToLower(strings.TrimSpace(p.Profile)) != "bidirectional" {
+				continue
+			}
+			tunIP := parseValidIPv4(p.TunnelIP)
+			if tunIP == "" {
+				continue
+			}
+			fmt.Fprintf(b, "        ensure_top_rule nat POSTROUTING -s %s/32 -o %s -m comment --comment %s -j MASQUERADE\n", tunIP, hr.KernelIface, tag)
 		}
 	}
 	// Трафик к служебным туннельным IP (10.100.0.X на Хабе / 10.100.0.1 на Узле) всегда маскарадим
