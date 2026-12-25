@@ -190,6 +190,15 @@
 		return !n.kind || n.kind === 'keenloom';
 	}
 
+	function derivePortalIP(hubSubnet?: string): string {
+		const raw = stripMask(hubSubnet || '');
+		const parts = raw.split('.');
+		return parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}.254` : '10.100.0.254';
+	}
+
+	const portalIP = $derived(status?.hub ? derivePortalIP(status.hub.hubSubnet) : '');
+	const portalHost = $derived(status?.hub?.portalHost?.trim() || '');
+
 	function clientScopeLabel(scope?: string): string {
 		if (scope === 'internet_only') return 'Только интернет';
 		if (scope === 'all_hub') return 'Вся сеть Хаба';
@@ -932,15 +941,16 @@
 			{/if}
 			{#if checkinAge}<div><dt>Последний обмен</dt><dd>{checkinAge}</dd></div>{/if}
 			{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
+			{#if !portal && !isSpokeRole && (isHub || (isDeviceNode(n) && n.clientScope !== 'internet_only' && n.portalAccess !== false)) && portalIP}
+				<div>
+					<dt>Портал</dt>
+					<dd class="flex flex-wrap items-center justify-end gap-1.5">
+						{#if portalHost}<CopyButton value={`http://${portalHost}`} />{/if}
+						<CopyButton value={`http://${portalIP}`} muted={Boolean(portalHost)} />
+					</dd>
+				</div>
+			{/if}
 		</dl>
-
-		{#if !portal && !isHub && !isManagedNode(n) && !isSpokeRole}
-			<div class="flex flex-wrap gap-2">
-				<button type="button" class="kl-btn kl-btn-sm" onclick={() => openNodeWGConfig(n)}>
-					<Icon name="qr" size={14} /> QR-код и .conf
-				</button>
-			</div>
-		{/if}
 
 		{#if !isHub && isManagedNode(n) && n.enabled}
 			{#key n.id}<Uptime values={n.minutesUp} observed={n.observedMin} detailed />{/key}
@@ -1130,10 +1140,8 @@
 						<span class="sub">Текущий роутер</span>
 					{:else if isHub && isSpokeRole && status?.spoke?.profile !== 'bidirectional'}
 						<span class="sub">Доступ к сетям Хаба закрыт</span>
-					{:else if !isHub && !isManagedNode(n) && !isSpokeRole && !portal}
-						<button type="button" class="kl-btn kl-btn-sm" onclick={(e) => { e.stopPropagation(); openNodeWGConfig(n); }}>
-							<Icon name="qr" size={14} /> QR / .conf
-						</button>
+					{:else if !isHub && isDeviceNode(n)}
+						<span class="sub">{n.enabled ? (n.online ? 'Подключено' : 'Не в сети') : 'Отключено'}</span>
 					{:else}
 						{@render adminButtons(n)}
 					{/if}
@@ -1536,6 +1544,16 @@
 										<span>Протокол</span>
 										<strong class="tabular">{ascActive ? 'AWG' : 'WG'} · :{hub.wgListenPort}</strong>
 									</span>
+									{#if portalIP}
+										<span class="kl-summary-chip">
+											<span>Портал</span>
+											{#if portalHost}
+												<CopyButton value={`http://${portalHost}`} class="font-semibold" />
+												<span class="text-muted">·</span>
+											{/if}
+											<CopyButton value={`http://${portalIP}`} muted={Boolean(portalHost)} class={portalHost ? '' : 'font-semibold'} />
+										</span>
+									{/if}
 								{/if}
 							</div>
 							{#if !portal && (issues.length || attentionOnly)}
