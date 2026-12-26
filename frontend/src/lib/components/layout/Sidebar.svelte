@@ -244,24 +244,11 @@
 	</nav>
 
 	<div class="kl-sidebar-gh">
-		<button
-			type="button"
-			class="kl-footer-link kl-support-btn"
-			aria-label="Поддержать проект"
-			title="Поддержать проект"
-			onclick={() => {
-				mobileOpen = false;
-				onOpenSupport?.();
-			}}
-		>
-			<span class="kl-footer-emoji" aria-hidden="true">🚀</span>
-			<span class="kl-footer-label">Поддержать проект</span>
-		</button>
 		<a
 			href="https://github.com/nikpsov/keenloom"
 			target="_blank"
 			rel="noopener noreferrer"
-			class="kl-footer-link"
+			class="kl-footer-link kl-gh-link"
 			aria-label={ghStars !== null ? `Репозиторий keenloom на GitHub, звёзд: ${ghStars}` : 'Репозиторий keenloom на GitHub'}
 			title={ghStars !== null ? `GitHub · ${ghStars} ★` : 'Репозиторий keenloom на GitHub'}
 		>
@@ -276,6 +263,19 @@
 				</span>
 			{/if}
 		</a>
+		<button
+			type="button"
+			class="kl-footer-link kl-support-btn"
+			aria-label="Поддержать проект"
+			title="Поддержать проект"
+			onclick={() => {
+				mobileOpen = false;
+				onOpenSupport?.();
+			}}
+		>
+			<span class="kl-footer-emoji" aria-hidden="true">🚀</span>
+			<span class="kl-footer-label">Поддержать проект</span>
+		</button>
 	</div>
 
 	<div class="kl-sidebar-footer">
@@ -465,6 +465,9 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.kl-gh-link .kl-footer-label {
+		flex: 0 1 auto;
 	}
 	.kl-gh-stars {
 		display: inline-flex;

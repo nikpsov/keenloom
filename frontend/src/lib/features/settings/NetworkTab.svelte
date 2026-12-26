@@ -55,6 +55,15 @@
 		return { text: 'Резерв (основной канал)', variant: 'warn' };
 	});
 
+	const kdnsBadgeTitle = $derived.by(() => {
+		const st = kdnsData?.status;
+		if (!st) return undefined;
+		const parts: string[] = [];
+		if (st.reason) parts.push(st.reason);
+		if (st.active && st.interface) parts.push(`${st.interface}, адресов: ${st.addresses}`);
+		return parts.length > 0 ? parts.join(' — ') : undefined;
+	});
+
 	const updateGroups = $derived([...new Set(connections.map((item) => item.group))]);
 	const usesInterface = $derived(connection.startsWith('exit:') || connection.startsWith('iface:'));
 	const updateCanApply = $derived(
@@ -218,18 +227,11 @@
 					<div class="min-w-0">
 						<h2 class="text-[16px] font-semibold m-0">KeenDNS через туннель</h2>
 						<p class="text-[13px] m-0 mt-0.5 text-muted">
-							{#if kdnsData?.status.reason}
-								{kdnsData.status.reason}
-								{#if kdnsData.status.active && kdnsData.status.interface}
-									(<span class="mono">{kdnsData.status.interface}</span>, адресов: {kdnsData.status.addresses})
-								{/if}
-							{:else}
-								Облачный доступ KeenDNS, приложение Keenetic и RMM.
-							{/if}
+							Облачный доступ KeenDNS, приложение Keenetic и RMM.
 						</p>
 					</div>
 				</div>
-				<div class="flex-none">
+				<div class="flex-none" title={kdnsBadgeTitle}>
 					<StatusBadge text={kdnsBadge.text} variant={kdnsBadge.variant} dot />
 				</div>
 			</div>
@@ -314,10 +316,15 @@
 				<div class="text-[13px] text-err" role="alert">{kdnsErr || kdnsData?.status.error}</div>
 			{/if}
 
-			<div class="flex items-center justify-end gap-2 pt-2">
+			<div class="flex items-center justify-between gap-2 pt-2">
+				<span class="text-[12.5px] text-muted min-w-0 truncate">
+					{#if kdnsData?.status.active && kdnsData.status.interface}
+						<span class="mono">{kdnsData.status.interface}</span> · адресов: {kdnsData.status.addresses}
+					{/if}
+				</span>
 				<button
 					type="submit"
-					class="kl-btn kl-btn-primary kl-btn-sm"
+					class="kl-btn kl-btn-primary kl-btn-sm flex-none"
 					disabled={(!kdnsDirty && !kdnsData?.status.error) || kdnsSaving || (kdnsMode !== 'off' && !kdnsTarget.trim())}
 				>
 					{kdnsSaving ? 'Применение…' : 'Применить'}
@@ -340,15 +347,11 @@
 				<div class="min-w-0">
 					<h2 class="text-[16px] font-semibold m-0">Подключение для обновлений</h2>
 					<p class="text-[13px] m-0 mt-0.5 text-muted">
-						{#if routeStatus?.detail}
-							{routeStatus.detail}.
-						{:else}
-							Проверка и загрузка обновлений Keenloom и ядер.
-						{/if}
+						Проверка и загрузка обновлений Keenloom и ядер.
 					</p>
 				</div>
 			</div>
-			<div class="flex-none">
+			<div class="flex-none" title={routeStatus?.detail || undefined}>
 				<StatusBadge text={routeBadge.text} variant={routeBadge.variant} dot />
 			</div>
 		</div>
@@ -439,10 +442,15 @@
 			<p class="text-[13px] text-err m-0" role="alert">{connectionErr}</p>
 		{/if}
 
-		<div class="flex items-center justify-end gap-2 pt-2">
+		<div class="flex items-center justify-between gap-2 pt-2">
+			<span class="text-[12.5px] text-muted min-w-0 truncate">
+				{#if (routeStatus?.lastRoute === 'tunnel' || routeStatus?.lastRoute === 'proxy') && routeStatus.detail}
+					{routeStatus.detail}
+				{/if}
+			</span>
 			<button
 				type="submit"
-				class="kl-btn kl-btn-primary kl-btn-sm"
+				class="kl-btn kl-btn-primary kl-btn-sm flex-none"
 				disabled={!updateCanApply}
 			>
 				{savingConnection ? 'Применение…' : 'Применить'}
