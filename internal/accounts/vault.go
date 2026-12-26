@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,15 +23,16 @@ const aadPrefix = "keenloom-account-v1:"
 
 var ErrNotFound = errors.New("аккаунт не найден")
 
-// Vault хранит аккаунты VK/MAX: метаданные в index.json, секреты в <id>.enc (AES-256-GCM).
+// Vault хранит метаданные VK/MAX в index.json, секреты в <id>.enc или <id>.alt.enc.
 // Формат <id>.enc: [12B nonce][ciphertext + 16B GCM tag] с AAD "keenloom-account-v1:<id>".
 type Vault struct {
-	mu      sync.RWMutex
-	dir     string
-	keyFile string
-	key     []byte
-	aead    cipher.AEAD
-	meta    map[string]AccountMeta
+	mu       sync.RWMutex
+	dir      string
+	keyFile  string
+	key      []byte
+	aead     cipher.AEAD
+	meta     map[string]AccountMeta
+	sequence uint64
 }
 
 func NewVault(accountsDir, keyFile string) (*Vault, error) {
@@ -85,7 +87,27 @@ func loadOrCreateKey(path string) ([]byte, error) {
 
 func (v *Vault) indexPath() string { return filepath.Join(v.dir, "index.json") }
 func (v *Vault) encPath(id string) string {
+	return v.slot(id, v.meta[id].Alternate)
+}
+
+func (v *Vault) slot(id string, alternate bool) string {
+	if alternate {
+		return filepath.Join(v.dir, id+".alt.enc")
+	}
 	return filepath.Join(v.dir, id+".enc")
+}
+
+func (v *Vault) removeSlot(id string, alternate bool) {
+	if err := os.Remove(v.slot(id, alternate)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("[vault] не удалось удалить старый файл %s: %v", id, err)
+	}
+}
+
+// Generation меняется при замене аккаунта, включая повторное использование ID.
+func (v *Vault) Generation(id string) uint64 {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.meta[id].generation
 }
 
 func (v *Vault) loadIndex() error {
@@ -101,6 +123,11 @@ func (v *Vault) loadIndex() error {
 		return fmt.Errorf("parse accounts index: %w", err)
 	}
 	for _, m := range list {
+		if !idRegex.MatchString(m.ID) {
+			return fmt.Errorf("некорректный ID аккаунта %q", m.ID)
+		}
+		v.sequence++
+		m.generation = v.sequence
 		v.meta[m.ID] = m
 	}
 	return nil
@@ -169,8 +196,8 @@ func (v *Vault) GetMeta(id string) (AccountMeta, bool) {
 
 func (v *Vault) GetSecret(id string) (AccountSecret, error) {
 	v.mu.RLock()
+	defer v.mu.RUnlock()
 	_, ok := v.meta[id]
-	v.mu.RUnlock()
 	if !ok {
 		return AccountSecret{}, ErrNotFound
 	}
@@ -205,12 +232,14 @@ func (v *Vault) Save(id, label string, secret AccountSecret) (AccountMeta, error
 	if err != nil {
 		return AccountMeta{}, err
 	}
-	if err := config.WriteFileAtomic(v.encPath(id), blob, 0o600); err != nil {
+	prev, existed := v.meta[id]
+	alternate := existed && !prev.Alternate
+	if err := config.WriteFileAtomic(v.slot(id, alternate), blob, 0o600); err != nil {
 		return AccountMeta{}, err
 	}
 
 	now := time.Now()
-	prev, existed := v.meta[id]
+	v.sequence++
 	label = strings.TrimSpace(label)
 	if label == "" {
 		if existed && prev.Label != "" {
@@ -224,6 +253,7 @@ func (v *Vault) Save(id, label string, secret AccountSecret) (AccountMeta, error
 		createdAt = prev.CreatedAt
 	}
 	meta := AccountMeta{
+		Alternate: alternate, generation: v.sequence,
 		ID:        id,
 		Provider:  provider,
 		Label:     label,
@@ -233,6 +263,11 @@ func (v *Vault) Save(id, label string, secret AccountSecret) (AccountMeta, error
 	}
 	v.meta[id] = meta
 	if err := v.saveIndexLocked(); err != nil {
+		if errors.Is(err, config.ErrDirectorySync) {
+			// Новый индекс уже виден читателям. Сохраняем обе версии секрета.
+			return meta, err
+		}
+		v.removeSlot(id, alternate)
 		if existed {
 			v.meta[id] = prev
 		} else {
@@ -240,14 +275,21 @@ func (v *Vault) Save(id, label string, secret AccountSecret) (AccountMeta, error
 		}
 		return AccountMeta{}, err
 	}
+	if existed {
+		v.removeSlot(id, prev.Alternate)
+	}
 	return meta, nil
 }
 
 // MutateSecret обновляет зашифрованный секрет (например, при ротации MAX-токена или сохранении conversation_id).
 func (v *Vault) MutateSecret(id string, fn func(*AccountSecret)) error {
+	return v.MutateCurrent(id, v.Generation(id), fn)
+}
+
+func (v *Vault) MutateCurrent(id string, generation uint64, fn func(*AccountSecret)) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if _, ok := v.meta[id]; !ok {
+	if current, ok := v.meta[id]; !ok || current.generation != generation {
 		return ErrNotFound
 	}
 	blob, err := os.ReadFile(v.encPath(id))
@@ -269,10 +311,14 @@ func (v *Vault) MutateSecret(id string, fn func(*AccountSecret)) error {
 // UpdateStatus обновляет статус проверки аккаунта.
 // Не пишет index.json на flash, если Status и LastError не изменились (защита flash при частых TURN-обновлениях).
 func (v *Vault) UpdateStatus(id, status, lastErr string) (AccountMeta, error) {
+	return v.UpdateCurrentStatus(id, v.Generation(id), status, lastErr)
+}
+
+func (v *Vault) UpdateCurrentStatus(id string, generation uint64, status, lastErr string) (AccountMeta, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	prev, ok := v.meta[id]
-	if !ok {
+	if !ok || prev.generation != generation {
 		return AccountMeta{}, ErrNotFound
 	}
 	changed := prev.Status != status || prev.LastError != lastErr
@@ -321,9 +367,16 @@ func (v *Vault) Delete(id string) error {
 	if _, ok := v.meta[id]; !ok {
 		return ErrNotFound
 	}
+	prev := v.meta[id]
 	delete(v.meta, id)
-	_ = os.Remove(v.encPath(id))
-	return v.saveIndexLocked()
+	if err := v.saveIndexLocked(); err != nil {
+		if !errors.Is(err, config.ErrDirectorySync) {
+			v.meta[id] = prev
+		}
+		return err
+	}
+	v.removeSlot(id, prev.Alternate)
+	return nil
 }
 
 func (v *Vault) nextIDLocked(provider string) string {

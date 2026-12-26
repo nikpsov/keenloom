@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/config"
@@ -67,6 +69,9 @@ type BranchManifest struct {
 }
 
 type Updater struct {
+	applyMu       sync.Mutex
+	install       func(string) *exec.Cmd
+	tmpDir        string
 	arch          string
 	httpClient    *http.Client
 	githubAPIBase string
@@ -381,8 +386,19 @@ func (u *Updater) fetchGitHubJSON(ctx context.Context, rawURL string, dst any) e
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(dst)
 }
 
+var ErrBusy = errors.New("Обновление уже выполняется. Дождитесь окончания установки.")
+
 // DownloadAndApply скачивает .ipk в /tmp, сверяет SHA-256 и запускает detached opkg install.
 func (u *Updater) DownloadAndApply(ctx context.Context, info UpdateInfo) error {
+	if !u.applyMu.TryLock() {
+		return ErrBusy
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			u.applyMu.Unlock()
+		}
+	}()
 	if info.DownloadURL == "" || info.SHA256 == "" {
 		return errors.New("недостаточно данных для обновления (сначала выполните проверку)")
 	}
@@ -400,32 +416,63 @@ func (u *Updater) DownloadAndApply(ctx context.Context, info UpdateInfo) error {
 		return fmt.Errorf("download ipk HTTP %d", resp.StatusCode)
 	}
 
-	const dstIPK = "/tmp/keenloom-update.ipk"
-	f, err := os.OpenFile(dstIPK, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	dir := u.tmpDir
+	if dir == "" {
+		dir = "/tmp"
+	}
+	f, err := os.CreateTemp(dir, "keenloom-update-*.ipk")
 	if err != nil {
 		return err
 	}
+	dstIPK := f.Name()
+	defer func() {
+		if !handedOff {
+			_ = os.Remove(dstIPK)
+		}
+	}()
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 64<<20)); err != nil {
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, (64<<20)+1))
+	if err != nil {
 		_ = f.Close()
-		_ = os.Remove(dstIPK)
 		return err
 	}
-	_ = f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if n > 64<<20 {
+		return errors.New("пакет больше 64 МиБ")
+	}
 
 	gotSHA := hex.EncodeToString(h.Sum(nil))
 	if !strings.EqualFold(gotSHA, strings.TrimSpace(info.SHA256)) {
-		_ = os.Remove(dstIPK)
 		return fmt.Errorf("SHA-256 mismatch: got %s want %s", gotSHA, info.SHA256)
 	}
 
 	// Запускаем detached скрипт с --force-downgrade, чтобы можно было свободно откатываться между ветками (dev <-> main).
-	script := `sleep 1; /opt/bin/opkg install --force-reinstall --force-downgrade /tmp/keenloom-update.ipk >/tmp/keenloom-upgrade.log 2>&1; rm -f /tmp/keenloom-update.ipk`
-	cmd := exec.Command("/bin/sh", "-c", script+" </dev/null >/dev/null 2>&1 &")
+	var cmd *exec.Cmd
+	if u.install != nil {
+		cmd = u.install(dstIPK)
+	} else {
+		script := `sleep 1; /opt/bin/opkg install --force-reinstall --force-downgrade "$1" >"$2" 2>&1; result=$?; rm -f "$1"; exit "$result"`
+		cmd = exec.Command("/bin/sh", "-c", script, "keenloom-install", dstIPK, filepath.Join(config.DefaultPaths().LogsDir(), "upgrade.log"))
+		if err := prepareInstaller(cmd); err != nil {
+			return err
+		}
+		defer func() {
+			for _, f := range cmd.ExtraFiles {
+				_ = f.Close()
+			}
+		}()
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
+	handedOff = true
+	go func() {
+		defer u.applyMu.Unlock()
+		_ = cmd.Wait()
+		_ = os.Remove(dstIPK)
+	}()
 	return nil
 }
 

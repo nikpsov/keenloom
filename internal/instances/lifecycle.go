@@ -62,27 +62,18 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 }
 
 func (m *Manager) startInternal(ctx context.Context, id string, existingBackoff *runtime.Backoff, autoManaged bool) error {
-	m.mu.Lock()
-	if m.autoStates != nil {
-		if as := m.autoStates[id]; as != nil {
-			as.managed = autoManaged
-			if !autoManaged {
-				as.reason = "Запущен вручную"
-			}
-		}
-	}
-	m.mu.Unlock()
-	return m.startWithBackoff(ctx, id, existingBackoff)
+	unlock := m.lockOperation(id)
+	defer unlock()
+	return m.startLocked(ctx, id, existingBackoff, autoManaged)
 }
 
-func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBackoff *runtime.Backoff) error {
-	opMu := m.opLock(id)
-	opMu.Lock()
-	defer opMu.Unlock()
-
+func (m *Manager) startLocked(ctx context.Context, id string, existingBackoff *runtime.Backoff, autoManaged bool) error {
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return ErrNotFound
+	}
+	if autoManaged && (!inst.Enabled || inst.EffectiveActivationMode() != engines.ActivationAuto) {
+		return nil
 	}
 	adapter, ok := m.registry.Get(inst.Engine)
 	if !ok {
@@ -378,6 +369,7 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 					return
 				case <-timer.C:
 				}
+				defer m.lockOperation(id)()
 				m.mu.Lock()
 				stillCurrent := m.running[id] == cur
 				m.mu.Unlock()
@@ -387,7 +379,7 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 				if s, ok := m.store.Get(id); !ok || !s.Enabled {
 					return
 				}
-				if rerr := m.startWithBackoff(context.Background(), id, bo); rerr != nil {
+				if rerr := m.startLocked(context.Background(), id, bo, autoManaged); rerr != nil {
 					log.Printf("[watchdog] restart %s failed: %v", id, rerr)
 				}
 			}()
@@ -427,6 +419,14 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 		connectDone:      make(chan struct{}),
 	}
 	m.mu.Lock()
+	if m.autoStates != nil {
+		if as := m.autoStates[id]; as != nil {
+			as.managed = autoManaged
+			if !autoManaged {
+				as.reason = "Запущен вручную"
+			}
+		}
+	}
 	m.running[id] = entry
 	m.mu.Unlock()
 	defer close(ready)
@@ -473,10 +473,46 @@ func (m *Manager) watchClientConnectTimeout(id string, entry *runningEntry) {
 	}()
 }
 
+var ErrPersistEnabled = errors.New("Не удалось сохранить состояние подключения")
+
+// SetEnabled сериализует действие и запись с другими изменениями этого подключения.
+func (m *Manager) SetEnabled(ctx context.Context, id string, enabled bool) error {
+	unlock := m.lockOperation(id)
+	defer unlock()
+
+	inst, ok := m.store.Get(id)
+	if !ok {
+		return ErrNotFound
+	}
+	if enabled {
+		if err := m.startLocked(ctx, id, nil, false); err != nil {
+			return err
+		}
+		inst, ok = m.store.Get(id)
+		if !ok {
+			return ErrNotFound
+		}
+	} else {
+		m.stopUnlocked(ctx, id)
+	}
+	if inst.Enabled == enabled {
+		return nil
+	}
+	inst.Enabled = enabled
+	if _, err := m.store.Save(inst); err != nil {
+		if enabled {
+			return fmt.Errorf("%w. Подключение запущено, но после перезагрузки останется выключенным. Проверьте накопитель и повторите включение.", ErrPersistEnabled)
+		}
+		return fmt.Errorf("%w. Подключение остановлено, но может включиться снова. Проверьте накопитель и повторите отключение.", ErrPersistEnabled)
+	}
+	return nil
+}
+
 func (m *Manager) Stop(ctx context.Context, id string) {
-	opMu := m.opLock(id)
-	opMu.Lock()
-	defer opMu.Unlock()
+
+	unlock := m.lockOperation(id)
+	defer unlock()
+
 	m.stopUnlocked(ctx, id)
 }
 
@@ -545,6 +581,17 @@ func (m *Manager) SetDownIdleClientInterfaces(ctx context.Context) {
 func (m *Manager) Shutdown(ctx context.Context) {
 	m.stopAutoFailoverLoop()
 	m.mu.Lock()
+	probes := m.autoStates
+	m.autoStates = nil
+	m.mu.Unlock()
+	if m.wanBind != nil {
+		for id, st := range probes {
+			if st.probeHeld {
+				m.wanBind.Release(ctx, "probe:"+id)
+			}
+		}
+	}
+	m.mu.Lock()
 	ids := make([]string, 0, len(m.running))
 	for id := range m.running {
 		ids = append(ids, id)
@@ -556,13 +603,16 @@ func (m *Manager) Shutdown(ctx context.Context) {
 }
 
 // PurgeAll останавливает все инстансы и освобождает их OpkgTun-интерфейсы при удалении компонента с данными.
-func (m *Manager) PurgeAll(ctx context.Context) {
+func (m *Manager) PurgeAll(ctx context.Context) error {
 	m.Shutdown(ctx)
 	for _, inst := range m.store.List() {
 		if inst.NDMSIface != "" && m.opkgTun != nil {
-			_ = m.opkgTun.SafeDelete(ctx, inst.NDMSIface)
+			if err := m.opkgTun.SafeDelete(ctx, inst.NDMSIface); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
 // deriveTunnelGateway вычисляет IP шлюза сервера VK TURN (первый адрес .1 в /24 подсети клиента).

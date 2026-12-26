@@ -1297,7 +1297,7 @@
 						<div class="flex items-center justify-between gap-2 mb-2">
 							<div class="kl-label-row">
 								<h2 class="text-[16px] font-bold m-0">Создать хаб</h2>
-								<InfoTip text="Главный роутер с белым IP или KeenDNS / Netcraze, принимающий подключения остальных роутеров." />
+								<InfoTip text="Главный роутер, к которому подключаются остальные. Нужен доступный из интернета адрес или имя в KeenDNS / Netcraze." />
 							</div>
 							<span class="kl-badge kl-badge-blue">Сервер Хаба</span>
 						</div>
@@ -1315,7 +1315,7 @@
 						<div class="flex items-center justify-between gap-2 mb-2">
 							<div class="kl-label-row">
 								<h2 class="text-[16px] font-bold m-0">Подключиться к хабу</h2>
-								<InfoTip text="Удалённый роутер. Может работать за CGNAT и подключаться напрямую или поверх туннеля VK TURN." />
+								<InfoTip text="Удалённый роутер может подключиться даже без собственного внешнего адреса. Доступно прямое подключение или подключение через туннель VK TURN." />
 							</div>
 							<span class="kl-badge">Узел</span>
 						</div>

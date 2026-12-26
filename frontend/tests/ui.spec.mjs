@@ -184,8 +184,8 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 			await expect(page.locator('dialog[open]')).toContainText('Разделы временно недоступны');
 		});
 
-		test('Формы и эталоны', async ({ page }) => {
-			for (const id of ['hub', 'edit', 'fields']) {
+		for (const id of ['hub', 'edit', 'fields']) {
+			test('Форма ' + id, async ({ page }) => {
 				await openStory(page, 'keenloom-ui--' + id, theme);
 				const input = page.locator('#' + { hub: 'hubFormHost', edit: 'cliName', fields: 'host' }[id]);
 				await expect(input).toBeVisible();
@@ -200,6 +200,13 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 				}
 				await checkWidth(page);
 				await expect(page).toHaveScreenshot(key + '-' + id + '.png');
+				if (id !== 'fields') {
+					const bottom = id === 'hub'
+						? page.getByLabel('Общение узлов между собой')
+						: page.getByText('Проверять связь через туннель', { exact: false });
+					await bottom.scrollIntoViewIfNeeded();
+					await expect(bottom).toBeInViewport({ ratio: 1 });
+				}
 				await page.locator('label[for="' + await input.getAttribute('id') + '"]').click();
 				await expect(input).toBeFocused();
 				if (id === 'edit') {
@@ -211,7 +218,35 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 					await page.keyboard.press('Escape');
 					await expect(page.locator('dialog[open]')).toHaveCount(0);
 				}
-			}
+			});
+		}
+
+		test('Справка не закрывает форму', async ({ page }) => {
+			await openStory(page, 'keenloom-ui--hub', theme);
+			const host = page.locator('#hubFormHost');
+			await host.fill('router.example');
+			const tip = page.getByRole('button', { name: 'Справка' }).first();
+			await tip.focus();
+			await expect(page.getByRole('tooltip')).toBeVisible();
+			await page.keyboard.press('Escape');
+			await expect(page.getByRole('tooltip')).toHaveCount(0);
+			await expect(host).toHaveValue('router.example');
+			await expect(tip).toBeFocused();
+			await page.keyboard.press('Escape');
+			await expect(page.locator('dialog[open]')).toHaveCount(0);
+		});
+
+		test('Отмена удаления аккаунта', async ({ page }) => {
+			await page.goto('http://panel.test/vk-turn/accounts');
+			const menu = page.locator('summary[aria-label^="Ещё действия"]:visible').first();
+			await menu.click();
+			const remove = page.getByRole('button', { name: 'Удалить аккаунт' });
+			await expect(remove).toHaveClass(/is-danger/);
+			await expect(remove).toBeInViewport();
+			await remove.click();
+			await expect(page.locator('dialog[open]')).toContainText('Демонстрационный аккаунт');
+			await page.getByRole('button', { name: 'Отмена' }).click();
+			await expect(menu).toBeVisible();
 		});
 
 		test('Каталог', async ({ page }) => {

@@ -129,10 +129,35 @@ func (p *ManagedProcess) Start() error {
 }
 
 func (p *ManagedProcess) pump(r io.Reader, stdin io.Writer) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 16*1024), 64*1024)
-	for sc.Scan() {
-		line := sc.Text()
+	const maxLine = 64 << 10
+	reader := bufio.NewReaderSize(r, 16<<10)
+	var pending []byte
+	var dropping bool
+	for {
+		part, more, err := reader.ReadLine()
+		if err != nil {
+			if err != io.EOF && p.log != nil {
+				p.log.Append("[keenloom] Ошибка чтения журнала: " + err.Error())
+			}
+			return
+		}
+		if dropping || len(pending)+len(part) > maxLine {
+			if !dropping && p.log != nil {
+				p.log.Append("[keenloom] Пропущена строка журнала длиннее 64 КиБ")
+			}
+			dropping = more
+			pending = nil
+			continue
+		}
+		if more {
+			pending = append(pending, part...)
+			continue
+		}
+		if pending != nil {
+			part = append(pending, part...)
+			pending = nil
+		}
+		line := string(part)
 		if p.log != nil {
 			p.log.Append(line)
 		}

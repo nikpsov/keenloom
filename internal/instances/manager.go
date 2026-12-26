@@ -2,6 +2,7 @@ package instances
 
 import (
 	"context"
+	"hash/maphash"
 	"log"
 	"os"
 	"path/filepath"
@@ -47,18 +48,18 @@ func (e *runningEntry) markConnectDone() {
 }
 
 type Manager struct {
-	paths         config.Paths
-	stateDir      string
-	store         *Store
-	registry      *engines.Registry
-	cores         *cores.Manager
-	opkgTun       *ndms.OpkgTunManager
-	vault         *accounts.Vault
-	broker        *turnbroker.Broker
-	exits         *exitreg.Registry
-	firewall      *netctrl.FirewallManager
-	wanBind       *netctrl.WANBindManager
-	onEvent       func(event string, payload any)
+	paths                config.Paths
+	stateDir             string
+	store                *Store
+	registry             *engines.Registry
+	cores                *cores.Manager
+	opkgTun              *ndms.OpkgTunManager
+	vault                *accounts.Vault
+	broker               *turnbroker.Broker
+	exits                *exitreg.Registry
+	firewall             *netctrl.FirewallManager
+	wanBind              *netctrl.WANBindManager
+	onEvent              func(event string, payload any)
 	scanPortsFn          func() netctrl.UsedPorts
 	listSubnetsFn        func(context.Context) ([]ndms.IfaceSubnet, error)
 	clientConnectTimeout time.Duration
@@ -82,10 +83,11 @@ type Manager struct {
 	mu               sync.Mutex
 	running          map[string]*runningEntry
 	logs             map[string]*runtime.RingLog
-	opMu             map[string]*sync.Mutex // сериализует Start/Stop для каждого инстанса
+	opMu             [64]sync.Mutex // ограниченный набор блокировок для изменений и запуска
 	watchdogRestarts map[string]int
 	autoStates       map[string]*autoFailoverState
-	autoStopCh       chan struct{}
+	autoCancel       context.CancelFunc
+	autoDone         chan struct{}
 
 	presence statuscache.Cache[map[string]ServerPresence]
 }
@@ -114,22 +116,15 @@ func NewManager(
 		onEvent:  onEvent,
 		running:  make(map[string]*runningEntry),
 		logs:     make(map[string]*runtime.RingLog),
-		opMu:     make(map[string]*sync.Mutex),
 	}
 }
 
-func (m *Manager) opLock(id string) *sync.Mutex {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.opMu == nil {
-		m.opMu = make(map[string]*sync.Mutex)
-	}
-	l := m.opMu[id]
-	if l == nil {
-		l = &sync.Mutex{}
-		m.opMu[id] = l
-	}
-	return l
+var operationSeed = maphash.MakeSeed()
+
+func (m *Manager) lockOperation(id string) func() {
+	l := &m.opMu[maphash.String(operationSeed, id)%uint64(len(m.opMu))]
+	l.Lock()
+	return l.Unlock
 }
 
 func (m *Manager) SetStateDir(dir string)                  { m.stateDir = dir }

@@ -100,7 +100,9 @@ func (m *Manager) CreateHub(ctx context.Context, req CreateHubRequest) error {
 	}
 
 	// Очищаем старую конфигурацию, если была.
-	m.PurgeAll(ctx)
+	if err := m.PurgeAll(ctx); err != nil {
+		return err
+	}
 
 	cfg := Config{
 		Role: RoleHub,
@@ -311,7 +313,9 @@ func (m *Manager) CancelPendingTransport(_ context.Context) error {
 }
 
 func (m *Manager) DeleteHub(ctx context.Context) error {
-	m.PurgeAll(ctx)
+	if err := m.PurgeAll(ctx); err != nil {
+		return err
+	}
 	m.publish("hub.updated", map[string]any{"role": RoleNone})
 	return nil
 }

@@ -13,6 +13,9 @@ import (
 )
 
 func (m *Manager) AddUser(ctx context.Context, id string, user engines.ServerUser) (engines.ServerUser, error) {
+	unlock := m.lockOperation(id)
+	defer unlock()
+
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return engines.ServerUser{}, ErrNotFound
@@ -41,7 +44,7 @@ func (m *Manager) AddUser(ctx context.Context, id string, user engines.ServerUse
 		return engines.ServerUser{}, err
 	}
 	if inst.Enabled {
-		_ = m.Start(ctx, inst.ID)
+		_ = m.startLocked(ctx, inst.ID, nil, false)
 	}
 	return user, nil
 }
@@ -76,54 +79,34 @@ func hasActiveUsers(inst engines.Instance) bool {
 }
 
 func (m *Manager) UpdateUser(ctx context.Context, id, uid string, patch UserPatch) (engines.ServerUser, error) {
-	inst, ok := m.store.Get(id)
-	if !ok {
-		return engines.ServerUser{}, ErrNotFound
-	}
-	if inst.Role != engines.RoleServer {
-		return engines.ServerUser{}, errors.New("пользователи доступны только для серверов")
-	}
-	idx := -1
-	for i := range inst.Users {
-		if inst.Users[i].ID == uid {
-			idx = i
-			break
+	return m.changeUser(ctx, id, uid, func(u *engines.ServerUser) {
+		if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
+			u.Name = strings.TrimSpace(*patch.Name)
 		}
-	}
-	if idx < 0 {
-		return engines.ServerUser{}, errors.New("пользователь не найден")
-	}
-	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
-		inst.Users[idx].Name = strings.TrimSpace(*patch.Name)
-	}
-	if patch.MaxWorkers != nil && *patch.MaxWorkers > 0 {
-		inst.Users[idx].MaxWorkers = engines.NormalizeWorkers(*patch.MaxWorkers, goRuntime.GOARCH)
-	}
-	if patch.Enabled != nil {
-		inst.Users[idx].Enabled = *patch.Enabled
-	}
-	wasEnabled := inst.Enabled
-	stoppedNoUsers := wasEnabled && !hasActiveUsers(inst)
-	if stoppedNoUsers {
-		inst.Enabled = false
-	}
-	if _, err := m.store.Save(inst); err != nil {
-		return engines.ServerUser{}, err
-	}
-	if stoppedNoUsers {
-		m.Stop(ctx, inst.ID)
-		m.setStatus(inst.ID, engines.RuntimeStatus{
-			ID:        inst.ID,
-			State:     "stopped",
-			LastError: "сервер остановлен: нет активных пользователей",
-		})
-	} else if inst.Enabled {
-		_ = m.Start(ctx, inst.ID)
-	}
-	return inst.Users[idx], nil
+		if patch.MaxWorkers != nil && *patch.MaxWorkers > 0 {
+			u.MaxWorkers = engines.NormalizeWorkers(*patch.MaxWorkers, goRuntime.GOARCH)
+		}
+		if patch.Enabled != nil {
+			u.Enabled = *patch.Enabled
+		}
+	})
 }
 
 func (m *Manager) RotateUserKey(ctx context.Context, id, uid string) (engines.ServerUser, error) {
+	return m.changeUser(ctx, id, uid, func(u *engines.ServerUser) { u.Password = NewRandomPassword(12) })
+}
+
+func (m *Manager) DeleteUser(ctx context.Context, id, uid string) error {
+	_, err := m.changeUser(ctx, id, uid, nil)
+	return err
+}
+
+// nil удаляет пользователя. Решение об остановке принимаем по новому списку.
+func (m *Manager) changeUser(ctx context.Context, id, uid string, change func(*engines.ServerUser)) (engines.ServerUser, error) {
+
+	unlock := m.lockOperation(id)
+	defer unlock()
+
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return engines.ServerUser{}, ErrNotFound
@@ -131,69 +114,32 @@ func (m *Manager) RotateUserKey(ctx context.Context, id, uid string) (engines.Se
 	if inst.Role != engines.RoleServer {
 		return engines.ServerUser{}, errors.New("пользователи доступны только для серверов")
 	}
-	idx := -1
-	for i := range inst.Users {
-		if inst.Users[i].ID == uid {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return engines.ServerUser{}, errors.New("пользователь не найден")
-	}
-	inst.Users[idx].Password = NewRandomPassword(12)
-	wasEnabled := inst.Enabled
-	stoppedNoUsers := wasEnabled && !hasActiveUsers(inst)
-	if stoppedNoUsers {
-		inst.Enabled = false
-	}
-	if _, err := m.store.Save(inst); err != nil {
-		return engines.ServerUser{}, err
-	}
-	if stoppedNoUsers {
-		m.Stop(ctx, inst.ID)
-		m.setStatus(inst.ID, engines.RuntimeStatus{
-			ID:        inst.ID,
-			State:     "stopped",
-			LastError: "сервер остановлен: нет активных пользователей",
-		})
-	} else if inst.Enabled {
-		_ = m.Start(ctx, inst.ID)
-	}
-	return inst.Users[idx], nil
-}
-
-func (m *Manager) DeleteUser(ctx context.Context, id, uid string) error {
-	inst, ok := m.store.Get(id)
-	if !ok {
-		return ErrNotFound
-	}
-	next := inst.Users[:0]
-	for _, u := range inst.Users {
+	for i, u := range inst.Users {
 		if u.ID != uid {
-			next = append(next, u)
+			continue
 		}
+		if change == nil {
+			inst.Users = append(inst.Users[:i], inst.Users[i+1:]...)
+		} else {
+			change(&u)
+			inst.Users[i] = u
+		}
+		stop := inst.Enabled && !hasActiveUsers(inst)
+		if stop {
+			inst.Enabled = false
+		}
+		if _, err := m.store.Save(inst); err != nil {
+			return engines.ServerUser{}, err
+		}
+		if stop {
+			m.stopUnlocked(ctx, id)
+			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "stopped", LastError: "сервер остановлен: нет активных пользователей"})
+		} else if inst.Enabled {
+			_ = m.startLocked(ctx, id, nil, false)
+		}
+		return u, nil
 	}
-	inst.Users = next
-	wasEnabled := inst.Enabled
-	stoppedNoUsers := wasEnabled && !hasActiveUsers(inst)
-	if stoppedNoUsers {
-		inst.Enabled = false
-	}
-	if _, err := m.store.Save(inst); err != nil {
-		return err
-	}
-	if stoppedNoUsers {
-		m.Stop(ctx, inst.ID)
-		m.setStatus(inst.ID, engines.RuntimeStatus{
-			ID:        inst.ID,
-			State:     "stopped",
-			LastError: "сервер остановлен: нет активных пользователей",
-		})
-	} else if inst.Enabled {
-		_ = m.Start(ctx, inst.ID)
-	}
-	return nil
+	return engines.ServerUser{}, errors.New("пользователь не найден")
 }
 
 func (m *Manager) UserLink(id, uid string) (string, error) {

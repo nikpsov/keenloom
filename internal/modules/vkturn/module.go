@@ -136,7 +136,9 @@ func (m *Module) PurgeData(ctx context.Context) error {
 	instMgr := m.instMgr
 	m.mu.RUnlock()
 	if instMgr != nil {
-		instMgr.PurgeAll(ctx)
+		if err := instMgr.PurgeAll(ctx); err != nil {
+			return err
+		}
 	}
 	m.mu.Lock()
 	m.vault = nil

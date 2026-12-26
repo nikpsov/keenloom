@@ -32,6 +32,7 @@ type managedModule struct {
 
 // Manager управляет реестром и жизненным циклом подключаемых модулей KeenLoom.
 type Manager struct {
+	changes       sync.Mutex // одна смена состава или состояния за раз
 	store         *Store
 	manifestReads statuscache.Cache[struct{}]
 	pctx          PlatformContext
@@ -64,13 +65,17 @@ func (m *Manager) Register(mod Module) {
 		if guard, ok := mod.(interface {
 			CheckCoreRemoval(PlatformContext, string, string) error
 		}); ok {
-			m.pctx.Cores.CheckRemoval = func(engine, role string) error { return guard.CheckCoreRemoval(m.pctx, engine, role) }
+			for _, engine := range desc.ArtifactIDs {
+				m.pctx.Cores.SetRemovalGuard(engine, func(engine, role string) error { return guard.CheckCoreRemoval(m.pctx, engine, role) })
+			}
 		}
 	}
 }
 
 // Bootstrap инициализирует и запускает все установленные и включённые компоненты при старте демона.
 func (m *Manager) Bootstrap(ctx context.Context) {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	m.mu.RLock()
 	ids := append([]string(nil), m.order...)
 	m.mu.RUnlock()
@@ -88,6 +93,8 @@ func (m *Manager) Bootstrap(ctx context.Context) {
 
 // Shutdown корректно останавливает все активные модули при завершении демона.
 func (m *Manager) Shutdown(ctx context.Context) {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	m.mu.RLock()
 	ids := append([]string(nil), m.order...)
 	m.mu.RUnlock()
@@ -198,6 +205,8 @@ func (m *Manager) Install(ctx context.Context, id string) (ComponentView, error)
 
 // InstallWithArtifacts устанавливает компонент и (опционально) выбранные ядра/артефакты за один шаг.
 func (m *Manager) InstallWithArtifacts(ctx context.Context, id string, artifacts []string) (ComponentView, error) {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	m.mu.RLock()
 	mm, ok := m.mods[id]
 	m.mu.RUnlock()
@@ -343,6 +352,8 @@ func hasArtifact(desc Descriptor, engine string) bool {
 
 // SetEnabled включает или временно отключает установленный компонент.
 func (m *Manager) SetEnabled(ctx context.Context, id string, enabled bool) (ComponentView, error) {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	m.mu.RLock()
 	mm, ok := m.mods[id]
 	m.mu.RUnlock()
@@ -382,6 +393,8 @@ func (m *Manager) SetEnabled(ctx context.Context, id string, enabled bool) (Comp
 
 // Uninstall удаляет компонент: останавливает его процессы, удаляет бинарники ядер и (при purgeData) очищает данные.
 func (m *Manager) Uninstall(ctx context.Context, id string, purgeData bool) (ComponentView, error) {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	m.mu.RLock()
 	mm, ok := m.mods[id]
 	m.mu.RUnlock()
@@ -393,12 +406,16 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purgeData bool) (Com
 		return ComponentView{}, fmt.Errorf("нельзя удалить компонент, пока установлены зависимые: %s", strings.Join(depNames, ", "))
 	}
 
-	_ = m.deactivateModule(ctx, mm, id)
+	if err := m.deactivateModule(ctx, mm, id); err != nil {
+		return ComponentView{}, err
+	}
 
 	desc := mm.mod.Descriptor()
 	if m.pctx.Cores != nil {
 		for _, art := range desc.ArtifactIDs {
-			_ = m.pctx.Cores.Purge(art)
+			if err := m.pctx.Cores.Purge(art); err != nil {
+				return ComponentView{}, err
+			}
 		}
 	}
 
@@ -407,16 +424,22 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purgeData bool) (Com
 		m.mu.RLock()
 		wasInit := mm.initialized
 		m.mu.RUnlock()
-		if wasInit {
-			if err := mm.mod.PurgeData(ctx); err != nil {
-				log.Printf("[components] purge %s: %v", id, err)
+		defer mm.lifecycleMu.Unlock()
+		// Bootstrap пропускает выключенные компоненты. Читаем состояние без Start.
+		if !wasInit {
+			if err := mm.mod.Init(ctx, m.pctx); err != nil {
+				return ComponentView{}, err
 			}
 		}
-		_ = os.RemoveAll(m.pctx.Paths.ModuleDir(id))
+		if err := mm.mod.PurgeData(ctx); err != nil {
+			return ComponentView{}, err
+		}
 		m.mu.Lock()
 		mm.initialized = false
 		m.mu.Unlock()
-		mm.lifecycleMu.Unlock()
+		if err := os.RemoveAll(m.pctx.Paths.ModuleDir(id)); err != nil {
+			return ComponentView{}, err
+		}
 	}
 
 	if err := m.store.Set(id, ComponentRecord{Installed: false, Enabled: false}); err != nil {
@@ -567,12 +590,15 @@ func (m *Manager) deactivateModule(ctx context.Context, mm *managedModule, id st
 		stopErr = mm.mod.Stop(ctx)
 	}
 	if m.pctx.Firewall != nil {
-		_ = m.pctx.Firewall.ClearOwner(id)
+		stopErr = errors.Join(stopErr, m.pctx.Firewall.ClearOwner(id))
 	}
 
 	m.mu.Lock()
-	mm.running = false
+	mm.running = wasRunning && stopErr != nil
 	mm.lastError = ""
+	if stopErr != nil {
+		mm.lastError = stopErr.Error()
+	}
 	m.mu.Unlock()
 	return stopErr
 }

@@ -28,13 +28,13 @@ const (
 	teamsReferer         = "https://myteam.mail.ru/"
 	teamsUserAgent       = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-	teamsExpiryMargin  = 10 * time.Minute
-	teamsReuseMaxAge   = 2 * time.Hour
-	teamsFallbackTTL   = 9 * time.Minute
-	teamsMinInterval   = 1 * time.Second
-	teamsRateLockout   = 1 * time.Minute
-	teamsBudgetWindow  = 10 * time.Minute
-	teamsBudgetMax     = 20
+	teamsExpiryMargin = 10 * time.Minute
+	teamsReuseMaxAge  = 2 * time.Hour
+	teamsFallbackTTL  = 9 * time.Minute
+	teamsMinInterval  = 1 * time.Second
+	teamsRateLockout  = 1 * time.Minute
+	teamsBudgetWindow = 10 * time.Minute
+	teamsBudgetMax    = 20
 )
 
 // VKTeamsClient получает TURN-креды анонимно через гостевые звонки VK Teams (без аккаунта VK).
@@ -43,12 +43,16 @@ type VKTeamsClient struct {
 	TeamsURL   string
 	CallsURL   string
 
-	mu            sync.Mutex
-	lastMintAt    time.Time
-	lockedUntil   time.Time
-	recentMints   []time.Time
-	cachedLease   TURNLease
-	cachedAt      time.Time
+	*teamsBudget
+	cachedLease TURNLease
+	cachedAt    time.Time
+}
+
+// Один бюджет регистраций на все подключения. У каждого маршрута свой кэш.
+type teamsBudget struct {
+	mu                      sync.Mutex
+	lastMintAt, lockedUntil time.Time
+	recentMints             []time.Time
 }
 
 func NewVKTeamsClient(httpClient *http.Client) *VKTeamsClient {
@@ -56,9 +60,10 @@ func NewVKTeamsClient(httpClient *http.Client) *VKTeamsClient {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
 	return &VKTeamsClient{
-		HTTPClient: httpClient,
-		TeamsURL:   defaultTeamsBaseURL,
-		CallsURL:   defaultTeamsCallsURL,
+		teamsBudget: &teamsBudget{},
+		HTTPClient:  httpClient,
+		TeamsURL:    defaultTeamsBaseURL,
+		CallsURL:    defaultTeamsCallsURL,
 	}
 }
 
@@ -125,6 +130,9 @@ func (c *VKTeamsClient) FetchTURN(ctx context.Context, bypassCache bool) (TURNLe
 				return TURNLease{}, ctx.Err()
 			case <-time.After(backoff):
 			}
+		}
+		if len(c.recentMints) >= teamsBudgetMax {
+			return TURNLease{}, errors.New("исчерпан локальный лимит регистраций VK Teams (20 за 10 минут)")
 		}
 		c.lastMintAt = time.Now()
 		c.recentMints = append(c.recentMints, c.lastMintAt)

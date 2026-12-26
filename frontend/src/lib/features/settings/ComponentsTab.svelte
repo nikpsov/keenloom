@@ -3,6 +3,7 @@
 	import { api, type ComponentInfo } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { createVisibleRefresh } from '$lib/utils/async';
+	import InfoTip from '$lib/components/InfoTip.svelte';
 	import MoreMenu from '$lib/components/ui/MoreMenu.svelte';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { formatSizeMB } from '$lib/utils/format';
@@ -180,11 +181,9 @@
 			<div class="flex items-center gap-2 flex-wrap">
 				<div class="font-semibold text-[16px]">Компоненты keenloom</div>
 				{#if app.systemInfo?.coresManifestBranchTag}
-					<span
-						class="kl-badge kl-badge-blue mono"
-						title="Для текущей веточной сборки автоматически используются тестовые ядра из {app.systemInfo.coresManifestBranchTag} (при отсутствии — откат на cores-latest)"
-					>
+					<span class="kl-badge kl-badge-blue mono">
 						ядра: {app.systemInfo.coresManifestBranchTag}
+						<InfoTip text="Для этой версии панели используются тестовые ядра. Если они недоступны, роутер попробует загрузить последнюю стабильную версию." />
 					</span>
 				{/if}
 			</div>
@@ -390,7 +389,8 @@
 						<div class="p-3 rounded-md border border-border bg-surface-2 flex flex-col gap-2">
 							<div class="text-[13px] font-medium">Удалить компонент «{comp.name}»?</div>
 							<div class="text-[12px] text-muted">
-								Процессы будут остановлены, бинарники ядер удалены, а раздел скрыт из меню.
+								Раздел исчезнет из меню. {comp.id === 'vk-turn' ? 'Туннели остановятся, установленные ядра будут удалены.' : 'Компонент перестанет работать.'}
+								Настройки сохранятся, если оставить флажок снятым.
 							</div>
 							<label class="flex items-center gap-2 text-[12px] cursor-pointer">
 								<input type="checkbox" bind:checked={uninstallPurgeData} />
@@ -398,7 +398,7 @@
 							</label>
 							<div class="flex items-center gap-2">
 								<button type="button" class="kl-btn kl-btn-sm kl-btn-danger" disabled={busy} onclick={() => void confirmUninstall(comp)}>
-									{busy ? 'Удаление…' : 'Подтвердить'}
+									{busy ? 'Удаление…' : 'Удалить компонент'}
 								</button>
 								<button
 									type="button"

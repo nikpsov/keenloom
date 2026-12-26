@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -216,6 +217,10 @@ func (h *SystemHandlers) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.updater.DownloadAndApply(r.Context(), info); err != nil {
+		if errors.Is(err, updater.ErrBusy) {
+			writeError(w, http.StatusConflict, err.Error(), "UPDATE_BUSY")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error(), "UPDATE_APPLY_FAILED")
 		return
 	}

@@ -55,16 +55,16 @@ type CoreStatus struct {
 }
 
 type Manager struct {
-	operations   sync.Mutex
-	CheckRemoval func(engine, role string) error
-	mu           sync.RWMutex
-	baseDir      string
-	arch         string
-	pubKeyB64    string
-	httpClient   *http.Client
-	manifest     *Manifest
-	manifestURL  string
-	known        []string
+	operations  sync.Mutex
+	guards      map[string]func(engine, role string) error
+	mu          sync.RWMutex
+	baseDir     string
+	arch        string
+	pubKeyB64   string
+	httpClient  *http.Client
+	manifest    *Manifest
+	manifestURL string
+	known       []string
 }
 
 func NewManager(baseDir, arch, pubKeyB64 string, httpClient *http.Client) *Manager {
@@ -84,6 +84,15 @@ func NewManager(baseDir, arch, pubKeyB64 string, httpClient *http.Client) *Manag
 		httpClient: httpClient,
 		known:      []string{},
 	}
+}
+
+func (m *Manager) SetRemovalGuard(engine string, guard func(string, string) error) {
+	m.operations.Lock()
+	defer m.operations.Unlock()
+	if m.guards == nil {
+		m.guards = make(map[string]func(string, string) error)
+	}
+	m.guards[engine] = guard
 }
 
 // RegisterKnown добавляет имена движков (артефактов), которыми управляют зарегистрированные модули.

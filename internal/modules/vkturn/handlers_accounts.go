@@ -117,6 +117,7 @@ func (h *accountHandlers) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.broker.Invalidate(meta.ID)
 	if !req.SkipTest {
 		if checkedMeta, _, cerr := h.broker.CheckAccount(r.Context(), meta.ID); cerr == nil {
 			meta = checkedMeta
@@ -200,6 +201,7 @@ func (h *accountHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), "DELETE_FAILED")
 		return
 	}
+	h.broker.Invalidate(id)
 	h.emit("account.deleted", map[string]string{"id": id})
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
@@ -292,6 +294,7 @@ func (h *accountHandlers) finishVKQRConfirmed(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, "ошибка сохранения аккаунта: "+err.Error(), "SAVE_FAILED")
 		return
 	}
+	h.broker.Invalidate(meta.ID)
 	if checkedMeta, _, cerr := h.broker.CheckAccount(r.Context(), meta.ID); cerr == nil {
 		meta = checkedMeta
 	} else {

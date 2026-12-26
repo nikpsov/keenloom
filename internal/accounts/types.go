@@ -26,6 +26,8 @@ var (
 
 // AccountMeta хранится в открытом index.json и отдаётся в UI (без секретов).
 type AccountMeta struct {
+	Alternate   bool      `json:"alternate,omitempty"` // активный файл секрета при двухфазной замене
+	generation  uint64    // только для текущего процесса
 	ID          string    `json:"id"`
 	Provider    string    `json:"provider"` // "vk" | "max"
 	Label       string    `json:"label"`

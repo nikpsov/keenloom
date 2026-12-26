@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { externalAddressHint } from '../connectionHints';
 	import { tick, untrack } from 'svelte';
 	import { api, type HubNodeView, type HubPublicView, type HubStatusView, type HubSuggestView, type HubWGASC, type NodeService } from '$lib/api';
 	import { app } from '$lib/app.svelte';
@@ -348,7 +349,7 @@
 						<FormField
 							for="hubFormHost"
 							label="Внешний адрес роутера"
-							hint="Белый IP или домен KeenDNS / Netcraze, который подставляется в ссылки подключения узлов."
+							hint={externalAddressHint}
 						>
 							<div class="flex gap-2">
 								<input
@@ -392,7 +393,7 @@
 
 						<FormField
 							for="hubFormPortalHost"
-							label="Адрес страницы быстрого доступа (DNS)"
+							label="Адрес страницы быстрого доступа"
 							hint="Короткий адрес, по которому подключённые устройства смогут открывать страницу «Быстрый доступ» в браузере без ввода IP и порта (например, hub.keenloom.net). Лучше использовать окончание .net, .ru или .org, чтобы браузер сразу открыл страницу, а не поиск."
 						>
 							<input
@@ -410,7 +411,7 @@
 						<div class="flex flex-col gap-2">
 							<div class="kl-label-row">
 								<span class="kl-label">Домашняя сеть хаба</span>
-								<InfoTip text="Сегменты этого роутера, доступные узлам с режимом «Обмен сетями»." />
+								<InfoTip text="Домашние сети, доступные узлам в режиме «Обмен сетями»." />
 							</div>
 							<div class="flex flex-col gap-2.5">
 								{#each availableSubnets as sub (sub.cidr)}
@@ -457,7 +458,7 @@
 									{isEdit ? 'Порты и подсеть' : 'Порты и подсеть (WireGuard KeeneticOS)'}
 								</span>
 								{#if !isEdit}
-									<InfoTip text="Используется нативный ядерный WireGuard прошивки KeeneticOS без дополнительных бинарников." />
+									<InfoTip text="WireGuard уже встроен в роутер. Устанавливать дополнительные программы не нужно." />
 								{/if}
 							</div>
 						</div>
@@ -477,7 +478,7 @@
 							<label class="flex items-center justify-between gap-3 pt-2 border-t border-border cursor-pointer">
 								<span class="inline-flex items-center gap-1.5 text-[14px]">
 									<span>Маскировка трафика AmneziaWG (ASC)</span>
-									<InfoTip text="Включает встроенную обфускацию AmneziaWG в ядерном WireGuard KeeneticOS. Параметры ASC автоматически передаются узлам в ссылке подключения." />
+									<InfoTip text="Маскирует трафик WireGuard с помощью AmneziaWG. Настройки маскировки (ASC) попадут в ссылку подключения автоматически." />
 								</span>
 								<input type="checkbox" switch bind:checked={enableAsc} />
 							</label>
@@ -490,7 +491,7 @@
 								<label class="flex items-center justify-between gap-3 pt-1 cursor-pointer">
 									<span class="inline-flex items-center gap-1.5 text-[14px]">
 										<span>Маскировка трафика AmneziaWG (ASC)</span>
-										<InfoTip text="При выключении параметры ASC сохраняются в конфиге, чтобы повторное включение не меняло ссылку подключения." />
+										<InfoTip text="При отключении маскировки настройки сохранятся. Если включить её снова, ссылка останется прежней." />
 									</span>
 									<input type="checkbox" switch bind:checked={enableAsc} />
 								</label>

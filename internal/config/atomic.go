@@ -10,6 +10,10 @@ import (
 	"runtime"
 )
 
+// ErrDirectorySync означает, что rename уже состоялся. Удалять связанные
+// файлы нельзя, пока неизвестно, какая версия переживёт отключение питания.
+var ErrDirectorySync = errors.New("не удалось подтвердить запись каталога")
+
 // WriteFileAtomic атомарно записывает файл через tmp + fsync + rename в той же директории.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	if meter := meterFor(path); meter != nil {
@@ -55,11 +59,11 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	if runtime.GOOS == "linux" {
 		parent, err := os.Open(dir)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrDirectorySync, err)
 		}
 		defer parent.Close()
 		if err := parent.Sync(); err != nil {
-			return fmt.Errorf("sync directory %s: %w", dir, err)
+			return fmt.Errorf("%w %s: %w", ErrDirectorySync, dir, err)
 		}
 	}
 	return nil

@@ -29,7 +29,11 @@
 	}
 
 	function onKeyDown(e: KeyboardEvent) {
-		if (e.key === 'Escape') hide();
+		if (!open || e.key !== 'Escape') return;
+		// Первый Escape закрывает только справку, сохраняя ввод в <dialog>.
+		e.preventDefault();
+		e.stopPropagation();
+		hide();
 	}
 
 	function onDocPointerDown(e: PointerEvent) {
@@ -45,7 +49,7 @@
 
 	function attachGlobalListeners() {
 		if (typeof document === 'undefined') return;
-		document.addEventListener('keydown', onKeyDown);
+		document.addEventListener('keydown', onKeyDown, true);
 		document.addEventListener('pointerdown', onDocPointerDown);
 		window.addEventListener('scroll', onAnyScroll, true);
 		window.addEventListener('resize', onAnyScroll);
@@ -53,7 +57,7 @@
 
 	function detachGlobalListeners() {
 		if (typeof document === 'undefined') return;
-		document.removeEventListener('keydown', onKeyDown);
+		document.removeEventListener('keydown', onKeyDown, true);
 		document.removeEventListener('pointerdown', onDocPointerDown);
 		window.removeEventListener('scroll', onAnyScroll, true);
 		window.removeEventListener('resize', onAnyScroll);

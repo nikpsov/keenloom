@@ -89,7 +89,9 @@ func (m *Module) PurgeData(ctx context.Context) error {
 	mgr := m.mgr
 	m.mu.RUnlock()
 	if mgr != nil {
-		mgr.PurgeAll(ctx)
+		if err := mgr.PurgeAll(ctx); err != nil {
+			return err
+		}
 	}
 	m.mu.Lock()
 	m.mgr = nil

@@ -112,8 +112,8 @@ func (m *Manager) ExportToWriter(w io.Writer, sectionIDs []string, kind string, 
 		return Manifest{}, err
 	}
 
-	for _, df := range diskFiles {
-		if err := writeTarFile(tw, "files/"+df.relPath, df.absPath, df.size, normalizeFileMode(df.mode), now); err != nil {
+	for i, df := range diskFiles {
+		if err := writeTarFile(tw, "files/"+df.relPath, df.absPath, manifestFiles[i].SHA256, df.size, normalizeFileMode(df.mode), now); err != nil {
 			_ = tw.Close()
 			_ = gz.Close()
 			return Manifest{}, err
@@ -199,7 +199,7 @@ func writeTarBytes(tw *tar.Writer, name string, data []byte, mode int64, modTime
 	return nil
 }
 
-func writeTarFile(tw *tar.Writer, tarName, absPath string, expectedSize int64, mode uint32, modTime time.Time) error {
+func writeTarFile(tw *tar.Writer, tarName, absPath, expectedHash string, expectedSize int64, mode uint32, modTime time.Time) error {
 	f, err := os.Open(absPath)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", absPath, err)
@@ -216,9 +216,13 @@ func writeTarFile(tw *tar.Writer, tarName, absPath string, expectedSize int64, m
 	if err := tw.WriteHeader(hdr); err != nil {
 		return fmt.Errorf("tar header %s: %w", tarName, err)
 	}
-	written, err := io.Copy(tw, io.LimitReader(f, expectedSize))
+	h := sha256.New()
+	written, err := io.Copy(io.MultiWriter(tw, h), io.LimitReader(f, expectedSize))
 	if err != nil {
 		return fmt.Errorf("tar copy %s: %w", tarName, err)
+	}
+	if hex.EncodeToString(h.Sum(nil)) != expectedHash {
+		return fmt.Errorf("Файл %s изменился во время копирования. Повторите создание копии.", tarName)
 	}
 	if written != expectedSize {
 		return fmt.Errorf("размер файла %s изменился во время архивации (%d != %d)", tarName, written, expectedSize)

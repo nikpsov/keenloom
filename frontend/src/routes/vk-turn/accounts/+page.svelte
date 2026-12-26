@@ -5,6 +5,7 @@
 	import { ui } from '$lib/ui.svelte';
 	import { vkTurn } from '$lib/vkturn.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import MoreMenu from '$lib/components/ui/MoreMenu.svelte';
 	import StatusBadge from '$lib/components/ui/StatusBadge.svelte';
 	import AccountImportModal from '$lib/features/vkturn/AccountImportModal.svelte';
 	import VkQrModal from '$lib/features/vkturn/VkQrModal.svelte';
@@ -70,9 +71,13 @@
 	}
 
 	async function removeOne(acc: AccountMeta) {
+		const affected = vkTurn.instances.filter(item => item.accountIds?.includes(acc.id)).map(item => item.name);
+		const warning = affected.length
+			? ' Эти подключения могут перестать работать — ' + affected.join(', ') + '.'
+			: '';
 		const ok = await ui.confirm({
 			title: 'Удалить аккаунт?',
-			message: `Аккаунт «${acc.label}» (${acc.id}) будет удалён из хранилища роутера.`,
+			message: `Аккаунт «${acc.label}» (${acc.id}) будет удалён с роутера.${warning}`,
 			confirmLabel: 'Удалить',
 			danger: true
 		});
@@ -303,15 +308,20 @@
 												Переавторизовать
 											</button>
 										{/if}
-										<button
-											type="button"
-											class="kl-act-btn is-danger"
-											title="Удалить аккаунт"
-											aria-label="Удалить {acc.label}"
-											onclick={() => void removeOne(acc)}
-										>
-											<Icon name="trash" size={15} />
-										</button>
+										<MoreMenu label="Ещё действия {acc.label}">
+											{#snippet children(close: () => void)}
+												<button
+													type="button"
+													class="kl-more-menu-item is-danger"
+													onclick={() => {
+														close();
+														void removeOne(acc);
+													}}
+												>
+													Удалить аккаунт
+												</button>
+											{/snippet}
+										</MoreMenu>
 									</div>
 								</td>
 							</tr>

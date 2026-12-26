@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { choices, choiceHint } from './choices';
 	import RoleInstall from './RoleInstall.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import {
@@ -82,6 +83,7 @@
 	let noTls = $state(true);
 	let dtlsPort = $state(0);
 	let directPort = $state(0);
+	const maskOptions = $derived(engine === 'qwdtt' ? choices.mask : choices.mask.slice(1));
 	let nativeSrtp = $state('');
 	let goDns = $state('yandex');
 	let rawPortExplicit = $state(true);
@@ -512,13 +514,17 @@
 								<input id="cliName" class="kl-input" type="text" bind:value={name} required />
 							</FormField>
 
-							<FormField for="cliAuthMode" label="Вход в звонок VK" hint={"Туннель работает поверх звонка VK:\n• Без аккаунта — гостевой VK Teams, звонок обновляется сам\n• Через аккаунт — ваш аккаунт VK или MAX"}>
+							<FormField for="cliAuthMode" label="Вход в звонок VK" hint={[
+								...(hasSA || authMode === 'server_binding' ? ['• Ключ сервера — используется ключ из ссылки. Ваш аккаунт не нужен.'] : []),
+								'• Без аккаунта — используется гостевой звонок VK Teams.',
+								'• Мой аккаунт VK / MAX — выберите добавленный на роутер аккаунт.'
+							].join('\n')}>
 								<div class="flex gap-2">
 									<select id="cliAuthMode" class="kl-select flex-1 min-w-0" bind:value={authMode}>
 										{#if hasSA || authMode === 'server_binding'}
-											<option value="server_binding">Ключ сервера (без вашего аккаунта)</option>
+											<option value="server_binding">Ключ сервера</option>
 										{/if}
-										<option value="vk_teams">Без аккаунта (гостевой VK Teams)</option>
+										<option value="vk_teams">Без аккаунта</option>
 										<option value="local_account" disabled={accounts.length === 0}>
 											Мой аккаунт VK / MAX{accounts.length === 0 ? ' (нет аккаунтов)' : ''}
 										</option>
@@ -602,7 +608,7 @@
 								<FormField
 									for="cliActivationMode"
 									label="Режим работы"
-									hint="«Всегда включён» — туннель работает постоянно. «Авто (при ограничениях)» — включается сам, когда на выбранном подключении пропадает прямой доступ, и выключается после восстановления."
+									hint={choiceHint(choices.activation)}
 								>
 									<select
 										id="cliActivationMode"
@@ -610,8 +616,9 @@
 										bind:value={activationMode}
 										disabled={!bindWan}
 									>
-										<option value="always">Всегда включён</option>
-										<option value="auto">Авто (при ограничениях)</option>
+										{#each choices.activation as [value, label] (value)}
+											<option {value}>{label}</option>
+										{/each}
 									</select>
 								</FormField>
 							</div>
@@ -657,22 +664,24 @@
 
 							{#if engine === 'qwdtt'}
 								<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-									<FormField for="cliQwdttMode" label="Режим работы" hint="RAW быстрее и не запускает WireGuard. WireGuard совместим с классическими серверами qWDTT/WDTT.">
+									<FormField for="cliQwdttMode" label="Режим работы" hint={choiceHint(choices.clientMode)}>
 										<select id="cliQwdttMode" class="kl-select" bind:value={qwdttMode}>
-											<option value="raw">RAW (встроенный TUN)</option>
-											<option value="wg">WireGuard (встроенный WG)</option>
+											{#each choices.clientMode as [value, label] (value)}
+												<option {value}>{label}</option>
+											{/each}
 										</select>
 									</FormField>
 									{#if qwdttMode === 'wg'}
-										<FormField for="cliWgProto" label="Транспорт WG" hint="Direct (-notls) убирает двойное шифрование DTLS и экономит CPU; DTLS нужен для серверов без Direct-порта.">
+										<FormField for="cliWgProto" label="Подключение WireGuard" hint={choiceHint(choices.wgTransport)}>
 											<select
 												id="cliWgProto"
 												class="kl-select"
 												value={noTls ? 'direct' : 'dtls'}
 												onchange={(e) => (noTls = e.currentTarget.value === 'direct')}
 											>
-												<option value="direct">Direct (без DTLS, быстрее)</option>
-												<option value="dtls">DTLS (совместимость)</option>
+												{#each choices.wgTransport as [value, label] (value)}
+													<option {value}>{label}</option>
+												{/each}
 											</select>
 										</FormField>
 									{/if}
@@ -797,22 +806,21 @@
 					<div id="cli-panel-tuning" role="tabpanel" class="flex flex-col gap-3.5">
 						<FormSection title="Транспорт и маскировка">
 							<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-								<FormField for="cliWorkers" label="Потоки (-n)" hint="Количество параллельных TURN-потоков (кратно 9). Больше — выше скорость и нагрузка на CPU.">
+								<FormField for="cliWorkers" label="Потоки" hint="Оставьте предложенное значение. Больше потоков сильнее нагружают роутер и иногда снижают скорость. Если связь замедлилась, попробуйте 9 потоков.">
 									<input id="cliWorkers" class="kl-input mono" type="number" min="9" max="72" step="9" bind:value={workers} />
 								</FormField>
-								<FormField for="cliTransport" label="Транспорт" hint="UDP быстрее; выберите TCP, если провайдер блокирует UDP-трафик.">
+								<FormField for="cliTransport" label="Транспорт" hint={choiceHint(choices.transport)}>
 									<select id="cliTransport" class="kl-select" bind:value={transport}>
-										<option value="udp">UDP</option>
-										<option value="tcp">TCP</option>
+										{#each choices.transport as [value, label] (value)}
+											<option {value}>{label}</option>
+										{/each}
 									</select>
 								</FormField>
-								<FormField for="cliObfs" label="Маскировка" hint={engine === 'qwdtt' ? 'Имитация медиа-трафика звонка: микс (аудио + видео, рекомендуется), аудио или видео.' : 'Имитация медиа-трафика звонка: аудио (audio) или видео (video).'}>
+								<FormField for="cliObfs" label="Маскировка" hint={choiceHint(maskOptions)}>
 									<select id="cliObfs" class="kl-select" bind:value={obfs}>
-										{#if engine === 'qwdtt'}
-											<option value="unified">Микс</option>
-										{/if}
-										<option value="audio">Аудио</option>
-										<option value="video">Видео</option>
+										{#each maskOptions as [value, label] (value)}
+											<option {value}>{label}</option>
+										{/each}
 									</select>
 								</FormField>
 							</div>
@@ -833,28 +841,25 @@
 						<FormSection title="Дополнительно">
 							<div class="grid grid-cols-1 {isEdit ? 'sm:grid-cols-2' : ''} gap-3">
 								{#if engine === 'mrtt'}
-									<FormField for="cliNativeSrtp" label="Режим SRTP" hint="Маскировка под WebRTC-звонок. «Авто» попробует DTLS-SRTP и при ошибке переключится на обычный режим.">
+									<FormField for="cliNativeSrtp" label="Режим SRTP" hint={choiceHint(choices.srtp)}>
 										<select id="cliNativeSrtp" class="kl-select" bind:value={nativeSrtp}>
-											<option value="">По умолчанию (WRAP)</option>
-											<option value="auto">Авто (DTLS → WRAP)</option>
-											<option value="dtls">DTLS-SRTP (WebRTC)</option>
-											<option value="wrap">WRAP-SRTP</option>
+											{#each choices.srtp as [value, label] (value)}
+												<option {value}>{label}</option>
+											{/each}
 										</select>
 									</FormField>
 								{:else}
-									<FormField for="cliGoDns" label="DNS для VK" hint="DNS-сервер для поиска адресов VK.">
+									<FormField for="cliGoDns" label="DNS для VK" hint={choiceHint(choices.dnsProvider)}>
 										<select id="cliGoDns" class="kl-select mono" bind:value={goDns}>
-											<option value="yandex">yandex</option>
-											<option value="cloudflare">cloudflare</option>
-											<option value="google">google</option>
-											<option value="doh-yandex">doh-yandex (DoH)</option>
-											<option value="operator">operator (роутер)</option>
+											{#each choices.dnsProvider as [value, label] (value)}
+												<option {value}>{label}</option>
+											{/each}
 										</select>
 									</FormField>
 								{/if}
 
 								{#if isEdit}
-									<FormField for="cliDevId" label="Device ID" hint="Уникальный идентификатор устройства для привязки на сервере.">
+									<FormField for="cliDevId" label="Идентификатор устройства" hint="Уникальный идентификатор устройства для привязки на сервере.">
 										<input id="cliDevId" class="kl-input mono" type="text" bind:value={deviceId} placeholder="Авто" />
 									</FormField>
 								{/if}

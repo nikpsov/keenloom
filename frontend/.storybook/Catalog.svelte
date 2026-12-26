@@ -61,7 +61,7 @@
 		{#snippet action()}
 			<input type="checkbox" switch aria-label="Показывать в Keenetic" />
 		{/snippet}
-		<FormField for="host" label="Внешний адрес роутера" hint="Домен для подключения узлов">
+		<FormField for="host" label="Внешний адрес роутера" hint="Введите адрес, по которому узлы подключатся к хабу.">
 			<input id="host" class="kl-input mono" value="router.example" />
 		</FormField>
 		<label for="mode" class="kl-label">Режим</label>

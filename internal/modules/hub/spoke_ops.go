@@ -97,7 +97,9 @@ func (m *Manager) ConnectSpoke(ctx context.Context, req ConnectSpokeRequest) err
 		return err
 	}
 
-	m.PurgeAll(ctx)
+	if err := m.PurgeAll(ctx); err != nil {
+		return err
+	}
 
 	var ndmsIface, kernelIface string
 	if m.pctx.OpkgTun != nil {
@@ -316,7 +318,9 @@ func (m *Manager) DisconnectSpoke(ctx context.Context) error {
 	if cfg.Role == RoleSpoke && cfg.Spoke != nil && cfg.Spoke.IsEnabled() {
 		m.sendSpokeGoodbyeBestEffort(ctx, cfg.Spoke)
 	}
-	m.PurgeAll(ctx)
+	if err := m.PurgeAll(ctx); err != nil {
+		return err
+	}
 	m.publish("hub.updated", map[string]any{"role": RoleNone})
 	return nil
 }

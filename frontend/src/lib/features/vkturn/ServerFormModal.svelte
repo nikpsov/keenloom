@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { externalAddressHint } from '../connectionHints';
+	import { choices, choiceHint } from './choices';
 	import FormField from '$lib/components/patterns/FormField.svelte';
 	import FormSection from '$lib/components/patterns/FormSection.svelte';
 	import RoleInstall from './RoleInstall.svelte';
@@ -303,6 +305,32 @@
 	}
 </script>
 
+{#snippet accessField()}
+	<FormField for="srvAccessMode" label="Доступ для клиентов" hint={"Куда попадут подключённые клиенты:\n• Полный доступ — интернет + ваша домашняя сеть\n• Только интернет — без доступа к домашним устройствам и настройкам роутера"}>
+		<select id="srvAccessMode" class="kl-select" bind:value={accessMode}>
+			<option value="full">Полный доступ</option>
+			<option value="internet">Только интернет</option>
+		</select>
+	</FormField>
+{/snippet}
+
+{#snippet policyField()}
+	<FormField for="srvRoutingPolicy" label="Интернет через политику" hint="Направляет трафик подключённых клиентов через выбранную политику роутера (например, через sing-box или другой туннель).">
+		<select id="srvRoutingPolicy" class="kl-select" bind:value={routingPolicy}>
+			<option value="">По умолчанию</option>
+			{#each policies as p (p.id)}
+				<option value={p.id}>{p.description ? `${p.description} (${p.id})` : p.id}</option>
+			{/each}
+		</select>
+	</FormField>
+{/snippet}
+
+{#snippet subnetField()}
+	<FormField for="srvSubnet" label="Подсеть (CIDR)" hint="Внутренняя подсеть туннеля для клиентов сервера.">
+		<input id="srvSubnet" class="kl-input mono" type="text" bind:value={subnet} required />
+	</FormField>
+{/snippet}
+
 <Modal
 	bind:open
 	title={isEdit ? 'Редактировать сервер' : 'Создать сервер'}
@@ -364,49 +392,22 @@
 								</FormField>
 							</div>
 							<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-								<FormField for="srvAccessMode" label="Доступ для клиентов" hint={"Куда попадут подключённые клиенты:\n• Полный доступ — интернет + ваша домашняя сеть\n• Только интернет — без доступа к домашним устройствам и настройкам роутера"}>
-									<select id="srvAccessMode" class="kl-select" bind:value={accessMode}>
-										<option value="full">Полный доступ</option>
-										<option value="internet">Только интернет</option>
-									</select>
-								</FormField>
-								<FormField for="srvRoutingPolicy" label="Интернет через политику" hint="Направляет трафик подключённых клиентов через выбранную политику роутера (например, через sing-box или другой туннель).">
-									<select id="srvRoutingPolicy" class="kl-select" bind:value={routingPolicy}>
-										<option value="">По умолчанию</option>
-										{#each policies as p (p.id)}
-											<option value={p.id}>{p.description ? `${p.description} (${p.id})` : p.id}</option>
-										{/each}
-									</select>
-								</FormField>
+								{@render accessField()}
+								{@render policyField()}
 							</div>
 						{:else}
 							<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-								<div class="flex flex-col gap-1.5">
-									<div class="kl-label-row">
-										<label for="srvName" class="kl-label">Имя сервера</label>
-									</div>
+								<FormField for="srvName" label="Имя сервера">
 									<input id="srvName" class="kl-input" type="text" bind:value={name} required />
-								</div>
-								<FormField for="srvAccessMode" label="Доступ для клиентов" hint={"Куда попадут подключённые клиенты:\n• Полный доступ — интернет + ваша домашняя сеть\n• Только интернет — без доступа к домашним устройствам и настройкам роутера"}>
-									<select id="srvAccessMode" class="kl-select" bind:value={accessMode}>
-										<option value="full">Полный доступ</option>
-										<option value="internet">Только интернет</option>
-									</select>
 								</FormField>
+								{@render accessField()}
 							</div>
-							<FormField for="srvRoutingPolicy" label="Интернет через политику" hint="Направляет трафик подключённых клиентов через выбранную политику роутера (например, через sing-box или другой туннель).">
-								<select id="srvRoutingPolicy" class="kl-select" bind:value={routingPolicy}>
-									<option value="">По умолчанию</option>
-									{#each policies as p (p.id)}
-										<option value={p.id}>{p.description ? `${p.description} (${p.id})` : p.id}</option>
-									{/each}
-								</select>
-							</FormField>
+							{@render policyField()}
 						{/if}
 					</FormSection>
 
 					<FormSection title="Адрес и {engine === 'mrtt' ? 'аккаунты' : 'VK-звонок'}">
-						<FormField for="srvHost" label="Внешний адрес роутера" hint="Белый IP или домен KeenDNS / Netcraze, который подставляется в ссылки подключения клиентов.">
+						<FormField for="srvHost" label="Внешний адрес роутера" hint={externalAddressHint}>
 							<div class="flex gap-2">
 								<input
 									id="srvHost"
@@ -482,11 +483,11 @@
 						{/snippet}
 
 						{#if engine === 'qwdtt'}
-							<FormField for="srvQwdttMode" label="Режим работы" hint="RAW + WireGuard (Dual) работает на одном OpkgTun и одной подсети: мобильный клиент может переключаться между RAW и WG без смены ссылки; совместим с iOS (YPtun, vk-turn-proxy-ios).">
+							<FormField for="srvQwdttMode" label="Режим работы" hint={choiceHint(choices.serverMode)}>
 								<select id="srvQwdttMode" class="kl-select" bind:value={mode}>
-									<option value="dual">RAW + WireGuard (Dual, рекомендуется)</option>
-									<option value="raw">Только RAW (минимум RAM, без WG)</option>
-									<option value="wg">Только WireGuard (DTLS + Direct)</option>
+									{#each choices.serverMode as [value, label] (value)}
+										<option {value}>{label}</option>
+									{/each}
 								</select>
 							</FormField>
 
@@ -569,9 +570,7 @@
 									/>
 								</div>
 							</div>
-							<FormField for="srvSubnet" label="Подсеть (CIDR)" hint="Внутренняя подсеть туннеля для клиентов сервера.">
-								<input id="srvSubnet" class="kl-input mono" type="text" bind:value={subnet} required />
-							</FormField>
+							{@render subnetField()}
 						{:else}
 							<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
 								<div class="flex flex-col gap-1.5">
@@ -585,9 +584,7 @@
 								<FormField for="srvBind" label="Порт TCP" hint="TCP-порт для выдачи ключей клиентам. Может совпадать с UDP-портом.">
 									<input id="srvBind" class="kl-input mono" type="number" min="0" max="65535" bind:value={bindPort} />
 								</FormField>
-								<FormField for="srvSubnet" label="Подсеть (CIDR)" hint="Внутренняя подсеть туннеля для клиентов сервера.">
-									<input id="srvSubnet" class="kl-input mono" type="text" bind:value={subnet} required />
-								</FormField>
+								{@render subnetField()}
 							</div>
 						{/if}
 					</FormSection>
@@ -598,11 +595,11 @@
 								<span class="kl-mini-pill kl-mini-pill-ok">opkg dns-override</span>
 							{/if}
 						{/snippet}
-						<FormField for="srvDnsMode" label="Режим DNS" hint={"Куда пойдут DNS-запросы клиентов:\n• Роутер — домашний DNS роутера (включая SmartDNS / AdGuard Home)\n• Свой DNS — любой IP или IP:порт (например 192.168.1.1:5353)\n• Без перехвата — клиент использует свой DNS напрямую"}>
+						<FormField for="srvDnsMode" label="Режим DNS" hint={choiceHint(choices.serverDNS)}>
 							<select id="srvDnsMode" class="kl-select" bind:value={dnsMode}>
-								<option value="auto">Роутер (как домашние устройства)</option>
-								<option value="custom">Свой DNS-сервер (IP или IP:порт)</option>
-								<option value="passthrough">Без перехвата (DNS клиента)</option>
+								{#each choices.serverDNS as [value, label] (value)}
+									<option {value}>{label}</option>
+								{/each}
 							</select>
 						</FormField>
 						{#if dnsMode === 'auto'}

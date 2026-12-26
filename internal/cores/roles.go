@@ -122,8 +122,8 @@ func (m *Manager) DeleteRole(engine, role string) error {
 		return errors.New("неизвестное ядро или роль")
 	}
 	for _, st := range m.roleStatus(engine, nil) {
-		if (role == "" || role == st.Role) && st.Installed && m.CheckRemoval != nil {
-			if err := m.CheckRemoval(engine, st.Role); err != nil {
+		if (role == "" || role == st.Role) && st.Installed && m.guards[engine] != nil {
+			if err := m.guards[engine](engine, st.Role); err != nil {
 				return err
 			}
 		}

@@ -356,18 +356,26 @@ func (m *Manager) Stop(ctx context.Context) error {
 	return nil
 }
 
-func (m *Manager) PurgeAll(ctx context.Context) {
+func (m *Manager) PurgeAll(ctx context.Context) error {
 	cfg := m.store.Get()
-	_ = m.Stop(ctx)
+	if err := m.Stop(ctx); err != nil {
+		return err
+	}
 	if m.pctx.OpkgTun != nil {
 		if cfg.Hub != nil && cfg.Hub.WG != nil && cfg.Hub.WG.NDMSIface != "" {
-			_ = m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, cfg.Hub.WG.NDMSIface)
+			if err := m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, cfg.Hub.WG.NDMSIface); err != nil {
+				return err
+			}
 		}
 		if cfg.Hub != nil && cfg.Hub.AppliedPortalHost != "" {
-			_ = m.pctx.OpkgTun.RemoveStaticHost(ctx, cfg.Hub.AppliedPortalHost)
+			if err := m.pctx.OpkgTun.RemoveStaticHost(ctx, cfg.Hub.AppliedPortalHost); err != nil {
+				return err
+			}
 		}
 		if cfg.Spoke != nil && cfg.Spoke.NDMSIface != "" {
-			_ = m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, cfg.Spoke.NDMSIface)
+			if err := m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, cfg.Spoke.NDMSIface); err != nil {
+				return err
+			}
 		}
 	}
 	m.rtMu.Lock()
@@ -375,7 +383,10 @@ func (m *Manager) PurgeAll(ctx context.Context) {
 	clear(m.uptime)
 	clear(m.peerUptime)
 	m.rtMu.Unlock()
-	_ = m.store.Reset()
+	if err := m.store.Reset(); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) publish(event string, payload any) {

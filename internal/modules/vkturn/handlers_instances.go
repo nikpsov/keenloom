@@ -101,6 +101,9 @@ func (h *instanceHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func instanceErrorStatus(err error) int {
+	if errors.Is(err, instances.ErrPersistEnabled) {
+		return http.StatusInternalServerError
+	}
 	if errors.Is(err, instances.ErrNotFound) {
 		return http.StatusNotFound
 	}
@@ -122,25 +125,18 @@ func (h *instanceHandlers) appendUserLinkQR(resp map[string]any, id, uid, link s
 }
 
 func (h *instanceHandlers) Start(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := h.mgr.Start(r.Context(), id); err != nil {
+	if err := h.mgr.SetEnabled(r.Context(), r.PathValue("id"), true); err != nil {
 		writeError(w, instanceErrorStatus(err), err.Error(), "START_FAILED")
 		return
-	}
-	if inst, ok := h.mgr.Store().Get(id); ok {
-		inst.Enabled = true
-		_, _ = h.mgr.Store().Save(inst)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
 func (h *instanceHandlers) Stop(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if inst, ok := h.mgr.Store().Get(id); ok {
-		inst.Enabled = false
-		_, _ = h.mgr.Store().Save(inst)
+	if err := h.mgr.SetEnabled(r.Context(), r.PathValue("id"), false); err != nil {
+		writeError(w, instanceErrorStatus(err), err.Error(), "STOP_FAILED")
+		return
 	}
-	h.mgr.Stop(r.Context(), id)
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 

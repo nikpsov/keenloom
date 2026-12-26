@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,14 +13,25 @@ import (
 
 // Broker координирует получение TURN-лизов для локального клиента и проверку аккаунтов Vault.
 type Broker struct {
-	vault *accounts.Vault
-	vk    *VKClient
-	max   *MAXClient
-	teams *VKTeamsClient
+	vault      *accounts.Vault
+	vk         *VKClient
+	max        *MAXClient
+	teams      *VKTeamsClient
+	boundTeams map[string]boundTeam
 
 	mu     sync.Mutex
-	cache  map[string]TURNLease
+	cache  map[string]cachedLease
 	acctMu map[string]*sync.Mutex // сериализует запросы и ротацию токена для одного accountID
+}
+
+type boundTeam struct {
+	dns    string
+	client *VKTeamsClient
+}
+
+type cachedLease struct {
+	TURNLease
+	generation uint64
 }
 
 func NewBroker(vault *accounts.Vault, vk *VKClient, max *MAXClient) *Broker {
@@ -34,7 +46,7 @@ func NewBroker(vault *accounts.Vault, vk *VKClient, max *MAXClient) *Broker {
 		vk:     vk,
 		max:    max,
 		teams:  NewVKTeamsClient(nil),
-		cache:  make(map[string]TURNLease),
+		cache:  make(map[string]cachedLease),
 		acctMu: make(map[string]*sync.Mutex),
 	}
 }
@@ -57,7 +69,7 @@ func (b *Broker) accountLock(accountID string) *sync.Mutex {
 func (b *Broker) Invalidate(accountID string) {
 	b.mu.Lock()
 	delete(b.cache, accountID)
-	delete(b.acctMu, accountID)
+	// Сохраняем блокировку для незавершённых запросов.
 	b.mu.Unlock()
 }
 
@@ -68,19 +80,33 @@ func (b *Broker) AcquireVKTeams(ctx context.Context, bypassCache bool) (TURNLeas
 
 // AcquireVKTeamsBound получает TURN-лиз через VK Teams с привязкой сокетов к указанному WAN-интерфейсу.
 func (b *Broker) AcquireVKTeamsBound(ctx context.Context, bypassCache bool, bind BindOptions) (TURNLease, error) {
+	return b.teamsFor(bind).FetchTURN(ctx, bypassCache)
+}
+
+func (b *Broker) teamsFor(bind BindOptions) *VKTeamsClient {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.teams == nil {
 		b.teams = NewVKTeamsClient(nil)
 	}
-	teams := b.teams
-	b.mu.Unlock()
 	if bind.Interface == "" {
-		return teams.FetchTURN(ctx, bypassCache)
+		return b.teams
 	}
-	boundTeams := NewVKTeamsClient(newBoundHTTPClient(bind, 15*time.Second))
-	boundTeams.TeamsURL = teams.TeamsURL
-	boundTeams.CallsURL = teams.CallsURL
-	return boundTeams.FetchTURN(ctx, bypassCache)
+	dns := strings.Join(normalizeDNSServers(bind.DNSServers), ",")
+	if prev, ok := b.boundTeams[bind.Interface]; ok {
+		if prev.dns == dns {
+			return prev.client
+		}
+		prev.client.HTTPClient.CloseIdleConnections()
+	}
+	if b.boundTeams == nil {
+		b.boundTeams = make(map[string]boundTeam)
+	}
+	client := NewVKTeamsClient(newBoundHTTPClient(bind, 15*time.Second))
+	client.TeamsURL, client.CallsURL = b.teams.TeamsURL, b.teams.CallsURL
+	client.teamsBudget = b.teams.teamsBudget
+	b.boundTeams[bind.Interface] = boundTeam{dns, client}
+	return client
 }
 
 func (b *Broker) ExchangeVKRemixSID(ctx context.Context, remixsid string) (string, error) {
@@ -88,6 +114,7 @@ func (b *Broker) ExchangeVKRemixSID(ctx context.Context, remixsid string) (strin
 }
 
 func (b *Broker) CreateVKCallHash(ctx context.Context, accountID string) (string, error) {
+	generation := b.vault.Generation(accountID)
 	sec, err := b.vault.GetSecret(accountID)
 	if err != nil {
 		return "", err
@@ -101,7 +128,7 @@ func (b *Broker) CreateVKCallHash(ctx context.Context, accountID string) (string
 		if rerr != nil {
 			return "", rerr
 		}
-		_ = b.vault.MutateSecret(accountID, func(s *accounts.AccountSecret) {
+		_ = b.vault.MutateCurrent(accountID, generation, func(s *accounts.AccountSecret) {
 			s.Token = newTok
 		})
 		return b.vk.CreateCallHash(ctx, newTok)
@@ -117,40 +144,33 @@ func (b *Broker) AcquireForAccount(ctx context.Context, accountID string, bypass
 
 // AcquireForAccountBound получает TURN-лиз с опциональной привязкой HTTP/WS/DNS-сокетов к WAN-интерфейсу.
 func (b *Broker) AcquireForAccountBound(ctx context.Context, accountID string, bypassCache bool, bind BindOptions) (TURNLease, error) {
-	if !bypassCache {
-		b.mu.Lock()
-		if cached, ok := b.cache[accountID]; ok && time.Now().Add(20*time.Second).Before(cached.ExpiresAt) {
-			b.mu.Unlock()
-			return cached, nil
-		}
-		b.mu.Unlock()
-	}
-
 	al := b.accountLock(accountID)
 	al.Lock()
 	defer al.Unlock()
-
+	generation := b.vault.Generation(accountID)
+	if generation == 0 {
+		return TURNLease{}, accounts.ErrNotFound
+	}
 	if !bypassCache {
 		b.mu.Lock()
-		if cached, ok := b.cache[accountID]; ok && time.Now().Add(20*time.Second).Before(cached.ExpiresAt) {
-			b.mu.Unlock()
-			return cached, nil
-		}
+		cached, ok := b.cache[accountID]
 		b.mu.Unlock()
+		if ok && cached.generation == generation && time.Now().Add(20*time.Second).Before(cached.ExpiresAt) {
+			return cached.TURNLease, nil
+		}
 	}
-
 	sec, err := b.vault.GetSecret(accountID)
 	if err != nil {
 		return TURNLease{}, err
 	}
 
 	saveConv := func(convID string) error {
-		return b.vault.MutateSecret(accountID, func(s *accounts.AccountSecret) {
+		return b.vault.MutateCurrent(accountID, generation, func(s *accounts.AccountSecret) {
 			s.ConversationID = convID
 		})
 	}
 	saveToken := func(newTok string) error {
-		return b.vault.MutateSecret(accountID, func(s *accounts.AccountSecret) {
+		return b.vault.MutateCurrent(accountID, generation, func(s *accounts.AccountSecret) {
 			s.Token = newTok
 		})
 	}
@@ -184,14 +204,19 @@ func (b *Broker) AcquireForAccountBound(ctx context.Context, accountID string, b
 		if errors.Is(err, ErrAccountExpired) {
 			status = accounts.StatusExpired
 		}
-		_, _ = b.vault.UpdateStatus(accountID, status, err.Error())
+		_, _ = b.vault.UpdateCurrentStatus(accountID, generation, status, err.Error())
 		return TURNLease{}, err
 	}
 
-	_, _ = b.vault.UpdateStatus(accountID, accounts.StatusOK, "")
+	_, _ = b.vault.UpdateCurrentStatus(accountID, generation, accounts.StatusOK, "")
 	b.mu.Lock()
-	b.cache[accountID] = lease
+	if b.vault.Generation(accountID) != generation {
+		b.mu.Unlock()
+		return TURNLease{}, accounts.ErrNotFound
+	}
+	b.cache[accountID] = cachedLease{lease, generation}
 	b.mu.Unlock()
+
 	return lease, nil
 }
 

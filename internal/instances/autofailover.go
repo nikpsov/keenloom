@@ -48,19 +48,22 @@ func (m *Manager) autoFailoverConfig() (tick time.Duration, failCount int, recov
 }
 
 // StartAutoFailover запускает фоновый цикл отслеживания ограничений для клиентов
-// с режимом ActivationMode == "auto". Останавливается при отмене ctx или в Shutdown.
-func (m *Manager) StartAutoFailover(ctx context.Context) {
+// с режимом ActivationMode == "auto". Shutdown отменяет цикл и ждёт его завершения.
+func (m *Manager) StartAutoFailover(_ context.Context) {
 	m.mu.Lock()
-	if m.autoStopCh != nil {
+	if m.autoCancel != nil {
 		m.mu.Unlock()
 		return
 	}
-	stopCh := make(chan struct{})
-	m.autoStopCh = stopCh
+	// Время жизни цикла ограничено Shutdown, а не HTTP-запросом включения.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m.autoCancel, m.autoDone = cancel, done
 	m.mu.Unlock()
 
 	tick, _, _, _ := m.autoFailoverConfig()
 	go func() {
+		defer close(done)
 		// Короткая пауза после старта демона, чтобы интерфейсы и RCI проинициализировались.
 		firstWait := tick
 		if firstWait > 5*time.Second {
@@ -72,8 +75,6 @@ func (m *Manager) StartAutoFailover(ctx context.Context) {
 		for {
 			select {
 			case <-ctx.Done():
-				return
-			case <-stopCh:
 				return
 			case <-timer.C:
 			}
@@ -89,12 +90,18 @@ func (m *Manager) StartAutoFailover(ctx context.Context) {
 
 func (m *Manager) stopAutoFailoverLoop() {
 	m.mu.Lock()
-	ch := m.autoStopCh
-	m.autoStopCh = nil
+	cancel, done := m.autoCancel, m.autoDone
 	m.mu.Unlock()
-	if ch != nil {
-		close(ch)
+	if cancel == nil {
+		return
 	}
+	cancel()
+	<-done
+	m.mu.Lock()
+	if m.autoDone == done {
+		m.autoCancel, m.autoDone = nil, nil
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) autoStateLocked(id string) *autoFailoverState {
@@ -156,20 +163,29 @@ func (m *Manager) isRunningForAuto(id string) bool {
 	return ok
 }
 
+type autoClient struct{ BindWAN, NDMSIface string }
+
+// Не копируем серверные списки пользователей и JSON всех конфигураций на каждом тике.
+func (s *Store) autoClients() map[string]autoClient {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out map[string]autoClient
+	for id, inst := range s.items {
+		if inst.Role == engines.RoleClient && inst.Enabled && inst.EffectiveActivationMode() == engines.ActivationAuto && strings.TrimSpace(inst.BindWAN) != "" {
+			if out == nil {
+				out = make(map[string]autoClient)
+			}
+			out[id] = autoClient{inst.BindWAN, inst.NDMSIface}
+		}
+	}
+	return out
+}
+
 // runAutoFailoverStep выполняет один проход проверки для всех клиентов в режиме ActivationAuto.
 func (m *Manager) runAutoFailoverStep(ctx context.Context, now time.Time) {
 	_, failThreshold, recoverDelay, otherGWDelay := m.autoFailoverConfig()
 
-	all := m.store.List()
-	activeAuto := make(map[string]engines.Instance)
-	for _, inst := range all {
-		if inst.Role == engines.RoleClient &&
-			inst.Enabled &&
-			inst.EffectiveActivationMode() == engines.ActivationAuto &&
-			strings.TrimSpace(inst.BindWAN) != "" {
-			activeAuto[inst.ID] = inst
-		}
-	}
+	activeAuto := m.store.autoClients()
 
 	// Освобождаем probe-ссылки для инстансов, которые больше не в режиме auto.
 	m.mu.Lock()

@@ -29,6 +29,8 @@ wget -qO- https://nikpsov.github.io/keenloom/install.sh | sh
 
 ## Документация
 
+Если роутер не сохранил изменения или прервал создание копии, откройте [руководство по устранению неполадок](docs/guide/troubleshooting.md).
+
 [Как проверить статистику после отключения питания](docs/guide/troubleshooting.md#после-отключения-питания-пропала-часть-статистики-трафика)
 
 [Сайт Keenloom](https://nikpsov.github.io/keenloom/) · [Настройка VK TURN](https://nikpsov.github.io/keenloom/quickstart/) · [Хаб](https://nikpsov.github.io/keenloom/hub/) · [Диагностика](https://nikpsov.github.io/keenloom/troubleshooting/)

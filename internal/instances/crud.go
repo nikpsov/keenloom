@@ -68,9 +68,20 @@ func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.In
 		return engines.Instance{}, err
 	}
 	if saved.Enabled && saved.EffectiveActivationMode() == engines.ActivationAlways {
-		if serr := m.Start(ctx, saved.ID); serr != nil {
+		defer m.lockOperation(saved.ID)()
+		current, ok := m.store.Get(saved.ID)
+		if !ok {
+			return engines.Instance{}, ErrNotFound
+		}
+		saved = current
+		if !saved.Enabled {
+			return saved, nil
+		}
+		if serr := m.startLocked(ctx, saved.ID, nil, false); serr != nil {
 			saved.Enabled = false
-			_, _ = m.store.Save(saved)
+			if _, err = m.store.Save(saved); err != nil {
+				return saved, err
+			}
 		}
 	}
 	return saved, nil
@@ -90,6 +101,9 @@ type InstancePatch struct {
 }
 
 func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (engines.Instance, error) {
+	unlock := m.lockOperation(id)
+	defer unlock()
+
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return engines.Instance{}, ErrNotFound
@@ -185,20 +199,25 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 
 	if saved.Enabled {
 		if saved.EffectiveActivationMode() == engines.ActivationAuto {
-			m.Stop(ctx, saved.ID)
+			m.stopUnlocked(ctx, saved.ID)
 		} else {
-			_ = m.Start(ctx, saved.ID)
+			if err := m.startLocked(ctx, saved.ID, nil, false); err != nil {
+				return saved, fmt.Errorf("Настройки сохранены, но запустить подключение не удалось. %w", err)
+			}
 		}
 	}
 	return saved, nil
 }
 
 func (m *Manager) Delete(ctx context.Context, id string) error {
+	unlock := m.lockOperation(id)
+	defer unlock()
+
 	inst, ok := m.store.Get(id)
 	if !ok {
 		return ErrNotFound
 	}
-	m.Stop(ctx, id)
+	m.stopUnlocked(ctx, id)
 	if inst.NDMSIface != "" && m.opkgTun != nil {
 		_ = m.opkgTun.SafeDelete(ctx, inst.NDMSIface)
 	}
@@ -211,7 +230,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		rl.Close()
 		delete(m.logs, id)
 	}
-	delete(m.opMu, id)
+
 	m.mu.Unlock()
 	if err := m.store.Delete(id); err != nil {
 		return err

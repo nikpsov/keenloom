@@ -232,12 +232,13 @@ func TestRoleLifecycle(t *testing.T) {
 			if st.Roles[0].InstalledBytes != 3 || st.Roles[1].InstalledBytes != int64(3*len(files)) {
 				t.Fatal(st)
 			}
-			mgr.CheckRemoval = func(_, role string) error {
+			mgr.SetRemovalGuard(engine, func(_, role string) error {
 				if role == "client" {
 					return errors.New("in use")
 				}
 				return nil
-			}
+			})
+			mgr.SetRemovalGuard("other", func(string, string) error { return nil })
 			if mgr.Delete(engine) == nil || mgr.DeleteRole(engine, "client") == nil {
 				t.Fatal("removed configured client")
 			}
@@ -255,7 +256,7 @@ func TestRoleLifecycle(t *testing.T) {
 				t.Fatal("lost server on partial upload")
 			}
 			check(true, true)
-			mgr.CheckRemoval = nil
+			mgr.SetRemovalGuard(engine, nil)
 			if err := mgr.DeleteRole(engine, "client"); err != nil {
 				t.Fatal(err)
 			}
