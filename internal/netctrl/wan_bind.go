@@ -43,6 +43,7 @@ type WANBindManager struct {
 	run            func(ctx context.Context, name string, args ...string) error
 	output         func(ctx context.Context, name string, args ...string) (string, error)
 	ensureRPFilter func(iface string)
+	resolveIface   func(sysName, ipAddr string) string
 	isLinux        bool
 
 	slots     map[string]*wanBindSlot // sysName -> slot
@@ -54,6 +55,7 @@ type WANBindDeps struct {
 	Run            func(ctx context.Context, name string, args ...string) error
 	Output         func(ctx context.Context, name string, args ...string) (string, error)
 	EnsureRPFilter func(iface string)
+	ResolveIface   func(sysName, ipAddr string) string
 	ForceLinux     bool
 }
 
@@ -70,10 +72,15 @@ func NewWANBindManager(deps WANBindDeps) *WANBindManager {
 	if rpf == nil {
 		rpf = defaultEnsureRPFilter
 	}
+	resolve := deps.ResolveIface
+	if resolve == nil {
+		resolve = defaultResolveLinuxIface
+	}
 	return &WANBindManager{
 		run:            run,
 		output:         out,
 		ensureRPFilter: rpf,
+		resolveIface:   resolve,
 		isLinux:        deps.ForceLinux || isLinuxOS(),
 		slots:          make(map[string]*wanBindSlot),
 		instToSys:      make(map[string]string),
@@ -88,6 +95,11 @@ func (m *WANBindManager) Acquire(ctx context.Context, refID string, wan ndms.WAN
 	}
 	refID = strings.TrimSpace(refID)
 	sysName := strings.TrimSpace(wan.SystemName)
+	if m.resolveIface != nil {
+		if resolved := strings.TrimSpace(m.resolveIface(sysName, wan.Address)); resolved != "" {
+			sysName = resolved
+		}
+	}
 	if refID == "" {
 		return "", errors.New("wan bind: пустой refID")
 	}
@@ -192,7 +204,16 @@ func (m *WANBindManager) RefreshByNDMSID(ctx context.Context, ndmsID string, fet
 	}
 
 	wan, ok, err := fetchWAN(ctx, ndmsID)
-	if err != nil || !ok || !wan.Connected || !ValidLinuxIface(wan.SystemName) {
+	if err != nil || !ok || !wan.Connected {
+		return
+	}
+	resolvedSys := strings.TrimSpace(wan.SystemName)
+	if m.resolveIface != nil {
+		if r := strings.TrimSpace(m.resolveIface(resolvedSys, wan.Address)); r != "" {
+			resolvedSys = r
+		}
+	}
+	if !ValidLinuxIface(resolvedSys) {
 		return
 	}
 
@@ -203,7 +224,7 @@ func (m *WANBindManager) RefreshByNDMSID(ctx context.Context, ndmsID string, fet
 		return
 	}
 	slot.wan = wan
-	if m.isLinux && wan.SystemName == matchedSys {
+	if m.isLinux && resolvedSys == matchedSys {
 		if err := m.applySlotLocked(ctx, matchedSys, slot); err != nil {
 			log.Printf("[wan-bind] refresh %s (%s): %v", ndmsID, matchedSys, err)
 		}

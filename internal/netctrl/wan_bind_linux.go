@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +46,44 @@ func defaultIPOutput(ctx context.Context, name string, args ...string) (string, 
 	defer cancel()
 	out, err := exec.CommandContext(cctx, resolveIPBin(name), args...).Output()
 	return string(out), err
+}
+
+// defaultResolveLinuxIface проверяет существование netdev по имени, а если NDMS вернул
+// логическое имя (например UsbQmi0), находит реальный Linux-интерфейс (wwan0/rmnet0/qmi_br0) по IPv4.
+func defaultResolveLinuxIface(sysName, ipAddr string) string {
+	sysName = strings.TrimSpace(sysName)
+	if sysName != "" {
+		if _, err := net.InterfaceByName(sysName); err == nil {
+			return sysName
+		}
+	}
+	targetIP := net.ParseIP(strings.TrimSpace(ipAddr)).To4()
+	if targetIP == nil {
+		return sysName
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return sysName
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			if v4 := ipNet.IP.To4(); v4 != nil && v4.Equal(targetIP) {
+				return iface.Name
+			}
+		}
+	}
+	return sysName
 }
 
 // defaultEnsureRPFilter переводит rp_filter с strict (1) на loose (2), чтобы входящие

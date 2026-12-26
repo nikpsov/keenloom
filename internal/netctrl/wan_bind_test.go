@@ -129,3 +129,40 @@ func TestWANBindManagerRefreshByNDMSID(t *testing.T) {
 		t.Fatalf("unexpected refresh cmds: %v", cmds)
 	}
 }
+
+func TestWANBindManagerResolvesLogicalNDMSName(t *testing.T) {
+	var cmds []string
+	mgr := NewWANBindManager(WANBindDeps{
+		ForceLinux: true,
+		Run: func(_ context.Context, name string, args ...string) error {
+			cmds = append(cmds, name+" "+strings.Join(args, " "))
+			return nil
+		},
+		Output: func(_ context.Context, _ string, _ ...string) (string, error) {
+			return "", nil
+		},
+		EnsureRPFilter: func(string) {},
+		ResolveIface: func(sysName, ipAddr string) string {
+			if sysName == "UsbQmi0" && ipAddr == "100.80.75.154" {
+				return "wwan0"
+			}
+			return sysName
+		},
+	})
+
+	sys, err := mgr.Acquire(context.Background(), "inst-1", ndms.WANInfo{
+		ID:         "UsbQmi0",
+		SystemName: "UsbQmi0",
+		Address:    "100.80.75.154",
+		Connected:  true,
+	})
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	if sys != "wwan0" {
+		t.Fatalf("got sys=%q, want wwan0", sys)
+	}
+	if len(cmds) < 2 || cmds[0] != "ip route replace default dev wwan0 src 100.80.75.154 table 1097" {
+		t.Fatalf("unexpected cmds: %v", cmds)
+	}
+}

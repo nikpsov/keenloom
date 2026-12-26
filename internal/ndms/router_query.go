@@ -189,7 +189,13 @@ func parseWANInfo(id string, item map[string]any) WANInfo {
 	gw, _ := item["gateway"].(string)
 	desc, _ := item["description"].(string)
 	conn, _ := item["connected"].(string)
-	sysName, _ := item["interface-name"].(string)
+	sysName := ""
+	for _, key := range []string{"system-name", "interface-name"} {
+		if s, ok := item[key].(string); ok && strings.TrimSpace(s) != "" {
+			sysName = strings.TrimSpace(s)
+			break
+		}
+	}
 	typ, _ := item["type"].(string)
 	defaultGW, _ := item["defaultgw"].(bool)
 	var dns []string

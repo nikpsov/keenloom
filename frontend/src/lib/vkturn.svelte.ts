@@ -72,7 +72,13 @@ function createVKTurnStore() {
 				instances = all;
 				accounts = accs;
 				policies = pols.policies ?? [];
-				wans = (pols.wans ?? []).filter((w) => w.type !== 'OpkgTun' && !w.id.startsWith('OpkgTun'));
+				wans = (pols.wans ?? []).filter(
+					(w) =>
+						w.type !== 'OpkgTun' &&
+						w.type !== 'Proxy' &&
+						!w.id.startsWith('OpkgTun') &&
+						!w.id.startsWith('Proxy')
+				);
 				loaded = true;
 			} catch (e) {
 				app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки данных VK TURN');
