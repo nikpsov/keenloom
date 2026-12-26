@@ -1,0 +1,162 @@
+diff --git a/go_client/bind_iface_linux.go b/go_client/bind_iface_linux.go
+new file mode 100644
+index 0000000..833de3e
+--- /dev/null
++++ b/go_client/bind_iface_linux.go
+@@ -0,0 +1,48 @@
++//go:build linux
++
++package main
++
++import (
++	"log"
++	"net"
++	"net/http"
++	"strings"
++	"syscall"
++	"time"
++)
++
++var bindIfaceName string
++
++func setBindIface(name string) {
++	bindIfaceName = strings.TrimSpace(name)
++	if bindIfaceName == "" {
++		return
++	}
++	if base, ok := http.DefaultTransport.(*http.Transport); ok {
++		tr := base.Clone()
++		d := &net.Dialer{
++			Timeout:   30 * time.Second,
++			KeepAlive: 30 * time.Second,
++			Control:   bindIfaceControl(),
++		}
++		tr.DialContext = d.DialContext
++		http.DefaultTransport = tr
++	}
++	log.Printf("[КЛИЕНТ] Привязка исходящих соединений к интерфейсу %s (SO_BINDTODEVICE)", bindIfaceName)
++}
++
++func bindIfaceControl() func(string, string, syscall.RawConn) error {
++	iface := bindIfaceName
++	if iface == "" {
++		return nil
++	}
++	return func(_, _ string, conn syscall.RawConn) error {
++		var bindErr error
++		if err := conn.Control(func(fd uintptr) {
++			bindErr = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, iface)
++		}); err != nil {
++			return err
++		}
++		return bindErr
++	}
++}
+diff --git a/go_client/bind_iface_other.go b/go_client/bind_iface_other.go
+new file mode 100644
+index 0000000..842c946
+--- /dev/null
++++ b/go_client/bind_iface_other.go
+@@ -0,0 +1,11 @@
++//go:build !linux
++
++package main
++
++import "syscall"
++
++func setBindIface(string) {}
++
++func bindIfaceControl() func(string, string, syscall.RawConn) error {
++	return nil
++}
+diff --git a/go_client/dns_chain.go b/go_client/dns_chain.go
+index 4af35d7..df96bc3 100644
+--- a/go_client/dns_chain.go
++++ b/go_client/dns_chain.go
+@@ -182,7 +182,7 @@ func (c *dnsChain) exchange(ctx context.Context, u dnsUpstream, query []byte) ([
+ }
+ 
+ func udpDNSExchange(ctx context.Context, addr string, query []byte) ([]byte, error) {
+-	d := net.Dialer{Timeout: dnsUDPTimeout}
++	d := net.Dialer{Timeout: dnsUDPTimeout, Control: bindIfaceControl()}
+ 	conn, err := d.DialContext(ctx, "udp", addr)
+ 	if err != nil {
+ 		return nil, err
+@@ -210,7 +210,7 @@ func udpDNSExchange(ctx context.Context, addr string, query []byte) ([]byte, err
+ }
+ 
+ func tcpDNSExchange(ctx context.Context, addr string, query []byte) ([]byte, error) {
+-	d := net.Dialer{Timeout: dnsTCPTimeout}
++	d := net.Dialer{Timeout: dnsTCPTimeout, Control: bindIfaceControl()}
+ 	conn, err := d.DialContext(ctx, "tcp", addr)
+ 	if err != nil {
+ 		return nil, err
+diff --git a/go_client/doh.go b/go_client/doh.go
+index 5a32939..36ff32c 100644
+--- a/go_client/doh.go
++++ b/go_client/doh.go
+@@ -121,6 +121,7 @@ func newDoHBootstrapDialer() *net.Dialer {
+ 	return &net.Dialer{
+ 		Timeout:   5 * time.Second,
+ 		KeepAlive: 30 * time.Second,
++		Control:   bindIfaceControl(),
+ 		Resolver: &net.Resolver{
+ 			PreferGo: false, // системный DNS, не DoH — иначе рекурсия
+ 		},
+diff --git a/go_client/main.go b/go_client/main.go
+index 3e2a636..776cba6 100644
+--- a/go_client/main.go
++++ b/go_client/main.go
+@@ -201,8 +201,10 @@ func main() {
+ 	diagPortsFlag := flag.String("diag-ports", "", "порты сервера для проверки: dtls=56000,direct=56002,raw=56003")
+ 	diagAuto := flag.Bool("diag-auto", true, "проверять соединение автоматически, если туннель не поднимается")
+ 	diagTrigger := flag.String("diag-trigger", "", "файл-триггер: появился — запустить проверку (для приложения)")
++	bindIface := flag.String("bind-iface", "", "привязать исходящие соединения к сетевому интерфейсу (SO_BINDTODEVICE)")
+ 
+ 	flag.Parse()
++	setBindIface(*bindIface)
+ 	activeConnMode := strings.ToLower(strings.TrimSpace(*connMode))
+ 	if activeConnMode != "socks" && activeConnMode != "rawtun" && activeConnMode != "wgtun" {
+ 		activeConnMode = "vpn"
+diff --git a/go_client/turn_endpoint.go b/go_client/turn_endpoint.go
+index af6a8d9..102f03b 100644
+--- a/go_client/turn_endpoint.go
++++ b/go_client/turn_endpoint.go
+@@ -134,7 +134,7 @@ func (c *connectedUDPConn) WriteTo(p []byte, _ net.Addr) (int, error) { return c
+ // который к той же VK/OK TURN-инфре по умолчанию ходит через TCP.
+ func dialTURNConn(ctx context.Context, t turnTarget) (net.PacketConn, io.Closer, error) {
+ 	if t.Transport == turnTransportTCP {
+-		d := net.Dialer{Timeout: turnDialTimeout}
++		d := net.Dialer{Timeout: turnDialTimeout, Control: bindIfaceControl()}
+ 		c, err := d.DialContext(ctx, "tcp", t.Addr)
+ 		if err != nil {
+ 			return nil, nil, fmt.Errorf("подключение TURN TCP: %w", err)
+@@ -145,9 +145,25 @@ func dialTURNConn(ctx context.Context, t turnTarget) (net.PacketConn, io.Closer,
+ 	if err != nil {
+ 		return nil, nil, fmt.Errorf("резолв TURN: %w", err)
+ 	}
+-	c, err := net.DialUDP("udp", nil, resolved)
+-	if err != nil {
+-		return nil, nil, fmt.Errorf("подключение TURN UDP: %w", err)
++	var c *net.UDPConn
++	if ctrl := bindIfaceControl(); ctrl != nil {
++		d := net.Dialer{Timeout: turnDialTimeout, Control: ctrl}
++		rawConn, derr := d.DialContext(ctx, "udp", resolved.String())
++		if derr != nil {
++			return nil, nil, fmt.Errorf("подключение TURN UDP: %w", derr)
++		}
++		uc, ok := rawConn.(*net.UDPConn)
++		if !ok {
++			_ = rawConn.Close()
++			return nil, nil, fmt.Errorf("подключение TURN UDP: неожиданный тип соединения %T", rawConn)
++		}
++		c = uc
++	} else {
++		var derr error
++		c, derr = net.DialUDP("udp", nil, resolved)
++		if derr != nil {
++			return nil, nil, fmt.Errorf("подключение TURN UDP: %w", derr)
++		}
+ 	}
+ 	_ = c.SetReadBuffer(socketBufSize)
+ 	_ = c.SetWriteBuffer(socketBufSize)

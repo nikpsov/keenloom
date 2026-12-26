@@ -63,13 +63,24 @@ func (b *Broker) Invalidate(accountID string) {
 
 // AcquireVKTeams получает TURN-лиз анонимно через гостевой звонок VK Teams (без аккаунта VK).
 func (b *Broker) AcquireVKTeams(ctx context.Context, bypassCache bool) (TURNLease, error) {
+	return b.AcquireVKTeamsBound(ctx, bypassCache, BindOptions{})
+}
+
+// AcquireVKTeamsBound получает TURN-лиз через VK Teams с привязкой сокетов к указанному WAN-интерфейсу.
+func (b *Broker) AcquireVKTeamsBound(ctx context.Context, bypassCache bool, bind BindOptions) (TURNLease, error) {
 	b.mu.Lock()
 	if b.teams == nil {
 		b.teams = NewVKTeamsClient(nil)
 	}
 	teams := b.teams
 	b.mu.Unlock()
-	return teams.FetchTURN(ctx, bypassCache)
+	if bind.Interface == "" {
+		return teams.FetchTURN(ctx, bypassCache)
+	}
+	boundTeams := NewVKTeamsClient(newBoundHTTPClient(bind, 15*time.Second))
+	boundTeams.TeamsURL = teams.TeamsURL
+	boundTeams.CallsURL = teams.CallsURL
+	return boundTeams.FetchTURN(ctx, bypassCache)
 }
 
 func (b *Broker) ExchangeVKRemixSID(ctx context.Context, remixsid string) (string, error) {
@@ -101,6 +112,11 @@ func (b *Broker) CreateVKCallHash(ctx context.Context, accountID string) (string
 // AcquireForAccount получает свежий TURN-лиз для конкретного аккаунта (с кэшем 90с).
 // Сериализует параллельные cache-miss для одного accountID, защищая одноразовую ротацию токена MAX.
 func (b *Broker) AcquireForAccount(ctx context.Context, accountID string, bypassCache bool) (TURNLease, error) {
+	return b.AcquireForAccountBound(ctx, accountID, bypassCache, BindOptions{})
+}
+
+// AcquireForAccountBound получает TURN-лиз с опциональной привязкой HTTP/WS/DNS-сокетов к WAN-интерфейсу.
+func (b *Broker) AcquireForAccountBound(ctx context.Context, accountID string, bypassCache bool, bind BindOptions) (TURNLease, error) {
 	if !bypassCache {
 		b.mu.Lock()
 		if cached, ok := b.cache[accountID]; ok && time.Now().Add(20*time.Second).Before(cached.ExpiresAt) {
@@ -139,12 +155,26 @@ func (b *Broker) AcquireForAccount(ctx context.Context, accountID string, bypass
 		})
 	}
 
+	vkClient := b.vk
+	maxClient := b.max
+	if bind.Interface != "" {
+		hc := newBoundHTTPClient(bind, 15*time.Second)
+		vkCopy := *b.vk
+		vkCopy.HTTPClient = hc
+		vkClient = &vkCopy
+
+		maxCopy := *b.max
+		maxCopy.HTTPClient = hc
+		maxCopy.NetDialer = newBoundDialer(bind, 15*time.Second)
+		maxClient = &maxCopy
+	}
+
 	var lease TURNLease
 	switch sec.Transport {
 	case "vk":
-		lease, err = b.vk.FetchTURN(ctx, sec, saveToken, saveConv)
+		lease, err = vkClient.FetchTURN(ctx, sec, saveToken, saveConv)
 	case "web", "app":
-		lease, err = b.max.FetchTURN(ctx, sec, saveToken, saveConv)
+		lease, err = maxClient.FetchTURN(ctx, sec, saveToken, saveConv)
 	default:
 		return TURNLease{}, fmt.Errorf("неизвестный transport: %s", sec.Transport)
 	}

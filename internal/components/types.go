@@ -72,6 +72,7 @@ type PlatformContext struct {
 	OpkgTun      *ndms.OpkgTunManager
 	Exits        *exitreg.Registry
 	Firewall     *netctrl.FirewallManager
+	WANBind      *netctrl.WANBindManager
 	Cores        *cores.Manager
 	PublishEvent func(event string, payload any)
 }

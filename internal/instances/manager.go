@@ -35,6 +35,7 @@ type runningEntry struct {
 	stopCh           chan struct{}
 	connectDone      chan struct{}
 	connectOnce      sync.Once
+	watchdogOnce     sync.Once
 }
 
 func (e *runningEntry) markConnectDone() {
@@ -56,15 +57,35 @@ type Manager struct {
 	broker        *turnbroker.Broker
 	exits         *exitreg.Registry
 	firewall      *netctrl.FirewallManager
-	onEvent              func(event string, payload any)
+	wanBind       *netctrl.WANBindManager
+	onEvent       func(event string, payload any)
 	scanPortsFn          func() netctrl.UsedPorts
 	listSubnetsFn        func(context.Context) ([]ndms.IfaceSubnet, error)
 	clientConnectTimeout time.Duration
 
-	mu      sync.Mutex
-	running map[string]*runningEntry
-	logs    map[string]*runtime.RingLog
-	opMu    map[string]*sync.Mutex // сериализует Start/Stop для каждого инстанса
+	probeIfaceFn           func(ctx context.Context, iface string, targets []string) bool
+	watchdogNormalInterval time.Duration
+	watchdogFailInterval   time.Duration
+	watchdogFailThreshold  int
+	watchdogMaxRestarts    int
+	watchdogCircuitPause   time.Duration
+
+	listWANsFn               func(context.Context) ([]ndms.WANInfo, error)
+	autoStartFn              func(context.Context, string) error
+	autoStopFn               func(context.Context, string)
+	autoIsRunningFn          func(string) bool
+	autoFailoverTick         time.Duration
+	autoFailoverFailCount    int
+	autoFailoverRecoverDelay time.Duration
+	autoFailoverOtherGWDelay time.Duration
+
+	mu               sync.Mutex
+	running          map[string]*runningEntry
+	logs             map[string]*runtime.RingLog
+	opMu             map[string]*sync.Mutex // сериализует Start/Stop для каждого инстанса
+	watchdogRestarts map[string]int
+	autoStates       map[string]*autoFailoverState
+	autoStopCh       chan struct{}
 
 	presence statuscache.Cache[map[string]ServerPresence]
 }
@@ -113,6 +134,7 @@ func (m *Manager) opLock(id string) *sync.Mutex {
 
 func (m *Manager) SetStateDir(dir string)                  { m.stateDir = dir }
 func (m *Manager) SetFirewall(fw *netctrl.FirewallManager) { m.firewall = fw }
+func (m *Manager) SetWANBind(wb *netctrl.WANBindManager)   { m.wanBind = wb }
 
 func (m *Manager) Store() *Store               { return m.store }
 func (m *Manager) Registry() *engines.Registry { return m.registry }
@@ -170,6 +192,20 @@ func (m *Manager) runtimeLocked(id string) engines.RuntimeStatus {
 				st.LastError = "процесс завершился — проверьте логи"
 			}
 		}
+		if as := m.autoStates[id]; as != nil && as.reason != "" {
+			st.AutoReason = as.reason
+		}
+		return st
+	}
+	if m.store != nil {
+		if inst, ok := m.store.Get(id); ok && inst.Enabled && inst.EffectiveActivationMode() == engines.ActivationAuto {
+			st.State = "standby"
+			if as := m.autoStates[id]; as != nil && as.reason != "" {
+				st.AutoReason = as.reason
+			} else {
+				st.AutoReason = "Ожидание: прямой доступ работает"
+			}
+		}
 	}
 	return st
 }
@@ -179,6 +215,9 @@ func (m *Manager) getRingLog(id string) *runtime.RingLog {
 	defer m.mu.Unlock()
 	if rl, ok := m.logs[id]; ok {
 		return rl
+	}
+	if m.logs == nil {
+		m.logs = make(map[string]*runtime.RingLog)
 	}
 	rl := runtime.NewRingLog(filepath.Join(m.paths.LogsDir(), id+".log"), runtime.DefaultRingLogCap, func(ts, line string) {
 		if m.onEvent != nil {

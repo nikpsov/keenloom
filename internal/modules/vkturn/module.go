@@ -88,6 +88,7 @@ func (m *Module) Init(_ context.Context, p components.PlatformContext) error {
 	instMgr := instances.NewManager(p.Paths, instStore, engineReg, p.Cores, p.OpkgTun, vault, broker, p.Exits, p.PublishEvent)
 	instMgr.SetStateDir(stateDir)
 	instMgr.SetFirewall(p.Firewall)
+	instMgr.SetWANBind(p.WANBind)
 
 	m.mu.Lock()
 	m.pctx = p
@@ -109,8 +110,9 @@ func (m *Module) Start(ctx context.Context) error {
 		return nil
 	}
 	instMgr.SetDownIdleClientInterfaces(ctx)
+	instMgr.StartAutoFailover(ctx)
 	for _, it := range instMgr.Store().List() {
-		if it.Enabled {
+		if it.Enabled && it.EffectiveActivationMode() == engines.ActivationAlways {
 			if err := instMgr.Start(ctx, it.ID); err != nil {
 				log.Printf("[vk-turn] autostart %s: %v", it.ID, err)
 			}

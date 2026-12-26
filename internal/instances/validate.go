@@ -28,6 +28,13 @@ func (m *Manager) validateInstance(ctx context.Context, inst engines.Instance, e
 	}
 
 	if inst.Role != engines.RoleServer {
+		mode := strings.TrimSpace(inst.ActivationMode)
+		if mode != "" && mode != engines.ActivationAlways && mode != engines.ActivationAuto {
+			return fmt.Errorf("некорректный режим работы клиента: %q", mode)
+		}
+		if mode == engines.ActivationAuto && strings.TrimSpace(inst.BindWAN) == "" {
+			return errors.New("для режима «Авто (при ограничениях)» выберите базовое подключение (WAN / модем)")
+		}
 		return nil
 	}
 

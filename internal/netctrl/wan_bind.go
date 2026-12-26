@@ -1,0 +1,310 @@
+package netctrl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/nikpsov/keenloom/internal/ndms"
+)
+
+const (
+	// Диапазон таблиц и приоритетов ip rule для привязки клиентских туннелей к WAN.
+	// Следует сразу за keendnscloud (1096) и не пересекается с awg-manager (1095) и политиками NDMS.
+	WANBindTableStart = 1097
+	WANBindTableEnd   = 1112
+)
+
+var validLinuxIfaceRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
+
+// ValidLinuxIface проверяет, что строка является безопасным Linux-именем сетевого интерфейса.
+func ValidLinuxIface(name string) bool {
+	return validLinuxIfaceRe.MatchString(name)
+}
+
+type wanBindSlot struct {
+	table  int
+	ndmsID string
+	wan    ndms.WANInfo
+	refs   map[string]struct{}
+}
+
+// WANBindManager поддерживает выделенные таблицы маршрутизации и правила `ip rule oif <iface> lookup <T>`
+// для клиентских туннелей (qwdtt/mrtt), привязанных к конкретному WAN/модему.
+// Это предотвращает петлю маршрутизации, когда OpkgTunN становится маршрутом по умолчанию в таблице main.
+type WANBindManager struct {
+	mu             sync.Mutex
+	run            func(ctx context.Context, name string, args ...string) error
+	output         func(ctx context.Context, name string, args ...string) (string, error)
+	ensureRPFilter func(iface string)
+	isLinux        bool
+
+	slots     map[string]*wanBindSlot // sysName -> slot
+	instToSys map[string]string       // refID -> sysName
+}
+
+// WANBindDeps позволяет подменить системные вызовы в тестах.
+type WANBindDeps struct {
+	Run            func(ctx context.Context, name string, args ...string) error
+	Output         func(ctx context.Context, name string, args ...string) (string, error)
+	EnsureRPFilter func(iface string)
+	ForceLinux     bool
+}
+
+func NewWANBindManager(deps WANBindDeps) *WANBindManager {
+	run := deps.Run
+	if run == nil {
+		run = defaultIPRun
+	}
+	out := deps.Output
+	if out == nil {
+		out = defaultIPOutput
+	}
+	rpf := deps.EnsureRPFilter
+	if rpf == nil {
+		rpf = defaultEnsureRPFilter
+	}
+	return &WANBindManager{
+		run:            run,
+		output:         out,
+		ensureRPFilter: rpf,
+		isLinux:        deps.ForceLinux || isLinuxOS(),
+		slots:          make(map[string]*wanBindSlot),
+		instToSys:      make(map[string]string),
+	}
+}
+
+// Acquire регистрирует привязку refID (например, ID клиентского инстанса) к WAN-интерфейсу
+// и гарантирует наличие таблицы маршрутизации + правила `ip rule oif <sysName> lookup <T>`.
+func (m *WANBindManager) Acquire(ctx context.Context, refID string, wan ndms.WANInfo) (string, error) {
+	if m == nil {
+		return "", nil
+	}
+	refID = strings.TrimSpace(refID)
+	sysName := strings.TrimSpace(wan.SystemName)
+	if refID == "" {
+		return "", errors.New("wan bind: пустой refID")
+	}
+	if !ValidLinuxIface(sysName) {
+		return "", fmt.Errorf("wan bind: недопустимое имя интерфейса %q", sysName)
+	}
+	if !wan.Connected {
+		return "", fmt.Errorf("подключение %s (%s) сейчас не активно", wan.ID, sysName)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if prevSys, ok := m.instToSys[refID]; ok && prevSys != sysName {
+		m.releaseLocked(ctx, refID)
+	}
+
+	slot := m.slots[sysName]
+	if slot == nil {
+		tbl, err := m.allocTableLocked()
+		if err != nil {
+			return "", err
+		}
+		slot = &wanBindSlot{
+			table:  tbl,
+			ndmsID: wan.ID,
+			wan:    wan,
+			refs:   make(map[string]struct{}),
+		}
+		m.slots[sysName] = slot
+	} else {
+		slot.ndmsID = wan.ID
+		slot.wan = wan
+	}
+
+	if m.isLinux {
+		if err := m.applySlotLocked(ctx, sysName, slot); err != nil {
+			if len(slot.refs) == 0 {
+				delete(m.slots, sysName)
+			}
+			return "", err
+		}
+	}
+
+	slot.refs[refID] = struct{}{}
+	m.instToSys[refID] = sysName
+	return sysName, nil
+}
+
+// Release снимает ссылку refID; когда ссылок на WAN не остаётся, удаляет ip rule и таблицу маршрутизации.
+func (m *WANBindManager) Release(ctx context.Context, refID string) {
+	if m == nil || strings.TrimSpace(refID) == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.releaseLocked(ctx, strings.TrimSpace(refID))
+}
+
+func (m *WANBindManager) releaseLocked(ctx context.Context, refID string) {
+	sysName, ok := m.instToSys[refID]
+	if !ok {
+		return
+	}
+	delete(m.instToSys, refID)
+	slot := m.slots[sysName]
+	if slot == nil {
+		return
+	}
+	delete(slot.refs, refID)
+	if len(slot.refs) > 0 {
+		return
+	}
+	delete(m.slots, sysName)
+	if m.isLinux {
+		m.removeSlotLocked(ctx, sysName, slot.table)
+	}
+}
+
+// RefreshByNDMSID обновляет маршрут в таблице привязки, если у отслеживаемого WAN сменился IP или шлюз
+// (вызывается по событиям NDMS ifipchanged / iflayerchanged).
+func (m *WANBindManager) RefreshByNDMSID(ctx context.Context, ndmsID string, fetchWAN func(context.Context, string) (ndms.WANInfo, bool, error)) {
+	if m == nil || fetchWAN == nil {
+		return
+	}
+	ndmsID = strings.TrimSpace(ndmsID)
+	if ndmsID == "" {
+		return
+	}
+
+	m.mu.Lock()
+	var matchedSys string
+	for sysName, slot := range m.slots {
+		if strings.EqualFold(slot.ndmsID, ndmsID) {
+			matchedSys = sysName
+			break
+		}
+	}
+	m.mu.Unlock()
+	if matchedSys == "" {
+		return
+	}
+
+	wan, ok, err := fetchWAN(ctx, ndmsID)
+	if err != nil || !ok || !wan.Connected || !ValidLinuxIface(wan.SystemName) {
+		return
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	slot := m.slots[matchedSys]
+	if slot == nil {
+		return
+	}
+	slot.wan = wan
+	if m.isLinux && wan.SystemName == matchedSys {
+		if err := m.applySlotLocked(ctx, matchedSys, slot); err != nil {
+			log.Printf("[wan-bind] refresh %s (%s): %v", ndmsID, matchedSys, err)
+		}
+	}
+}
+
+// Shutdown удаляет все активные правила и таблицы, созданные этим менеджером.
+func (m *WANBindManager) Shutdown(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.isLinux {
+		for sysName, slot := range m.slots {
+			m.removeSlotLocked(ctx, sysName, slot.table)
+		}
+	}
+	m.slots = make(map[string]*wanBindSlot)
+	m.instToSys = make(map[string]string)
+}
+
+// CleanupAll удаляет все правила и таблицы из диапазона WANBindTableStart..WANBindTableEnd
+// (используется при keenloom -cleanup).
+func (m *WANBindManager) CleanupAll(ctx context.Context) {
+	if m == nil || !m.isLinux {
+		return
+	}
+	for t := WANBindTableStart; t <= WANBindTableEnd; t++ {
+		tStr := strconv.Itoa(t)
+		_ = m.run(ctx, "ip", "rule", "del", "pref", tStr)
+		_ = m.run(ctx, "ip", "route", "flush", "table", tStr)
+	}
+}
+
+// CleanupWANBinds — удобная обёртка для вызова из `keenloom -cleanup`.
+func CleanupWANBinds(ctx context.Context) {
+	NewWANBindManager(WANBindDeps{}).CleanupAll(ctx)
+}
+
+func (m *WANBindManager) allocTableLocked() (int, error) {
+	used := make(map[int]bool, len(m.slots))
+	for _, s := range m.slots {
+		used[s.table] = true
+	}
+	for t := WANBindTableStart; t <= WANBindTableEnd; t++ {
+		if !used[t] {
+			return t, nil
+		}
+	}
+	return 0, fmt.Errorf("wan bind: исчерпан диапазон таблиц маршрутизации (%d..%d)", WANBindTableStart, WANBindTableEnd)
+}
+
+func (m *WANBindManager) applySlotLocked(ctx context.Context, sysName string, slot *wanBindSlot) error {
+	tStr := strconv.Itoa(slot.table)
+	routeArgs := []string{"route", "replace", "default"}
+	if gw := strings.TrimSpace(slot.wan.Gateway); gw != "" && net.ParseIP(gw) != nil {
+		routeArgs = append(routeArgs, "via", gw)
+	}
+	routeArgs = append(routeArgs, "dev", sysName)
+	if ip := strings.TrimSpace(slot.wan.Address); ip != "" && net.ParseIP(ip) != nil {
+		routeArgs = append(routeArgs, "src", ip)
+	}
+	routeArgs = append(routeArgs, "table", tStr)
+
+	if err := m.run(ctx, "ip", routeArgs...); err != nil {
+		return fmt.Errorf("ip %s: %w", strings.Join(routeArgs, " "), err)
+	}
+
+	if !m.hasRuleLocked(ctx, sysName, slot.table) {
+		if err := m.run(ctx, "ip", "rule", "add", "oif", sysName, "lookup", tStr, "pref", tStr); err != nil {
+			return fmt.Errorf("ip rule add oif %s lookup %s: %w", sysName, tStr, err)
+		}
+	}
+
+	if m.ensureRPFilter != nil {
+		m.ensureRPFilter(sysName)
+	}
+	return nil
+}
+
+func (m *WANBindManager) hasRuleLocked(ctx context.Context, sysName string, table int) bool {
+	out, err := m.output(ctx, "ip", "rule", "show")
+	if err != nil {
+		return false
+	}
+	tStr := strconv.Itoa(table)
+	wantPref := tStr + ":"
+	wantOIF := "oif " + sysName
+	wantLookup := "lookup " + tStr
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, wantPref) && strings.Contains(line, wantOIF) && strings.Contains(line, wantLookup) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *WANBindManager) removeSlotLocked(ctx context.Context, sysName string, table int) {
+	tStr := strconv.Itoa(table)
+	_ = m.run(ctx, "ip", "rule", "del", "oif", sysName, "lookup", tStr, "pref", tStr)
+	_ = m.run(ctx, "ip", "route", "flush", "table", tStr)
+}

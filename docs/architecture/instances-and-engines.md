@@ -59,6 +59,9 @@
 - Сервер qWDTT принимает `mode` со значениями `raw`, `wg` и `dual`. Пустое значение означает `raw`.
 - Клиент qWDTT использует `mode=raw` или `mode=wg`. Порт DTLS хранится в `dtlsPort`, RAW — в `peerPort`. Флаг `rawPortExplicit` отличает явно заданный порт от вычисленного. Для Direct используется `noTls`.
 - Видимость клиента в Keenetic задаёт поле инстанса `exposeInNdms`. При отсутствии поля интерфейс виден.
+- Поле инстанса `bindWan` (NDMS ID подключения, например `UsbLte0`) привязывает клиент (`turnbroker` + флаг ядра `-bind-iface`, патчи `07-bind-iface.patch` / `08-bind-iface.patch`) к базовому WAN через `WANBindManager` (`SO_BINDTODEVICE` + `ip rule oif`).
+- Опциональный тумблер `healthCheck` включает встроенный сквозной Watchdog (`internal/instances/watchdog.go`): TCP-пробы `:443` через `SO_BINDTODEVICE=<opkgtunN>` (`60s` в норме / `15s` при сбое, порог 4 сбоя → перезапуск с переводом `OpkgTunN` в `down`, circuit breaker с паузой 15 мин после серии неудач).
+- Поле `activationMode` (`"always"` по умолчанию | `"auto"`, требует `bindWan`) включает режим «Авто (при ограничениях)» (`internal/instances/autofailover.go`): клиент находится в состоянии `standby` (`OpkgTunN` в `down`), пока прямой доступ через `bindWan` работает (или активен более приоритетный WAN), автоматически запускается после 3 подряд сбоев прямой пробы и останавливается после 5 минут стабильного восстановления, не трогая туннели, запущенные пользователем вручную.
 - Для обоих серверов `accessMode` задаёт доступ (`full` или `internet`), `routingPolicy` — политику выхода, `dnsMode`, `dns` и `dnsIntercept` — [обработку DNS](network-and-ndms.md).
 
 ## Сохранение состояния сервера

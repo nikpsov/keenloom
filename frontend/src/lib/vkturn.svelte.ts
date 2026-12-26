@@ -1,4 +1,4 @@
-import { api, APIError, type AccountMeta, type InstanceView, type PolicyInfo } from './api';
+import { api, APIError, type AccountMeta, type InstanceView, type PolicyInfo, type WANInfo } from './api';
 import { app } from './app.svelte';
 import { createVisibleRefresh } from './utils/async';
 
@@ -6,6 +6,7 @@ function createVKTurnStore() {
 	let instances = $state<InstanceView[]>([]);
 	let accounts = $state<AccountMeta[]>([]);
 	let policies = $state<PolicyInfo[]>([]);
+	let wans = $state<WANInfo[]>([]);
 	let loaded = $state(false);
 	let loading = $state(false);
 
@@ -71,6 +72,7 @@ function createVKTurnStore() {
 				instances = all;
 				accounts = accs;
 				policies = pols.policies ?? [];
+				wans = (pols.wans ?? []).filter((w) => w.type !== 'OpkgTun' && !w.id.startsWith('OpkgTun'));
 				loaded = true;
 			} catch (e) {
 				app.notifyError(e instanceof APIError ? e.message : 'Ошибка загрузки данных VK TURN');
@@ -118,6 +120,7 @@ function createVKTurnStore() {
 		instances = [];
 		accounts = [];
 		policies = [];
+		wans = [];
 		loaded = false;
 		loading = false;
 	}
@@ -139,6 +142,9 @@ function createVKTurnStore() {
 		},
 		get policies() {
 			return policies;
+		},
+		get wans() {
+			return wans;
 		},
 		get loaded() {
 			return loaded;

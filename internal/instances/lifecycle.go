@@ -19,6 +19,7 @@ import (
 	"github.com/nikpsov/keenloom/internal/ndms"
 	"github.com/nikpsov/keenloom/internal/netctrl"
 	"github.com/nikpsov/keenloom/internal/runtime"
+	"github.com/nikpsov/keenloom/internal/turnbroker"
 )
 
 // ifaceDescription возвращает описание OpkgTun-интерфейса инстанса (kl-tc — клиент, kl-ts — сервер).
@@ -57,7 +58,21 @@ func (m *Manager) ensureOwnedIface(ctx context.Context, inst *engines.Instance, 
 }
 
 func (m *Manager) Start(ctx context.Context, id string) error {
-	return m.startWithBackoff(ctx, id, nil)
+	return m.startInternal(ctx, id, nil, false)
+}
+
+func (m *Manager) startInternal(ctx context.Context, id string, existingBackoff *runtime.Backoff, autoManaged bool) error {
+	m.mu.Lock()
+	if m.autoStates != nil {
+		if as := m.autoStates[id]; as != nil {
+			as.managed = autoManaged
+			if !autoManaged {
+				as.reason = "Запущен вручную"
+			}
+		}
+	}
+	m.mu.Unlock()
+	return m.startWithBackoff(ctx, id, existingBackoff)
 }
 
 func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBackoff *runtime.Backoff) error {
@@ -95,12 +110,48 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 	m.stopUnlocked(ctx, id)
 
 	ringLog := m.getRingLog(id)
+	var bindOpts turnbroker.BindOptions
+	if inst.Role == engines.RoleClient && strings.TrimSpace(inst.BindWAN) != "" {
+		if m.opkgTun == nil {
+			err := errors.New("привязка к подключению недоступна без NDMS")
+			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: err.Error()})
+			return err
+		}
+		wan, found, werr := m.opkgTun.GetWAN(ctx, inst.BindWAN)
+		if werr != nil {
+			err := fmt.Errorf("чтение подключения %s: %w", inst.BindWAN, werr)
+			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: err.Error()})
+			return err
+		}
+		if !found {
+			err := fmt.Errorf("подключение %s не найдено в Keenetic", inst.BindWAN)
+			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: err.Error()})
+			return err
+		}
+		if m.wanBind != nil {
+			sysName, berr := m.wanBind.Acquire(ctx, inst.ID, wan)
+			if berr != nil {
+				m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: berr.Error()})
+				return berr
+			}
+			bindOpts = turnbroker.BindOptions{
+				Interface:  sysName,
+				DNSServers: wan.DNS,
+			}
+		} else if wan.SystemName != "" {
+			bindOpts = turnbroker.BindOptions{
+				Interface:  wan.SystemName,
+				DNSServers: wan.DNS,
+			}
+		}
+	}
+
 	fetchTurn := func(tctx context.Context, accountID string, bypass bool) (string, string, []string, error) {
 		if accountID == engines.VKTeamsAccountSentinel {
-			lease, err := m.broker.AcquireVKTeams(tctx, bypass)
+			lease, err := m.broker.AcquireVKTeamsBound(tctx, bypass, bindOpts)
 			return lease.Username, lease.Password, lease.URLs, err
 		}
-		lease, err := m.broker.AcquireForAccount(tctx, accountID, bypass)
+		lease, err := m.broker.AcquireForAccountBound(tctx, accountID, bypass, bindOpts)
 		return lease.Username, lease.Password, lease.URLs, err
 	}
 
@@ -143,7 +194,11 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 				fdSrv = srv
 			}
 		}
-		spec, buildErr = adapter.BuildClientSpec(ctx, &inst, sockPath, m.paths.RunDir, m.cores.BinaryPath, fetchTurn)
+		specCtx := ctx
+		if bindOpts.Interface != "" {
+			specCtx = engines.WithBindIface(ctx, bindOpts.Interface)
+		}
+		spec, buildErr = adapter.BuildClientSpec(specCtx, &inst, sockPath, m.paths.RunDir, m.cores.BinaryPath, fetchTurn)
 	} else {
 		stateDir := filepath.Join(m.stateDir, inst.ID)
 		var accs []engines.AccountWithSecret
@@ -211,6 +266,9 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 	if buildErr != nil {
 		if fdSrv != nil {
 			fdSrv.Close()
+		}
+		if m.wanBind != nil {
+			m.wanBind.Release(ctx, id)
 		}
 		m.setStatus(id, engines.RuntimeStatus{ID: id, State: "error", LastError: buildErr.Error()})
 		return buildErr
@@ -291,6 +349,11 @@ func (m *Manager) startWithBackoff(ctx context.Context, id string, existingBacko
 
 		if m.exits != nil {
 			m.exits.Remove(id)
+		}
+		if !willRestart && m.wanBind != nil {
+			relCtx, cancelRel := context.WithTimeout(context.Background(), 5*time.Second)
+			m.wanBind.Release(relCtx, id)
+			cancelRel()
 		}
 		// При обрыве/падении клиентского туннеля переводим OpkgTun в down,
 		// чтобы интерфейс с ip global не удерживал статус «в сети» и не мешал модему/WAN восстановиться.
@@ -424,6 +487,13 @@ func (m *Manager) stopUnlocked(ctx context.Context, id string) {
 		delete(m.running, id)
 		close(entry.stopCh)
 	}
+	if m.autoStates != nil {
+		if as := m.autoStates[id]; as != nil {
+			as.managed = false
+			as.okSince = time.Time{}
+			as.otherGWSince = time.Time{}
+		}
+	}
 	m.mu.Unlock()
 
 	if ok {
@@ -440,6 +510,9 @@ func (m *Manager) stopUnlocked(ctx context.Context, id string) {
 	}
 	if m.exits != nil {
 		m.exits.Remove(id)
+	}
+	if m.wanBind != nil {
+		m.wanBind.Release(ctx, id)
 	}
 	// Переводим OpkgTun остановленного туннеля в down, чтобы не удерживал статус «в сети»
 	// и не оставлял активный серверный интерфейс при остановленном процессе.
@@ -470,6 +543,7 @@ func (m *Manager) SetDownIdleClientInterfaces(ctx context.Context) {
 }
 
 func (m *Manager) Shutdown(ctx context.Context) {
+	m.stopAutoFailoverLoop()
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.running))
 	for id := range m.running {
@@ -546,11 +620,16 @@ func (m *Manager) applyClientConfig(ctx context.Context, inst engines.Instance, 
 		}
 	}
 	m.setStatus(id, engines.RuntimeStatus{ID: id, State: "up", IP: ip + "/32", MTU: mtu})
+	var curEntry *runningEntry
 	m.mu.Lock()
 	if cur, ok := m.running[id]; ok {
 		cur.markConnectDone()
+		curEntry = cur
 	}
 	m.mu.Unlock()
+	if inst.HealthCheck && curEntry != nil && inst.KernelIface != "" {
+		m.startClientWatchdog(id, curEntry, inst.KernelIface)
+	}
 	if m.exits != nil {
 		m.exits.Upsert(exitreg.ExitDescriptor{
 			InstanceID:  inst.ID,

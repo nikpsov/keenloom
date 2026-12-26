@@ -59,6 +59,7 @@ func init() {
 
 type MAXClient struct {
 	HTTPClient *http.Client
+	NetDialer  *net.Dialer
 	WebURL     string
 	AppAddr    string
 	CallsURL   string
@@ -108,7 +109,10 @@ func (c *MAXClient) FetchCallToken(ctx context.Context, secret accounts.AccountS
 		ws.SetReadLimit(maxLZ4MaxBuf)
 		conn = websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	case "app":
-		dialer := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12}}
+		dialer := tls.Dialer{
+			NetDialer: c.NetDialer,
+			Config:    &tls.Config{MinVersion: tls.VersionTLS12},
+		}
 		rawConn, err := dialer.DialContext(ctx, "tcp", c.AppAddr)
 		if err != nil {
 			return "", fmt.Errorf("MAX tls: %w", err)

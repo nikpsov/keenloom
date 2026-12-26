@@ -101,6 +101,7 @@ func main() {
 	}
 
 	opkgMgr := ndms.NewOpkgTunManager(rci, netctrl.IsTUNHeld)
+	wanBindMgr := netctrl.NewWANBindManager(netctrl.WANBindDeps{})
 
 	hooksInstalled := false
 	spoolPath := filepath.Join(paths.HooksDir(), "ndm-hooks")
@@ -111,6 +112,13 @@ func main() {
 				spool := ndms.NewSpoolReader(spoolPath)
 				go spool.Watch(rootCtx, func(ev ndms.Event) {
 					log.Printf("[ndm-hook] type=%s id=%s layer=%s level=%s", ev.Type, ev.ID, ev.Layer, ev.Level)
+					if ev.ID != "" && (ev.Type == "ifipchanged" || ev.Type == "iflayerchanged") {
+						go func(ndmsID string) {
+							rctx, cancel := context.WithTimeout(rootCtx, 8*time.Second)
+							defer cancel()
+							wanBindMgr.RefreshByNDMSID(rctx, ndmsID, opkgMgr.GetWAN)
+						}(ev.ID)
+					}
 				})
 			}
 		}
@@ -147,6 +155,7 @@ func main() {
 		OpkgTun:      opkgMgr,
 		Exits:        exits,
 		Firewall:     fwMgr,
+		WANBind:      wanBindMgr,
 		Cores:        coreMgr,
 		PublishEvent: sseHub.Publish,
 	})
@@ -168,6 +177,7 @@ func main() {
 		BeforeRestore: func(ctx context.Context) {
 			kdnsMgr.Shutdown(ctx)
 			compMgr.Shutdown(ctx)
+			wanBindMgr.Shutdown(ctx)
 		},
 	})
 
@@ -233,6 +243,7 @@ func main() {
 	defer cancel()
 	kdnsMgr.Shutdown(ctx)
 	compMgr.Shutdown(ctx)
+	wanBindMgr.Shutdown(ctx)
 	apiSrv.Close()
 	if err := httpSrv.Shutdown(ctx); err != nil {
 		log.Printf("[keenloom] shutdown warning: %v", err)
@@ -271,6 +282,7 @@ func runCleanup(paths config.Paths) {
 	}
 
 	keendnscloud.Cleanup(ctx)
+	netctrl.CleanupWANBinds(ctx)
 	netctrl.FlushAllKeenloomRules()
 	_ = ndms.RevokeRCIToken(ctx, paths.RCITokenFile())
 	ndms.RemoveHooks()

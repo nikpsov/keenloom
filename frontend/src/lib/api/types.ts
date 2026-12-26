@@ -373,6 +373,19 @@ export interface ServerUser {
 
 export type AuthMode = 'server_binding' | 'local_account' | 'vk_teams';
 
+export type ActivationMode = 'always' | 'auto';
+
+export interface WANInfo {
+	id: string;
+	description?: string;
+	systemName: string;
+	address?: string;
+	gateway?: string;
+	connected?: boolean;
+	defaultGw?: boolean;
+	type?: string;
+}
+
 export interface InstanceView {
 	id: string;
 	name: string;
@@ -383,6 +396,9 @@ export interface InstanceView {
 	ndmsIface?: string;
 	kernelIface?: string;
 	exposeInNdms?: boolean;
+	bindWan?: string;
+	healthCheck?: boolean;
+	activationMode?: ActivationMode;
 	policies?: string[];
 	authMode: AuthMode;
 	accountIds?: string[];
@@ -397,6 +413,9 @@ export interface InstanceView {
 		mtu?: number;
 		lastError?: string;
 		uptimeSec?: number;
+		health?: string;
+		lastProbeAt?: number;
+		autoReason?: string;
 	};
 }
 

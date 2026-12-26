@@ -22,7 +22,26 @@ const (
 
 	AccessModeFull     = "full"
 	AccessModeInternet = "internet"
+
+	ActivationAlways = "always"
+	ActivationAuto   = "auto"
 )
+
+type bindIfaceCtxKey struct{}
+
+// WithBindIface передаёт Linux-имя WAN-интерфейса для -bind-iface в BuildClientSpec.
+func WithBindIface(ctx context.Context, iface string) context.Context {
+	return context.WithValue(ctx, bindIfaceCtxKey{}, iface)
+}
+
+// BindIfaceFromContext извлекает Linux-имя WAN-интерфейса, установленное через WithBindIface.
+func BindIfaceFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(bindIfaceCtxKey{}).(string)
+	return v
+}
 
 type Instance struct {
 	ID           string          `json:"id"`
@@ -33,8 +52,11 @@ type Instance struct {
 	IfaceMode    string          `json:"ifaceMode"` // "rawtun"
 	NDMSIface    string          `json:"ndmsIface,omitempty"`
 	KernelIface  string          `json:"kernelIface,omitempty"`
-	ExposeInNDMS *bool           `json:"exposeInNdms,omitempty"`
-	Policies     []string        `json:"policies,omitempty"`
+	ExposeInNDMS   *bool           `json:"exposeInNdms,omitempty"`
+	BindWAN        string          `json:"bindWan,omitempty"`        // NDMS ID базового WAN/модема (например UsbLte0)
+	HealthCheck    bool            `json:"healthCheck,omitempty"`    // опциональный сквозной watchdog туннеля
+	ActivationMode string          `json:"activationMode,omitempty"` // "always" (default) | "auto" (при ограничениях)
+	Policies       []string        `json:"policies,omitempty"`
 	AuthMode     string          `json:"authMode"` // "server_binding" | "local_account"
 	AccountIDs   []string        `json:"accountIds,omitempty"`
 	Provider     string          `json:"provider,omitempty"` // "vk" | "max"
@@ -49,6 +71,14 @@ func (i Instance) IsExposedInNDMS() bool {
 		return true
 	}
 	return *i.ExposeInNDMS
+}
+
+// EffectiveActivationMode возвращает нормализованный режим активации клиента ("always" | "auto").
+func (i Instance) EffectiveActivationMode() string {
+	if i.Role == RoleClient && i.ActivationMode == ActivationAuto {
+		return ActivationAuto
+	}
+	return ActivationAlways
 }
 
 type ServerUser struct {
@@ -75,13 +105,16 @@ type DecodedLink struct {
 }
 
 type RuntimeStatus struct {
-	ID        string `json:"id"`
-	State     string `json:"state"` // "up" | "connecting" | "degraded" | "stopped" | "error"
-	PID       int    `json:"pid,omitempty"`
-	IP        string `json:"ip,omitempty"`
-	MTU       int    `json:"mtu,omitempty"`
-	LastError string `json:"lastError,omitempty"`
-	UptimeSec int64  `json:"uptimeSec,omitempty"`
+	ID          string `json:"id"`
+	State       string `json:"state"` // "up" | "connecting" | "degraded" | "standby" | "stopped" | "error"
+	PID         int    `json:"pid,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	MTU         int    `json:"mtu,omitempty"`
+	LastError   string `json:"lastError,omitempty"`
+	UptimeSec   int64  `json:"uptimeSec,omitempty"`
+	Health      string `json:"health,omitempty"`      // "ok" | "degraded" | "paused"
+	LastProbeAt int64  `json:"lastProbeAt,omitempty"` // unix timestamp последней сквозной пробы
+	AutoReason  string `json:"autoReason,omitempty"`  // пояснение состояния режима «Авто (при ограничениях)»
 }
 
 type AccountWithSecret struct {

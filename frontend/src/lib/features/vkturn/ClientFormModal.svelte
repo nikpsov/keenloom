@@ -4,10 +4,12 @@
 	import {
 		api,
 		type AccountMeta,
+		type ActivationMode,
 		type AuthMode,
 		type DecodedLink,
 		type InstanceView,
-		type PolicyInfo
+		type PolicyInfo,
+		type WANInfo
 	} from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import InfoTip from '$lib/components/InfoTip.svelte';
@@ -34,6 +36,7 @@
 		existingClients = [],
 		accounts = [],
 		policies = [],
+		wans = [],
 		onSaved
 	}: {
 		open: boolean;
@@ -42,6 +45,7 @@
 		existingClients: InstanceView[];
 		accounts: AccountMeta[];
 		policies: PolicyInfo[];
+		wans?: WANInfo[];
 		onSaved: () => Promise<void> | void;
 	} = $props();
 
@@ -87,6 +91,9 @@
 	let accId = $state('');
 	let exposeInNdms = $state(true);
 	let selectedPolicies = $state<string[]>([]);
+	let bindWan = $state('');
+	let activationMode = $state<ActivationMode>('always');
+	let healthCheck = $state(false);
 
 	let saving = $state(false);
 	let testingTeams = $state(false);
@@ -138,6 +145,9 @@
 			accId = target.accountIds?.[0] ?? accounts[0]?.id ?? '';
 			exposeInNdms = target.exposeInNdms !== false;
 			selectedPolicies = [...(target.policies ?? [])];
+			bindWan = target.bindWan ?? '';
+			activationMode = target.activationMode === 'auto' ? 'auto' : 'always';
+			healthCheck = Boolean(target.healthCheck);
 		} else {
 			step = 1;
 			engine = 'qwdtt';
@@ -162,6 +172,9 @@
 			accId = accounts[0]?.id ?? '';
 			exposeInNdms = true;
 			selectedPolicies = [];
+			bindWan = '';
+			activationMode = 'always';
+			healthCheck = false;
 		}
 	}
 
@@ -347,10 +360,17 @@
 				}
 			}
 
+			const effectiveBindWan = bindWan.trim();
+			const effectiveActivation: ActivationMode =
+				effectiveBindWan && activationMode === 'auto' ? 'auto' : 'always';
+
 			if (client) {
 				await api.updateInstance(client.id, {
 					name: name.trim(),
 					exposeInNdms,
+					bindWan: effectiveBindWan,
+					activationMode: effectiveActivation,
+					healthCheck,
 					policies: exposeInNdms ? selectedPolicies : [],
 					authMode,
 					accountIds: authMode === 'local_account' && accId ? [accId] : [],
@@ -366,6 +386,9 @@
 					enabled: coreReady,
 					ifaceMode: 'rawtun',
 					exposeInNdms,
+					bindWan: effectiveBindWan,
+					activationMode: effectiveActivation,
+					healthCheck,
 					policies: exposeInNdms ? selectedPolicies : [],
 					authMode,
 					accountIds: authMode === 'local_account' && accId ? [accId] : [],
@@ -547,6 +570,65 @@
 									{/each}
 								</div>
 							{/if}
+						</FormSection>
+
+						<FormSection title="Резервирование и контроль">
+							<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+								<FormField
+									for="cliBindWan"
+									label="Выход через подключение"
+									hint="Привязывает сам туннель к выбранному подключению (например, модему). Защищает от зацикливания, когда туннель стоит выше модема в приоритетах Keenetic."
+								>
+									<select
+										id="cliBindWan"
+										class="kl-select"
+										bind:value={bindWan}
+										onchange={() => {
+											if (!bindWan) activationMode = 'always';
+										}}
+									>
+										<option value="">Авто (системный маршрут)</option>
+										{#each wans as w (w.id)}
+											<option value={w.id}>
+												{w.description ? `${w.description} (${w.id})` : w.id}{w.connected === false ? ' — не в сети' : ''}
+											</option>
+										{/each}
+										{#if bindWan && !wans.some((w) => w.id === bindWan)}
+											<option value={bindWan}>{bindWan} (сохранено)</option>
+										{/if}
+									</select>
+								</FormField>
+
+								<FormField
+									for="cliActivationMode"
+									label="Режим работы"
+									hint="«Всегда включён» — туннель работает постоянно. «Авто (при ограничениях)» — включается сам, когда на выбранном подключении пропадает прямой доступ, и выключается после восстановления."
+								>
+									<select
+										id="cliActivationMode"
+										class="kl-select"
+										bind:value={activationMode}
+										disabled={!bindWan}
+									>
+										<option value="always">Всегда включён</option>
+										<option value="auto">Авто (при ограничениях)</option>
+									</select>
+								</FormField>
+							</div>
+
+							{#if bindWan && activationMode === 'auto'}
+								<div class="text-[12px] px-3 py-2 rounded-md bg-accent-soft text-text">
+									Поставьте интерфейс этого туннеля <strong>выше модема</strong> (и ниже проводного WAN, если он есть) в «Приоритетах подключений» Keenetic. Штатный Ping Check на модеме включать не нужно.
+								</div>
+							{/if}
+
+							<label class="flex items-center justify-between gap-3 cursor-pointer text-[13px] pt-1">
+								<span class="flex items-center gap-1.5">
+									<span>Проверять связь через туннель (Watchdog)</span>
+									<InfoTip text="Раз в минуту проверяет реальное прохождение трафика через туннель и автоматически перезапускает его при зависании." />
+								</span>
+								<input type="checkbox" switch bind:checked={healthCheck} />
+							</label>
 						</FormSection>
 					</div>
 				{:else if tab === 'server'}

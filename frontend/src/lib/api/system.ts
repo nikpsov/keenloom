@@ -16,7 +16,8 @@ import type {
 	SystemResources,
 	UpdateBranchesResponse,
 	UpdateInfo,
-	UpdateRouteStatus
+	UpdateRouteStatus,
+	WANInfo
 } from './types';
 
 export interface ResourceRecording {
@@ -51,7 +52,7 @@ export const systemApi = {
 	systemLogs: (tail = 200) => request<{ lines: string[] }>(`/api/system/logs?tail=${tail}`),
 	detectExternalHost: () => request<ExternalHostInfo>('/api/system/external-host'),
 	dnsInfo: () => request<RouterDNSInfo>('/api/system/dns-info'),
-	listPolicies: () => request<{ policies: PolicyInfo[]; wans: { id: string; systemName: string }[] }>('/api/ndms/policies'),
+	listPolicies: () => request<{ policies: PolicyInfo[]; wans: WANInfo[] }>('/api/ndms/policies'),
 	restartService: () =>
 		request<{ restarting: boolean; message: string }>('/api/system/restart', { method: 'POST' }),
 

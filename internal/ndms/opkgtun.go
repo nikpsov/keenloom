@@ -16,12 +16,15 @@ type PolicyInfo struct {
 }
 
 type WANInfo struct {
-	ID         string `json:"id"`
-	SystemName string `json:"systemName"`
-	Address    string `json:"address"`
-	Connected  bool   `json:"connected"`
-	DefaultGW  bool   `json:"defaultGw,omitempty"`
-	Type       string `json:"type,omitempty"`
+	ID          string   `json:"id"`
+	Description string   `json:"description,omitempty"`
+	SystemName  string   `json:"systemName"`
+	Address     string   `json:"address"`
+	Gateway     string   `json:"gateway,omitempty"`
+	DNS         []string `json:"dns,omitempty"`
+	Connected   bool     `json:"connected"`
+	DefaultGW   bool     `json:"defaultGw,omitempty"`
+	Type        string   `json:"type,omitempty"`
 }
 
 type IfaceSubnet struct {

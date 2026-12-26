@@ -16,6 +16,7 @@
 	const clients = $derived(vkTurn.clients);
 	const accounts = $derived(vkTurn.accounts);
 	const policies = $derived(vkTurn.policies);
+	const wans = $derived(vkTurn.wans);
 	const loading = $derived(!vkTurn.loaded && vkTurn.loading);
 
 	const policyMap = $derived(new Map(policies.map((p) => [p.id, p.description?.trim() || p.id])));
@@ -56,7 +57,14 @@
 		const endpoint = hostStr ? (portVal > 0 ? `${hostStr}:${portVal}` : hostStr) : '—';
 
 		const isUp = c.runtime.state === 'up';
-		const tunStateText = !c.enabled ? 'Выключен' : c.runtime.ip ? c.runtime.ip : 'Подключение…';
+		const isStandby = c.runtime.state === 'standby';
+		const tunStateText = !c.enabled
+			? 'Выключен'
+			: isStandby
+				? 'Ожидание (резерв)'
+				: c.runtime.ip
+					? c.runtime.ip
+					: 'Подключение…';
 		const authName =
 			c.authMode === 'server_binding'
 				? 'Server-Binding'
@@ -66,7 +74,7 @@
 						? `TURN Broker · ${c.accountIds.join(', ')}`
 						: 'TURN Broker';
 
-		return { coreReady, tuningStr, protoSub, endpoint, isUp, tunStateText, authName };
+		return { coreReady, tuningStr, protoSub, endpoint, isUp, isStandby, tunStateText, authName };
 	}
 
 	async function load() {
@@ -221,7 +229,10 @@
 						{#if m.isUp && c.runtime.ip}
 							<CopyButton value={c.runtime.ip} />
 						{:else}
-							<span class="text-faint">{m.tunStateText}</span>
+							<span class="text-faint" title={c.runtime.autoReason ?? ''}>{m.tunStateText}</span>
+						{/if}
+						{#if c.runtime.autoReason && (m.isStandby || c.activationMode === 'auto')}
+							<div class="text-[11px] text-faint truncate" title={c.runtime.autoReason}>{c.runtime.autoReason}</div>
 						{/if}
 					</div>
 
@@ -229,6 +240,11 @@
 					<div class="text-[12px] space-y-0.5 pl-4 md:pl-0">
 						<div class="text-text">{m.authName}</div>
 						<div class="tabular text-faint">{m.tuningStr}</div>
+						{#if c.bindWan}
+							<div class="text-[11px] text-faint">
+								{c.activationMode === 'auto' ? 'Авто при ограничениях' : 'Через'} · {c.bindWan}
+							</div>
+						{/if}
 					</div>
 
 					<!-- Для устройств (Keenetic) -->
@@ -323,6 +339,7 @@
 	existingClients={clients}
 	{accounts}
 	{policies}
+	{wans}
 	onSaved={load}
 />
 

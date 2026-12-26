@@ -162,20 +162,62 @@ func (m *OpkgTunManager) ListWANs(ctx context.Context) ([]WANInfo, error) {
 		if !global && !defaultGW {
 			continue
 		}
-		addr, _ := item["address"].(string)
-		conn, _ := item["connected"].(string)
-		sysName, _ := item["interface-name"].(string)
-		typ, _ := item["type"].(string)
-		out = append(out, WANInfo{
-			ID:         id,
-			SystemName: sysName,
-			Address:    addr,
-			Connected:  conn == "yes",
-			DefaultGW:  defaultGW,
-			Type:       typ,
-		})
+		out = append(out, parseWANInfo(id, item))
 	}
 	return out, nil
+}
+
+// GetWAN возвращает актуальные параметры конкретного WAN-интерфейса из /show/interface/.
+func (m *OpkgTunManager) GetWAN(ctx context.Context, id string) (WANInfo, bool, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return WANInfo{}, false, nil
+	}
+	ifaces, err := m.ListInterfaces(ctx)
+	if err != nil {
+		return WANInfo{}, false, err
+	}
+	item, ok := ifaces[id]
+	if !ok {
+		return WANInfo{}, false, nil
+	}
+	return parseWANInfo(id, item), true, nil
+}
+
+func parseWANInfo(id string, item map[string]any) WANInfo {
+	addr, _ := item["address"].(string)
+	gw, _ := item["gateway"].(string)
+	desc, _ := item["description"].(string)
+	conn, _ := item["connected"].(string)
+	sysName, _ := item["interface-name"].(string)
+	typ, _ := item["type"].(string)
+	defaultGW, _ := item["defaultgw"].(bool)
+	var dns []string
+	switch raw := item["dns"].(type) {
+	case string:
+		if ip := net.ParseIP(strings.TrimSpace(raw)); ip != nil && ip.To4() != nil {
+			dns = append(dns, ip.String())
+		}
+	case []any:
+		for _, v := range raw {
+			if s, ok := v.(string); ok {
+				if ip := net.ParseIP(strings.TrimSpace(s)); ip != nil && ip.To4() != nil {
+					dns = append(dns, ip.String())
+				}
+			}
+		}
+	}
+	return WANInfo{
+		ID:          id,
+		Description: strings.TrimSpace(desc),
+		SystemName:  strings.TrimSpace(sysName),
+		Address:     strings.TrimSpace(addr),
+		Gateway:     strings.TrimSpace(gw),
+		DNS:         dns,
+		Connected:   conn == "yes",
+		DefaultGW:   defaultGW,
+		Type:        strings.TrimSpace(typ),
+	}
 }
 
 // ListInterfaceSubnets возвращает IPv4 CIDR всех интерфейсов роутера из /show/interface/.

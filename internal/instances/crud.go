@@ -67,7 +67,7 @@ func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.In
 	if err != nil {
 		return engines.Instance{}, err
 	}
-	if saved.Enabled {
+	if saved.Enabled && saved.EffectiveActivationMode() == engines.ActivationAlways {
 		if serr := m.Start(ctx, saved.ID); serr != nil {
 			saved.Enabled = false
 			_, _ = m.store.Save(saved)
@@ -77,13 +77,16 @@ func (m *Manager) Create(ctx context.Context, inst engines.Instance) (engines.In
 }
 
 type InstancePatch struct {
-	Name         *string         `json:"name,omitempty"`
-	ExposeInNDMS *bool           `json:"exposeInNdms,omitempty"`
-	Policies     *[]string       `json:"policies,omitempty"`
-	AccountIDs   *[]string       `json:"accountIds,omitempty"`
-	Provider     *string         `json:"provider,omitempty"`
-	AuthMode     *string         `json:"authMode,omitempty"`
-	Config       json.RawMessage `json:"config,omitempty"`
+	Name           *string         `json:"name,omitempty"`
+	ExposeInNDMS   *bool           `json:"exposeInNdms,omitempty"`
+	BindWAN        *string         `json:"bindWan,omitempty"`
+	HealthCheck    *bool           `json:"healthCheck,omitempty"`
+	ActivationMode *string         `json:"activationMode,omitempty"`
+	Policies       *[]string       `json:"policies,omitempty"`
+	AccountIDs     *[]string       `json:"accountIds,omitempty"`
+	Provider       *string         `json:"provider,omitempty"`
+	AuthMode       *string         `json:"authMode,omitempty"`
+	Config         json.RawMessage `json:"config,omitempty"`
 }
 
 func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (engines.Instance, error) {
@@ -99,6 +102,15 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 	}
 	if patch.ExposeInNDMS != nil {
 		inst.ExposeInNDMS = patch.ExposeInNDMS
+	}
+	if patch.BindWAN != nil {
+		inst.BindWAN = strings.TrimSpace(*patch.BindWAN)
+	}
+	if patch.HealthCheck != nil {
+		inst.HealthCheck = *patch.HealthCheck
+	}
+	if patch.ActivationMode != nil {
+		inst.ActivationMode = strings.TrimSpace(*patch.ActivationMode)
 	}
 	if patch.Policies != nil {
 		inst.Policies = *patch.Policies
@@ -172,7 +184,11 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 	}
 
 	if saved.Enabled {
-		_ = m.Start(ctx, saved.ID)
+		if saved.EffectiveActivationMode() == engines.ActivationAuto {
+			m.Stop(ctx, saved.ID)
+		} else {
+			_ = m.Start(ctx, saved.ID)
+		}
 	}
 	return saved, nil
 }
