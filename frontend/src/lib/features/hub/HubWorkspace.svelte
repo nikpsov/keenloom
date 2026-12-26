@@ -96,7 +96,7 @@
 		try {
 			const res = await api.hubPortal();
 			if (!res || !res.hubName) {
-				throw new Error('Сервер вернул пустой ответ портала. Обновите страницу.');
+				throw new Error('Сервер вернул пустой ответ страницы быстрого доступа. Обновите страницу.');
 			}
 			portalData = res;
 		} catch (err) {
@@ -956,7 +956,10 @@
 			{#if hasTraffic}<div><dt>Трафик</dt><dd class="tabular">↓ {formatBytes(n.rxBytes)} · ↑ {formatBytes(n.txBytes)}</dd></div>{/if}
 			{#if !portal && !isSpokeRole && (isHub || (isDeviceNode(n) && n.clientScope !== 'internet_only' && n.portalAccess !== false)) && portalIP}
 				<div>
-					<dt>Портал</dt>
+					<dt class="inline-flex items-center gap-1">
+						<span>Быстрый доступ</span>
+						<InfoTip text="Веб-страница для подключённых устройств: ваши ссылки (камеры, NAS, роутеры) и статус сети без ввода пароля. Открывается при включённом WireGuard." />
+					</dt>
 					<dd class="flex flex-wrap items-center justify-end gap-1.5">
 						{#if portalHost}<CopyButton value={`http://${portalHost}`} />{/if}
 						<CopyButton value={`http://${portalIP}`} muted={Boolean(portalHost)} />
@@ -1560,7 +1563,7 @@
 									</span>
 									{#if portalIP}
 										<span class="kl-summary-chip">
-											<span>Портал</span>
+											<span>Быстрый доступ</span>
 											{#if portalHost}
 												<CopyButton value={`http://${portalHost}`} class="font-semibold" />
 												<span class="text-muted">·</span>
@@ -1925,7 +1928,7 @@
 				<div class="kl-portal-brand">
 					<span class="kl-card-icon up"><Icon name="hub" size={18} /></span>
 					<div class="min-w-0">
-						<h1 class="kl-portal-title">{portalData?.hubName || 'Портал Хаба'}</h1>
+						<h1 class="kl-portal-title">{portalData?.hubName || 'Быстрый доступ'}</h1>
 						{#if portalData?.viewerName}
 							<div class="sub">{portalData.viewerName}</div>
 						{/if}
@@ -1936,7 +1939,7 @@
 						type="button"
 						class="kl-icon-btn"
 						title="Обновить"
-						aria-label="Обновить данные портала"
+						aria-label="Обновить данные страницы быстрого доступа"
 						disabled={portalRefreshing}
 						onclick={() => void loadPortal(true)}
 					>
@@ -1965,7 +1968,7 @@
 		<main class="kl-portal-main">
 			{#if portalError}
 				<div class="kl-card p-6 flex flex-col gap-3">
-					<div class="text-[15px] font-semibold">Портал недоступен</div>
+					<div class="text-[15px] font-semibold">Страница быстрого доступа недоступна</div>
 					<p class="kl-hint m-0">{portalError}</p>
 					<p class="kl-hint m-0 text-[13px]">
 						Убедитесь, что на устройстве включён туннель WireGuard / AmneziaWG к Хабу, или войдите в панель Keenloom.

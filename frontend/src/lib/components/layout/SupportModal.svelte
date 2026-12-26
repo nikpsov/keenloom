@@ -3,22 +3,17 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 
 	/**
-	 * Модальное окно поддержки проекта («Улучшить проект») со ссылками на донат и реферальные сервисы.
 	 * Модальное окно поддержки проекта («Поддержать проект») со ссылками на донат, GitHub и реферальные сервисы.
 	 */
 	let { open = $bindable(false) }: { open: boolean } = $props();
 </script>
 
-<Modal bind:open title="🚀 Улучшить проект" subtitle="Поддержка разработки keenloom" width="560px">
 <Modal bind:open title="🚀 Поддержать проект" subtitle="Поддержка разработки keenloom" width="560px">
 	<div class="kl-dialog-body">
 		<div class="rounded-[var(--radius-md)] border border-accent-border bg-accent-soft px-4 py-3 text-[13.5px] leading-relaxed text-text">
 			<p class="m-0">
-				<strong>keenloom</strong> развивается как открытый проект. Ваша поддержка идёт на оплату
-				подписок для ИИ, который помогает писать этот код, и мне на кофе — чтобы хватало сил не
-				только тестировать всё это по ночам, но и воплощать новые идеи в жизнь ☕
 				<strong>keenloom</strong> — открытый проект. Поддержка помогает оплачивать инструменты
-				разработки, тестировать обновления и развивать новые функции ☕
+				разработки, тестировать обновления и развивать новые функции.
 			</p>
 		</div>
 

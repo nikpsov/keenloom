@@ -3,7 +3,7 @@
 </script>
 
 <svelte:head>
-	<title>Портал Хаба Keenloom</title>
+	<title>Быстрый доступ · Keenloom</title>
 	<link rel="manifest" href="/portal.webmanifest" />
 	<meta name="apple-mobile-web-app-capable" content="yes" />
 	<meta name="apple-mobile-web-app-title" content="Хаб Keenloom" />
