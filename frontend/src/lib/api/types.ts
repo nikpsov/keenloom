@@ -252,6 +252,7 @@ export interface Settings {
 	updateBranch?: string;
 	githubRepo?: string;
 	autoSnapshotOnUpdate?: boolean;
+	updateMode?: UpdateConnectionMode;
 	updateConnection?: string;
 	updateDns?: string;
 	updateFallbackOnly?: boolean;
@@ -261,6 +262,7 @@ export interface Settings {
 	autoSnapshotIncludeBinaries?: boolean;
 }
 
+export type UpdateConnectionMode = 'off' | 'auto' | 'always';
 export type KeenDNSCloudMode = 'off' | 'auto' | 'always';
 
 export interface KeenDNSCloudStatus {

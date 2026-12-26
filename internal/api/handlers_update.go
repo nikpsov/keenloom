@@ -151,7 +151,7 @@ func (h *SystemHandlers) UpdateChangelog(w http.ResponseWriter, r *http.Request)
 }
 
 func updateCacheKey(cfg config.Settings, branch string) string {
-	return strings.Join([]string{cfg.UpdateConnection, cfg.UpdateDNS, cfg.FeedURL, cfg.GitHubRepo, branch}, "\x00")
+	return strings.Join([]string{cfg.EffectiveUpdateMode(), cfg.UpdateConnection, cfg.UpdateDNS, cfg.FeedURL, cfg.GitHubRepo, branch}, "\x00")
 }
 
 func (h *SystemHandlers) ApplyUpdate(w http.ResponseWriter, r *http.Request) {

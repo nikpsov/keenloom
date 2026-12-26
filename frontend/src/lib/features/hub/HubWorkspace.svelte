@@ -892,7 +892,6 @@
 						<strong>
 							{n.name}
 							{#if isHub} <span class="kl-hub-badge">Хаб</span>{/if}
-							{#if !isHub && isDeviceNode(n)} <span class="kl-badge">Устройство</span>{/if}
 						</strong>
 						<div class="kl-ip-copy"><CopyButton value={stripMask(n.tunnelIp)} muted /></div>
 					</div>
@@ -1076,7 +1075,6 @@
 						>
 							<b title={n.name}>{n.name}</b>
 							{#if isHub}<span class="kl-hub-badge">Хаб</span>{/if}
-							{#if !isHub && isDeviceNode(n)}<span class="kl-badge">Устройство</span>{/if}
 							{#if status?.hub?.pendingTransport && !isHub && isManagedNode(n)}
 								<span class="kl-badge {n.transportReady ? 'kl-badge-ok' : 'kl-badge-warn'}">
 									{n.transportReady ? '✓ Готов' : 'Sync'}
@@ -2276,6 +2274,12 @@
 	.kl-hub-record.active .kl-card-icon,
 	.kl-hub-record.active .kl-hub-arrow {
 		background: var(--surface);
+	}
+	.kl-hub-record.active .kl-card-icon.up {
+		background: color-mix(in srgb, var(--ok) 16%, var(--surface));
+	}
+	.kl-hub-record.active .kl-card-icon.down {
+		background: color-mix(in srgb, var(--err) 16%, var(--surface));
 	}
 	.kl-hub-record.active .kl-hub-arrow {
 		color: var(--accent-nav);

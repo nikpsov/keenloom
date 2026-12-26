@@ -39,9 +39,12 @@
 	const selectedBranchMeta = $derived(branches.find((b) => b.name === effectiveBranch) ?? null);
 	const updateConnectionSummary = $derived.by(() => {
 		const conn = app.settings?.updateConnection ?? '';
-		if (!conn) return 'системное';
+		const mode =
+			app.settings?.updateMode ||
+			(conn ? (app.settings?.updateFallbackOnly ? 'auto' : 'always') : 'off');
+		if (mode === 'off' || !conn) return 'напрямую';
 		const label = conn.startsWith('proxy:') ? 'прокси' : conn.slice(conn.indexOf(':') + 1);
-		return app.settings?.updateFallbackOnly ? `${label} (резерв)` : label;
+		return mode === 'auto' ? `${label} (авто)` : label;
 	});
 
 	$effect(() => {

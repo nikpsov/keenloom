@@ -95,12 +95,11 @@ func (tr *UpdateRouteTracker) record(route, detail string, directOK *bool) {
 // Status возвращает текущее состояние маршрута с учётом активных настроек.
 func (tr *UpdateRouteTracker) Status(cfg config.Settings) UpdateRouteStatus {
 	mode := "direct"
-	if cfg.UpdateConnection != "" {
-		if cfg.UpdateFallbackOnly {
-			mode = "auto"
-		} else {
-			mode = "always"
-		}
+	switch cfg.EffectiveUpdateMode() {
+	case "auto":
+		mode = "auto"
+	case "always":
+		mode = "always"
 	}
 	st := UpdateRouteStatus{Mode: mode}
 	if tr == nil {
@@ -145,7 +144,8 @@ func (t UpdateTransport) directFast() http.RoundTripper {
 
 func (t UpdateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	cfg := t.Settings.Get()
-	if cfg.UpdateConnection == "" {
+	mode := cfg.EffectiveUpdateMode()
+	if mode == "off" || cfg.UpdateConnection == "" {
 		resp, err := t.roundTripDirectDefault(req)
 		if err == nil {
 			ok := true
@@ -155,7 +155,7 @@ func (t UpdateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	// Режим «Авто»: сначала пробуем напрямую (если прямой канал недавно не падал).
-	if cfg.UpdateFallbackOnly && (req.Body == nil || req.GetBody != nil) {
+	if mode == "auto" && (req.Body == nil || req.GetBody != nil) {
 		if !t.Tracker.directRecentlyFailed() {
 			resp, err := t.directFast().RoundTrip(req)
 			if err == nil {
@@ -205,7 +205,7 @@ func (t UpdateTransport) roundTripConfigured(req *http.Request, cfg config.Setti
 		resp, err := tr.RoundTrip(req)
 		if err == nil {
 			detail := "Через прокси"
-			if cfg.UpdateFallbackOnly {
+			if cfg.EffectiveUpdateMode() == "auto" {
 				detail = "Прямой доступ недоступен — через прокси"
 			}
 			t.Tracker.record("proxy", detail, nil)
@@ -252,7 +252,7 @@ func (t UpdateTransport) roundTripConfigured(req *http.Request, cfg config.Setti
 		return nil, fmt.Errorf("запрос через %s (DNS %s): %w", name, dns, err)
 	}
 	detail := "Через " + name
-	if cfg.UpdateFallbackOnly {
+	if cfg.EffectiveUpdateMode() == "auto" {
 		detail = "Прямой доступ недоступен — через " + name
 	}
 	t.Tracker.record("tunnel", detail, nil)

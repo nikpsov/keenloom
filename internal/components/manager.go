@@ -433,7 +433,7 @@ func (m *Manager) RefreshManifest(ctx context.Context) ([]ComponentView, error) 
 	if m.pctx.Cores != nil && m.pctx.Settings != nil {
 		cfg := m.pctx.Settings.Get()
 		primary, fallback, _ := cfg.EffectiveCoresManifestURL(version.Branch, version.Version)
-		key := strings.Join([]string{primary, fallback, cfg.UpdateConnection, cfg.UpdateDNS}, "\x00")
+		key := strings.Join([]string{primary, fallback, cfg.EffectiveUpdateMode(), cfg.UpdateConnection, cfg.UpdateDNS}, "\x00")
 		_, err := m.manifestReads.Get(ctx, key, 0, func(ctx context.Context) (struct{}, error) {
 			_, _, err := m.pctx.Cores.RefreshManifestWithFallback(ctx, primary, fallback)
 			return struct{}{}, err

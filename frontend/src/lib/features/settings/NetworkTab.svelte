@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type KeenDNSCloudData, type KeenDNSCloudMode, type UpdateRouteStatus } from '$lib/api';
+	import {
+		api,
+		type KeenDNSCloudData,
+		type KeenDNSCloudMode,
+		type UpdateConnectionMode,
+		type UpdateRouteStatus
+	} from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import InfoTip from '$lib/components/InfoTip.svelte';
 	import StatusBadge from '$lib/components/ui/StatusBadge.svelte';
@@ -9,6 +15,12 @@
 	/**
 	 * Вкладка «Сеть»: направление облака KeenDNS через туннель и выбор подключения для обновлений.
 	 */
+	const KDNS_MODE_TIP =
+		'• Напрямую — обычный доступ через провайдера.\n• Авто — туннель включается при сбое прямого доступа и отключается после восстановления.\n• Всегда через туннель — идёт через туннель, откатывается напрямую при сбое туннеля.\n\nПри смене маршрута облачный агент перезапускается (~15–20 с).';
+
+	const UPDATE_MODE_TIP =
+		'• Напрямую — системное подключение роутера.\n• Авто — сначала пробует напрямую, при ошибке переключается на выбранное подключение.\n• Всегда через подключение — все запросы обновлений идут через выбранное подключение.';
+
 	let kdnsData = $state<KeenDNSCloudData | null>(null);
 	let kdnsMode = $state<KeenDNSCloudMode>('off');
 	let kdnsTarget = $state('');
@@ -18,16 +30,17 @@
 	let kdnsErr = $state('');
 
 	let connections = $state<Awaited<ReturnType<typeof api.listUpdateConnections>>>([]);
+	let updateMode = $state<UpdateConnectionMode>('off');
 	let connection = $state('');
 	let proxy = $state('');
 	let dns = $state('');
-	let fallbackOnly = $state(false);
 	let routeStatus = $state<UpdateRouteStatus | null>(null);
 	let loadingConnections = $state(false);
 	let savingConnection = $state(false);
 	let connectionDirty = $state(false);
 	let connectionErr = $state('');
 
+	const showKeenDNS = $derived(Boolean(kdnsData?.supported));
 	const kdnsConnections = $derived(kdnsData?.connections ?? []);
 	const kdnsGroups = $derived([...new Set(kdnsConnections.map((item) => item.group))]);
 	const kdnsTargetMissing = $derived(
@@ -35,7 +48,7 @@
 	);
 	const kdnsBadge = $derived.by<{ text: string; variant: 'neutral' | 'ok' | 'warn' | 'err' | 'blue' }>(() => {
 		const st = kdnsData?.status;
-		if (!st || !st.enabled || st.route === 'off') return { text: 'Выключено', variant: 'neutral' };
+		if (!st || !st.enabled || st.route === 'off') return { text: 'Напрямую', variant: 'neutral' };
 		if (st.error) return { text: 'Ошибка', variant: 'err' };
 		if (st.route === 'direct') return { text: 'Напрямую (доступно)', variant: 'ok' };
 		if (st.route === 'tunnel' || st.active) return { text: 'Через туннель', variant: 'blue' };
@@ -44,26 +57,41 @@
 
 	const updateGroups = $derived([...new Set(connections.map((item) => item.group))]);
 	const usesInterface = $derived(connection.startsWith('exit:') || connection.startsWith('iface:'));
-	const routeBadge = $derived.by<{ text: string; variant: 'neutral' | 'ok' | 'blue' } | null>(() => {
-		if (!routeStatus?.lastRoute) return null;
-		if (routeStatus.lastRoute === 'direct') return { text: 'Напрямую (доступно)', variant: 'ok' };
-		if (routeStatus.lastRoute === 'proxy') return { text: 'Через прокси', variant: 'blue' };
-		return { text: 'Через туннель', variant: 'blue' };
+	const updateCanApply = $derived(
+		connectionDirty &&
+			!savingConnection &&
+			Boolean(app.settings) &&
+			(updateMode === 'off' ||
+				(connection !== '' && (connection !== 'proxy' || proxy.trim() !== '')))
+	);
+	const routeBadge = $derived.by<{ text: string; variant: 'neutral' | 'ok' | 'blue' }>(() => {
+		if (routeStatus?.lastRoute === 'direct') return { text: 'Напрямую (доступно)', variant: 'ok' };
+		if (routeStatus?.lastRoute === 'proxy') return { text: 'Через прокси', variant: 'blue' };
+		if (routeStatus?.lastRoute === 'tunnel') return { text: 'Через туннель', variant: 'blue' };
+		return { text: 'Напрямую', variant: 'neutral' };
 	});
+
+	function parseMode(raw: string): KeenDNSCloudMode {
+		return raw === 'auto' || raw === 'always' ? raw : 'off';
+	}
+
+	function resolveSavedUpdateMode(): UpdateConnectionMode {
+		const savedMode = app.settings?.updateMode;
+		if (savedMode === 'off' || savedMode === 'auto' || savedMode === 'always') return savedMode;
+		const savedConn = app.settings?.updateConnection ?? '';
+		if (!savedConn) return 'off';
+		return app.settings?.updateFallbackOnly ? 'auto' : 'always';
+	}
 
 	$effect(() => {
 		if (!connectionDirty) {
 			const saved = app.settings?.updateConnection ?? '';
+			updateMode = resolveSavedUpdateMode();
 			connection = saved.startsWith('proxy:') ? 'proxy' : saved;
 			proxy = saved.startsWith('proxy:') ? saved.slice(6) : '';
 			dns = app.settings?.updateDns ?? '';
-			fallbackOnly = Boolean(app.settings?.updateFallbackOnly);
 		}
 	});
-
-	function parseKeenDNSMode(raw: string): KeenDNSCloudMode {
-		return raw === 'auto' || raw === 'always' ? raw : 'off';
-	}
 
 	async function loadKeenDNSCloud() {
 		kdnsLoading = true;
@@ -143,15 +171,24 @@
 		savingConnection = true;
 		connectionErr = '';
 		try {
+			const nextConn =
+				connection === 'proxy' ? (proxy.trim() ? 'proxy:' + proxy.trim() : '') : connection;
 			const { settings } = await api.patchSettings({
-				updateConnection: connection === 'proxy' ? 'proxy:' + proxy.trim() : connection,
+				updateMode,
+				updateConnection: nextConn,
 				updateDns: usesInterface ? dns : '',
-				updateFallbackOnly: connection !== '' ? fallbackOnly : false
+				updateFallbackOnly: updateMode === 'auto'
 			});
 			app.settings = settings;
 			app.updateInfo = null;
 			connectionDirty = false;
-			app.notifySuccess('Подключение для обновлений сохранено');
+			const msg =
+				updateMode === 'off'
+					? 'Обновления переключены на системное подключение'
+					: updateMode === 'auto'
+						? 'Включён авто-режим подключения для обновлений'
+						: 'Подключение для обновлений сохранено';
+			app.notifySuccess(msg);
 			void loadRouteStatus();
 		} catch (err) {
 			connectionErr = getErrorMessage(err, 'Не удалось сохранить подключение для обновлений');
@@ -168,133 +205,128 @@
 </script>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-	<!-- Left column: KeenDNS Cloud -->
-	<form class="kl-card p-5 min-w-0 flex flex-col gap-3.5" onsubmit={saveKeenDNSCloud}>
-		<div class="flex items-start justify-between gap-3">
-			<div class="flex items-start gap-3 min-w-0">
-				<span class="kl-card-icon blue">
-					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-						<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
-					</svg>
-				</span>
-				<div class="min-w-0">
-					<div class="flex items-center gap-1.5 flex-wrap">
+	{#if showKeenDNS}
+		<!-- KeenDNS Cloud -->
+		<form class="kl-card p-5 min-w-0 flex flex-col gap-3.5" onsubmit={saveKeenDNSCloud}>
+			<div class="flex items-start justify-between gap-3">
+				<div class="flex items-start gap-3 min-w-0">
+					<span class="kl-card-icon blue">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+							<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+						</svg>
+					</span>
+					<div class="min-w-0">
 						<h2 class="text-[16px] font-semibold m-0">KeenDNS через туннель</h2>
-						<InfoTip
-							text={"Направляет облачный доступ роутера (KeenDNS, приложение Keenetic, RMM) через выбранный туннель.\n\n• Выключено — всегда напрямую через провайдера.\n• Авто (при сбое напрямую) — туннель включается сам, только если прямой доступ к облаку пропал, и отключается после восстановления.\n• Всегда через туннель — всегда идёт через туннель, но автоматически откатывается на обычный интернет, если туннель перестал отвечать."}
-						/>
-					</div>
-					<p class="text-[13px] m-0 mt-0.5 text-muted">
-						{#if kdnsData?.status.reason}
-							{kdnsData.status.reason}
-							{#if kdnsData.status.active && kdnsData.status.interface}
-								(<span class="mono">{kdnsData.status.interface}</span>, адресов: {kdnsData.status.addresses})
+						<p class="text-[13px] m-0 mt-0.5 text-muted">
+							{#if kdnsData?.status.reason}
+								{kdnsData.status.reason}
+								{#if kdnsData.status.active && kdnsData.status.interface}
+									(<span class="mono">{kdnsData.status.interface}</span>, адресов: {kdnsData.status.addresses})
+								{/if}
+							{:else}
+								Облачный доступ KeenDNS, приложение Keenetic и RMM.
 							{/if}
-						{:else}
-							Сохраняет работу облачного KeenDNS и приложения Keenetic при ограничениях у провайдера.
-						{/if}
-					</p>
+						</p>
+					</div>
+				</div>
+				<div class="flex-none">
+					<StatusBadge text={kdnsBadge.text} variant={kdnsBadge.variant} dot />
 				</div>
 			</div>
-			<div class="flex-none">
-				<StatusBadge text={kdnsBadge.text} variant={kdnsBadge.variant} dot />
-			</div>
-		</div>
 
-		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3.5 border-t border-border">
-			<label for="selKdnsMode" class="min-w-0 flex-1">
-				<div class="text-[14px] font-medium">Режим работы</div>
-				<div class="text-[13px] text-muted">
-					При переключении маршрута облачный агент перезапускается (~15–20 с)
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3.5 border-t border-border">
+				<div class="flex items-center gap-1.5 min-w-0 flex-1">
+					<label for="selKdnsMode" class="text-[14px] font-medium">Режим работы</label>
+					<InfoTip text={KDNS_MODE_TIP} />
 				</div>
-			</label>
-			<select
-				id="selKdnsMode"
-				name="kdnsMode"
-				class="kl-select flex-none w-full sm:w-auto"
-				value={kdnsMode}
-				disabled={kdnsSaving}
-				onchange={(e) => {
-					kdnsMode = parseKeenDNSMode(e.currentTarget.value);
-					kdnsDirty = true;
-				}}
-			>
-				<option value="off">Выключено</option>
-				<option value="auto">Авто (при сбое напрямую)</option>
-				<option value="always">Всегда через туннель</option>
-			</select>
-		</div>
-
-		<div class="flex flex-col gap-2 pt-3.5 border-t border-border">
-			<div class="flex items-center justify-between gap-2">
-				<label for="selKdnsTarget" class="text-[14px] font-medium">Туннель для облака</label>
-				<button
-					type="button"
-					class="kl-btn kl-btn-sm"
-					disabled={kdnsLoading}
-					onclick={() => void loadKeenDNSCloud()}
+				<select
+					id="selKdnsMode"
+					name="kdnsMode"
+					class="kl-select flex-none w-full sm:w-auto"
+					value={kdnsMode}
+					disabled={kdnsSaving}
+					onchange={(e) => {
+						kdnsMode = parseMode(e.currentTarget.value);
+						kdnsDirty = true;
+					}}
 				>
-					{kdnsLoading ? 'Обновление…' : 'Обновить список'}
+					<option value="off">Напрямую</option>
+					<option value="auto">Авто (при сбое напрямую)</option>
+					<option value="always">Всегда через туннель</option>
+				</select>
+			</div>
+
+			<div class="flex flex-col gap-2 pt-3.5 border-t border-border">
+				<div class="flex items-center justify-between gap-2">
+					<label for="selKdnsTarget" class="text-[14px] font-medium">Туннель для облака</label>
+					<button
+						type="button"
+						class="kl-btn kl-btn-sm"
+						disabled={kdnsLoading || kdnsSaving || kdnsMode === 'off'}
+						onclick={() => void loadKeenDNSCloud()}
+					>
+						{kdnsLoading ? 'Обновление…' : 'Обновить список'}
+					</button>
+				</div>
+				<select
+					id="selKdnsTarget"
+					name="kdnsTarget"
+					class="kl-select"
+					value={kdnsTarget}
+					disabled={kdnsSaving || kdnsMode === 'off'}
+					onchange={(e) => {
+						kdnsTarget = e.currentTarget.value;
+						kdnsDirty = true;
+					}}
+				>
+					<option value="">Выберите туннель…</option>
+					{#if kdnsTargetMissing}
+						<option value={kdnsTarget}>{kdnsTarget} (недоступен)</option>
+					{/if}
+					{#each kdnsGroups as group (group)}
+						<optgroup label={group}>
+							{#each kdnsConnections.filter((item) => item.group === group) as item (item.id)}
+								<option value={item.id}>
+									{item.label}{item.available ? '' : ' (неактивен)'}
+								</option>
+							{/each}
+						</optgroup>
+					{/each}
+				</select>
+			</div>
+
+			{#if kdnsData?.prereqs && (!kdnsData.prereqs.netfilterReady || !kdnsData.prereqs.ipsetBin)}
+				<div class="text-[12.5px] text-warn bg-warn/10 border border-warn/30 rounded-lg px-3 py-2 flex flex-col gap-1">
+					{#if !kdnsData.prereqs.netfilterReady}
+						<div>
+							Требуется компонент KeeneticOS <strong>«Модули ядра подсистемы Netfilter»</strong> (настройки роутера Keenetic → Общие настройки → Изменить набор компонентов).
+						</div>
+					{/if}
+					{#if !kdnsData.prereqs.ipsetBin}
+						<div>
+							Требуется пакет Entware <span class="mono">ipset</span> — установите по SSH: <span class="mono">opkg update &amp;&amp; opkg install ipset</span>
+						</div>
+					{/if}
+				</div>
+			{/if}
+
+			{#if kdnsErr || kdnsData?.status.error}
+				<div class="text-[13px] text-err" role="alert">{kdnsErr || kdnsData?.status.error}</div>
+			{/if}
+
+			<div class="flex items-center justify-end gap-2 pt-2">
+				<button
+					type="submit"
+					class="kl-btn kl-btn-primary kl-btn-sm"
+					disabled={(!kdnsDirty && !kdnsData?.status.error) || kdnsSaving || (kdnsMode !== 'off' && !kdnsTarget.trim())}
+				>
+					{kdnsSaving ? 'Применение…' : 'Применить'}
 				</button>
 			</div>
-			<select
-				id="selKdnsTarget"
-				name="kdnsTarget"
-				class="kl-select"
-				value={kdnsTarget}
-				disabled={kdnsSaving}
-				onchange={(e) => {
-					kdnsTarget = e.currentTarget.value;
-					kdnsDirty = true;
-				}}
-			>
-				<option value="">Выберите туннель…</option>
-				{#if kdnsTargetMissing}
-					<option value={kdnsTarget}>{kdnsTarget} (недоступен)</option>
-				{/if}
-				{#each kdnsGroups as group (group)}
-					<optgroup label={group}>
-						{#each kdnsConnections.filter((item) => item.group === group) as item (item.id)}
-							<option value={item.id}>
-								{item.label}{item.available ? '' : ' (неактивен)'}
-							</option>
-						{/each}
-					</optgroup>
-				{/each}
-			</select>
-		</div>
+		</form>
+	{/if}
 
-		{#if kdnsData?.supported && kdnsData.prereqs && (!kdnsData.prereqs.netfilterReady || !kdnsData.prereqs.ipsetBin)}
-			<div class="text-[12.5px] text-warn bg-warn/10 border border-warn/30 rounded-lg px-3 py-2 flex flex-col gap-1">
-				{#if !kdnsData.prereqs.netfilterReady}
-					<div>
-						Требуется компонент KeeneticOS <strong>«Модули ядра подсистемы Netfilter»</strong> (настройки роутера Keenetic → Общие настройки → Изменить набор компонентов).
-					</div>
-				{/if}
-				{#if !kdnsData.prereqs.ipsetBin}
-					<div>
-						Требуется пакет Entware <span class="mono">ipset</span> — установите по SSH: <span class="mono">opkg update &amp;&amp; opkg install ipset</span>
-					</div>
-				{/if}
-			</div>
-		{/if}
-
-		{#if kdnsErr || kdnsData?.status.error}
-			<div class="text-[13px] text-err" role="alert">{kdnsErr || kdnsData?.status.error}</div>
-		{/if}
-
-		<div class="flex items-center justify-end gap-2 pt-2">
-			<button
-				type="submit"
-				class="kl-btn kl-btn-primary kl-btn-sm"
-				disabled={(!kdnsDirty && !kdnsData?.status.error) || kdnsSaving || (kdnsMode !== 'off' && !kdnsTarget.trim())}
-			>
-				{kdnsSaving ? 'Применение…' : 'Применить'}
-			</button>
-		</div>
-	</form>
-
-	<!-- Right column: Update connection -->
+	<!-- Update connection -->
 	<form class="kl-card p-5 min-w-0 flex flex-col gap-3.5" onsubmit={saveConnection}>
 		<div class="flex items-start justify-between gap-3">
 			<div class="flex items-start gap-3 min-w-0">
@@ -311,16 +343,36 @@
 						{#if routeStatus?.detail}
 							{routeStatus.detail}.
 						{:else}
-							Через это подключение Keenloom проверяет и загружает обновления программы и ядер компонентов.
+							Проверка и загрузка обновлений Keenloom и ядер.
 						{/if}
 					</p>
 				</div>
 			</div>
-			{#if routeBadge}
-				<div class="flex-none">
-					<StatusBadge text={routeBadge.text} variant={routeBadge.variant} dot />
-				</div>
-			{/if}
+			<div class="flex-none">
+				<StatusBadge text={routeBadge.text} variant={routeBadge.variant} dot />
+			</div>
+		</div>
+
+		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3.5 border-t border-border">
+			<div class="flex items-center gap-1.5 min-w-0 flex-1">
+				<label for="selUpdateMode" class="text-[14px] font-medium">Режим работы</label>
+				<InfoTip text={UPDATE_MODE_TIP} />
+			</div>
+			<select
+				id="selUpdateMode"
+				name="updateMode"
+				class="kl-select flex-none w-full sm:w-auto"
+				value={updateMode}
+				disabled={savingConnection || !app.settings}
+				onchange={(e) => {
+					updateMode = parseMode(e.currentTarget.value);
+					connectionDirty = true;
+				}}
+			>
+				<option value="off">Напрямую</option>
+				<option value="auto">Авто (при сбое напрямую)</option>
+				<option value="always">Всегда через подключение</option>
+			</select>
 		</div>
 
 		<div class="flex flex-col gap-2 pt-3.5 border-t border-border">
@@ -329,10 +381,10 @@
 				<button
 					type="button"
 					class="kl-btn kl-btn-sm"
-					disabled={loadingConnections || savingConnection}
+					disabled={loadingConnections || savingConnection || updateMode === 'off'}
 					onclick={() => void loadConnections()}
 				>
-					{loadingConnections ? 'Загрузка…' : 'Обновить список'}
+					{loadingConnections ? 'Обновление…' : 'Обновить список'}
 				</button>
 			</div>
 			<select
@@ -340,18 +392,18 @@
 				class="kl-select w-full min-w-0"
 				bind:value={connection}
 				onchange={() => (connectionDirty = true)}
-				disabled={savingConnection || !app.settings}
+				disabled={savingConnection || !app.settings || updateMode === 'off'}
 			>
-				<option value="">Системное подключение</option>
+				<option value="">Выберите подключение…</option>
 				{#if connection && connection !== 'proxy' && !connections.some((item) => item.id === connection)}
 					<option value={connection}>
-						{connection.slice(connection.indexOf(':') + 1)}{loadingConnections ? '' : ' — недоступно'}
+						{connection.slice(connection.indexOf(':') + 1)}{loadingConnections ? '' : ' (недоступно)'}
 					</option>
 				{/if}
 				{#each updateGroups as group (group)}
 					<optgroup label={group}>
 						{#each connections.filter((item) => item.group === group) as item (item.id)}
-							<option value={item.id}>{item.label}{item.available ? '' : ' — недоступно'}</option>
+							<option value={item.id}>{item.label}{item.available ? '' : ' (недоступно)'}</option>
 						{/each}
 					</optgroup>
 				{/each}
@@ -367,8 +419,8 @@
 					placeholder="socks5://127.0.0.1:1080"
 					bind:value={proxy}
 					oninput={() => (connectionDirty = true)}
-					disabled={savingConnection}
-					required
+					disabled={savingConnection || updateMode === 'off'}
+					required={updateMode !== 'off'}
 				/>
 			{:else if usesInterface}
 				<label for="updateDns" class="text-[13px] text-muted">DNS через выбранное подключение</label>
@@ -378,32 +430,10 @@
 					placeholder="1.1.1.1"
 					bind:value={dns}
 					oninput={() => (connectionDirty = true)}
-					disabled={savingConnection}
+					disabled={savingConnection || updateMode === 'off'}
 				/>
 			{/if}
 		</div>
-
-		{#if connection !== ''}
-			<div class="flex items-center justify-between gap-3 pt-3.5 border-t border-border">
-				<div class="min-w-0">
-					<div class="text-[14px] font-medium">Только если напрямую недоступно</div>
-					<div class="text-[13px] text-muted">
-						Сначала пробует GitHub напрямую; при ошибке переключается на выбранное подключение
-					</div>
-				</div>
-				<input
-					type="checkbox"
-					switch
-					checked={fallbackOnly}
-					disabled={savingConnection}
-					onchange={(e) => {
-						fallbackOnly = e.currentTarget.checked;
-						connectionDirty = true;
-					}}
-					aria-label="Использовать подключение для обновлений только если напрямую недоступно"
-				/>
-			</div>
-		{/if}
 
 		{#if connectionErr}
 			<p class="text-[13px] text-err m-0" role="alert">{connectionErr}</p>
@@ -413,9 +443,9 @@
 			<button
 				type="submit"
 				class="kl-btn kl-btn-primary kl-btn-sm"
-				disabled={!connectionDirty || savingConnection}
+				disabled={!updateCanApply}
 			>
-				{savingConnection ? 'Сохранение…' : 'Сохранить подключение'}
+				{savingConnection ? 'Применение…' : 'Применить'}
 			</button>
 		</div>
 	</form>

@@ -84,11 +84,17 @@ func (h *SystemHandlers) keenDNSCloudData(ctx context.Context) keenDNSCloudRespo
 	if h.keenDNSCloud != nil {
 		status = h.keenDNSCloud.Status()
 	}
+	supported := runtime.GOOS == "linux"
+	if supported && h.ndmsClient != nil {
+		sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		supported = h.ndmsClient.SupportsKeenDNS(sctx)
+		cancel()
+	}
 	return keenDNSCloudResponse{
 		Mode:        mode,
 		Enabled:     mode != keendnscloud.ModeOff,
 		Target:      st.KeenDNSCloudTarget,
-		Supported:   runtime.GOOS == "linux",
+		Supported:   supported,
 		Prereqs:     keendnscloud.CheckPrereqs(),
 		Status:      status,
 		Connections: h.listKeenDNSCloudConnections(ctx),

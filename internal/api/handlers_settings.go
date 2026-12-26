@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/nikpsov/keenloom/internal/config"
 )
@@ -17,6 +18,7 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		FeedURL                     *string `json:"feedUrl"`
 		CoresManifestURL            *string `json:"coresManifestUrl"`
 		UpdateBranch                *string `json:"updateBranch"`
+		UpdateMode                  *string `json:"updateMode"`
 		UpdateConnection            *string `json:"updateConnection"`
 		UpdateDNS                   *string `json:"updateDns"`
 		UpdateFallbackOnly          *bool   `json:"updateFallbackOnly"`
@@ -49,8 +51,29 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		if patch.UpdateDNS != nil {
 			s.UpdateDNS = *patch.UpdateDNS
 		}
-		if patch.UpdateFallbackOnly != nil {
+		if patch.UpdateMode != nil {
+			s.UpdateMode = strings.ToLower(strings.TrimSpace(*patch.UpdateMode))
+			s.UpdateFallbackOnly = s.UpdateMode == "auto"
+		} else if patch.UpdateFallbackOnly != nil {
 			s.UpdateFallbackOnly = *patch.UpdateFallbackOnly
+			if strings.TrimSpace(s.UpdateConnection) == "" {
+				s.UpdateMode = "off"
+			} else if s.UpdateFallbackOnly {
+				s.UpdateMode = "auto"
+			} else {
+				s.UpdateMode = "always"
+			}
+		} else if patch.UpdateConnection != nil {
+			if strings.TrimSpace(s.UpdateConnection) == "" {
+				s.UpdateMode = "off"
+				s.UpdateFallbackOnly = false
+			} else if s.UpdateMode == "" || s.UpdateMode == "off" {
+				if s.UpdateFallbackOnly {
+					s.UpdateMode = "auto"
+				} else {
+					s.UpdateMode = "always"
+				}
+			}
 		}
 		if patch.GitHubRepo != nil {
 			s.GitHubRepo = *patch.GitHubRepo
@@ -67,7 +90,10 @@ func (h *SystemHandlers) PatchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if updated.UpdateConnection != prev.UpdateConnection || updated.UpdateFallbackOnly != prev.UpdateFallbackOnly {
+	if updated.EffectiveUpdateMode() != prev.EffectiveUpdateMode() ||
+		updated.UpdateConnection != prev.UpdateConnection ||
+		updated.UpdateDNS != prev.UpdateDNS ||
+		updated.UpdateFallbackOnly != prev.UpdateFallbackOnly {
 		h.updateRouteTracker.Reset()
 	}
 

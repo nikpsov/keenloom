@@ -94,6 +94,9 @@ func (c *Client) DetectRouter(ctx context.Context) RouterInfo {
 		Model   string `json:"model"`
 		HwID    string `json:"hw_id"`
 		Arch    string `json:"arch"`
+		NDW     struct {
+			Components string `json:"components"`
+		} `json:"ndw"`
 	}
 	if err := c.Get(ctx, "/show/version", &verResp); err == nil && verResp.Release != "" {
 		info.Release = verResp.Release
@@ -107,6 +110,9 @@ func (c *Client) DetectRouter(ctx context.Context) RouterInfo {
 		}
 		if verResp.Arch != "" {
 			info.Arch = verResp.Arch
+		}
+		if comps := parseComponentCSV(verResp.NDW.Components); len(comps) > 0 {
+			info.Components = comps
 		}
 		var sysResp struct {
 			Description string `json:"description"`

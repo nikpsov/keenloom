@@ -12,6 +12,68 @@ import (
 
 const keendnsAbsentBackoff = time.Hour
 
+func parseComponentCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func hasKeenDNSComponent(components []string) bool {
+	for _, c := range components {
+		switch strings.ToLower(strings.TrimSpace(c)) {
+		case "ndns", "cloudcontrol":
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsKeenDNS проверяет наличие облачных компонентов KeenDNS/Cloud (ndns или cloudcontrol)
+// в прошивке роутера. На шитых роутерах без облачных компонентов возвращает false.
+func (c *Client) SupportsKeenDNS(ctx context.Context) bool {
+	if c == nil {
+		return true
+	}
+	if info, ok := c.CachedInfo(); ok && len(info.Components) > 0 {
+		return hasKeenDNSComponent(info.Components)
+	}
+	var verResp struct {
+		NDW struct {
+			Components string `json:"components"`
+		} `json:"ndw"`
+	}
+	if err := c.Get(ctx, "/show/version", &verResp); err == nil {
+		if comps := parseComponentCSV(verResp.NDW.Components); len(comps) > 0 {
+			c.mu.Lock()
+			c.info.Components = comps
+			c.mu.Unlock()
+			return hasKeenDNSComponent(comps)
+		}
+	}
+	// Фолбэк для прошивок без ndw.components: если оба RCI-эндпоинта отвечают 404, облака нет.
+	var raw json.RawMessage
+	errNDNS := c.Get(ctx, "/show/ndns", &raw)
+	if errNDNS == nil {
+		return true
+	}
+	errCloud := c.Get(ctx, "/show/cloud", &raw)
+	if errCloud == nil {
+		return true
+	}
+	if isRCIStatus404(errNDNS) && isRCIStatus404(errCloud) {
+		return false
+	}
+	return true
+}
+
 type keendnsCache struct {
 	mu               sync.Mutex
 	ndnsAbsentUntil  time.Time
@@ -94,7 +156,7 @@ func isRCIStatus404(err error) bool {
 		return false
 	}
 	s := err.Error()
-	return strings.Contains(s, "HTTP 404") || strings.Contains(s, "404 Not Found")
+	return strings.Contains(s, "status 404") || strings.Contains(s, "HTTP 404") || strings.Contains(s, "404 Not Found")
 }
 
 func (c *Client) isNDNSAbsent() bool {

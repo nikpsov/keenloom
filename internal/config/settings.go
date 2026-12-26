@@ -33,6 +33,7 @@ type Settings struct {
 	CoresManifestURL            string `json:"coresManifestUrl"`
 	UpdateBranch                string `json:"updateBranch,omitempty"`     // "" или "main" = стабильный feed, иначе ветка GitHub
 	GitHubRepo                  string `json:"githubRepo,omitempty"`       // "owner/repo" для списка веток и сборок
+	UpdateMode                  string `json:"updateMode,omitempty"`       // "off", "auto", "always"
 	UpdateConnection            string `json:"updateConnection,omitempty"` // exit:, iface:, proxy: or provider:
 	UpdateDNS                   string `json:"updateDns,omitempty"`
 	UpdateFallbackOnly          bool   `json:"updateFallbackOnly,omitempty"`
@@ -51,6 +52,21 @@ func (s Settings) AutoSnapshotEnabled() bool {
 // AutoSnapshotBinariesEnabled возвращает true, если в авто-снапшот нужно включать программу и ядра (по умолчанию false).
 func (s Settings) AutoSnapshotBinariesEnabled() bool {
 	return s.AutoSnapshotIncludeBinaries
+}
+
+// EffectiveUpdateMode возвращает нормализованный режим подключения для обновлений: "off", "auto" или "always".
+func (s Settings) EffectiveUpdateMode() string {
+	m := strings.ToLower(strings.TrimSpace(s.UpdateMode))
+	if m != "" {
+		return m
+	}
+	if strings.TrimSpace(s.UpdateConnection) == "" {
+		return "off"
+	}
+	if s.UpdateFallbackOnly {
+		return "auto"
+	}
+	return "always"
 }
 
 // EffectiveKeenDNSCloudMode возвращает нормализованный режим облака KeenDNS: "off", "auto" или "always".
@@ -78,6 +94,13 @@ func DefaultSettings() Settings {
 }
 
 func (s Settings) Validate() error {
+	updateMode := s.EffectiveUpdateMode()
+	if updateMode != "off" && updateMode != "auto" && updateMode != "always" {
+		return fmt.Errorf("некорректный режим подключения для обновлений")
+	}
+	if updateMode != "off" && strings.TrimSpace(s.UpdateConnection) == "" {
+		return fmt.Errorf("выберите подключение для обновлений")
+	}
 	if s.UpdateConnection != "" {
 		kind, name, ok := strings.Cut(s.UpdateConnection, ":")
 		if kind == "proxy" {

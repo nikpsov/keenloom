@@ -132,3 +132,47 @@ func TestKeenDNSCloudSettingsValidation(t *testing.T) {
 		t.Fatal("expected error for proxy target")
 	}
 }
+
+func TestUpdateModeCompatibilityAndValidation(t *testing.T) {
+	base := DefaultSettings()
+
+	if got := base.EffectiveUpdateMode(); got != "off" {
+		t.Fatalf("default EffectiveUpdateMode = %q, want off", got)
+	}
+
+	// Legacy config: updateConnection without updateMode.
+	legacyAlways := base
+	legacyAlways.UpdateConnection = "iface:Wireguard0"
+	if got := legacyAlways.EffectiveUpdateMode(); got != "always" {
+		t.Fatalf("legacy always EffectiveUpdateMode = %q, want always", got)
+	}
+
+	legacyAuto := base
+	legacyAuto.UpdateConnection = "iface:Wireguard0"
+	legacyAuto.UpdateFallbackOnly = true
+	if got := legacyAuto.EffectiveUpdateMode(); got != "auto" {
+		t.Fatalf("legacy auto EffectiveUpdateMode = %q, want auto", got)
+	}
+
+	// Explicit mode=off preserves saved updateConnection and passes validation.
+	offWithSaved := base
+	offWithSaved.UpdateMode = "off"
+	offWithSaved.UpdateConnection = "iface:Wireguard0"
+	if err := offWithSaved.Validate(); err != nil {
+		t.Fatalf("unexpected error for mode=off with saved connection: %v", err)
+	}
+
+	// Explicit mode=auto without connection fails validation.
+	autoNoConn := base
+	autoNoConn.UpdateMode = "auto"
+	if err := autoNoConn.Validate(); err == nil {
+		t.Fatal("expected error when updateMode=auto with empty connection")
+	}
+
+	// Invalid updateMode fails validation.
+	badMode := base
+	badMode.UpdateMode = "bogus"
+	if err := badMode.Validate(); err == nil {
+		t.Fatal("expected error for invalid updateMode")
+	}
+}
