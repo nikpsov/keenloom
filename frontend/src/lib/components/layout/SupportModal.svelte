@@ -4,17 +4,21 @@
 
 	/**
 	 * Модальное окно поддержки проекта («Улучшить проект») со ссылками на донат и реферальные сервисы.
+	 * Модальное окно поддержки проекта («Поддержать проект») со ссылками на донат, GitHub и реферальные сервисы.
 	 */
 	let { open = $bindable(false) }: { open: boolean } = $props();
 </script>
 
 <Modal bind:open title="🚀 Улучшить проект" subtitle="Поддержка разработки keenloom" width="560px">
+<Modal bind:open title="🚀 Поддержать проект" subtitle="Поддержка разработки keenloom" width="560px">
 	<div class="kl-dialog-body">
 		<div class="rounded-[var(--radius-md)] border border-accent-border bg-accent-soft px-4 py-3 text-[13.5px] leading-relaxed text-text">
 			<p class="m-0">
 				<strong>keenloom</strong> развивается как открытый проект. Ваша поддержка идёт на оплату
 				подписок для ИИ, который помогает писать этот код, и мне на кофе — чтобы хватало сил не
 				только тестировать всё это по ночам, но и воплощать новые идеи в жизнь ☕
+				<strong>keenloom</strong> — открытый проект. Поддержка помогает оплачивать инструменты
+				разработки, тестировать обновления и развивать новые функции ☕
 			</p>
 		</div>
 
@@ -40,6 +44,40 @@
 						class="kl-btn kl-btn-sm"
 					>
 						<span>Открыть</span>
+						<Icon name="external" size={13} />
+					</a>
+				</div>
+			</div>
+		</section>
+
+		<section class="flex flex-col gap-2">
+			<h3 class="m-0 text-[12px] font-bold uppercase tracking-[0.06em] text-muted">
+				Помочь на GitHub
+			</h3>
+			<div class="kl-support-card">
+				<div class="min-w-0 flex-1">
+					<div class="font-semibold text-[14px] text-text">Звезда и обратная связь</div>
+					<div class="text-[12.5px] text-muted mt-0.5">
+						Поставьте звезду репозиторию, сообщите об ошибке или предложите новую функцию в Issues
+					</div>
+				</div>
+				<div class="kl-support-actions">
+					<a
+						href="https://github.com/nikpsov/keenloom"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="kl-btn kl-btn-sm"
+					>
+						<span>★ GitHub</span>
+						<Icon name="external" size={13} />
+					</a>
+					<a
+						href="https://github.com/nikpsov/keenloom/issues"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="kl-btn kl-btn-sm"
+					>
+						<span>Issues</span>
 						<Icon name="external" size={13} />
 					</a>
 				</div>
