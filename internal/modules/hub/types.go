@@ -2,9 +2,11 @@ package hub
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -56,6 +58,7 @@ type HubConfig struct {
 	ExternalHost       string              `json:"externalHost"`
 	PortalHost         string              `json:"portalHost,omitempty"`
 	AppliedPortalHost  string              `json:"appliedPortalHost,omitempty"`
+	AppliedPortalIP    string              `json:"appliedPortalIp,omitempty"`
 	HubSubnet          string              `json:"hubSubnet"` // "10.188.0.1/24"
 	ControlPort        int                 `json:"controlPort"`
 	LocalSubnets       []string            `json:"localSubnets,omitempty"`
@@ -110,8 +113,8 @@ type HubNode struct {
 	Services            []NodeService     `json:"services,omitempty"`
 	ID                  string            `json:"id"`
 	Name                string            `json:"name"`
-	Kind                string            `json:"kind,omitempty"`        // "" | "keenloom" | "device" | "manual_router"
-	ClientScope         string            `json:"clientScope,omitempty"` // для kind="device": "hub_lan" | "all_hub" | "internet"
+	Kind                string            `json:"kind,omitempty"`        // "" | "keenloom" | "device"
+	ClientScope         string            `json:"clientScope,omitempty"` // для kind="device": "internet_only" | "hub_lan" | "all_hub" | "internet"
 	ClientDNS           string            `json:"clientDns,omitempty"`   // для kind="device": опциональный DNS (IPv4)
 	PortalAccess        *bool             `json:"portalAccess,omitempty"`
 	PortalAdminLinks    *bool             `json:"portalAdminLinks,omitempty"`
@@ -444,15 +447,29 @@ func (n HubNode) ShowPortalAdminLinks() bool {
 	return n.PortalAdminLinks == nil || *n.PortalAdminLinks
 }
 
-// DerivePortalIP возвращает зарезервированный служебный IP портала в подсети Хаба (например 10.100.0.254),
+// DerivePortalIP возвращает зарезервированный служебный IP портала в подсети Хаба
+// (последний доступный адрес хоста в CIDR, например 10.100.0.254 для /24 или 10.100.0.126 для /25),
 // на который вешается локальное DNS-имя и REDIRECT порта 80 -> ListenPort без конфликта с KeeneticOS на .1:80.
 func DerivePortalIP(hubSubnet string) string {
 	raw := strings.TrimSpace(hubSubnet)
+	if _, ipNet, err := net.ParseCIDR(raw); err == nil {
+		if base := ipNet.IP.To4(); base != nil {
+			ones, bits := ipNet.Mask.Size()
+			if bits == 32 && ones <= 30 {
+				netNum := binary.BigEndian.Uint32(base)
+				hostMask := ^binary.BigEndian.Uint32(ipNet.Mask)
+				portalNum := (netNum | hostMask) - 1
+				var out [4]byte
+				binary.BigEndian.PutUint32(out[:], portalNum)
+				return net.IPv4(out[0], out[1], out[2], out[3]).String()
+			}
+		}
+	}
 	if idx := strings.IndexByte(raw, '/'); idx >= 0 {
 		raw = raw[:idx]
 	}
-	if parts := strings.Split(raw, "."); len(parts) == 4 {
-		return fmt.Sprintf("%s.%s.%s.254", parts[0], parts[1], parts[2])
+	if v4 := net.ParseIP(raw).To4(); v4 != nil {
+		return fmt.Sprintf("%d.%d.%d.254", v4[0], v4[1], v4[2])
 	}
 	return "10.100.0.254"
 }

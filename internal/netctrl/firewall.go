@@ -463,9 +463,16 @@ func renderHubFilterRules(b *bytes.Buffer, hr HubFirewallRule, fullServers []Ser
 								hr.KernelIface, clientIP, locNet, tag)
 						}
 					}
-					// Блокируем INPUT с устройства на сам роутер, оставляя только DNS (:53).
+					// Блокируем INPUT с устройства на сам роутер, оставляя только DNS (:53 и DNAT от FIRC_DNSOR),
+					// при этом явно блокируем порт портала (PortalListenPort), чтобы REDIRECT :80 -> ListenPort не открывал портал.
 					fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -m comment --comment %s -j REJECT\n",
 						hr.KernelIface, clientIP, tag)
+					fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -m conntrack --ctstate DNAT -m comment --comment %s -j ACCEPT\n",
+						hr.KernelIface, clientIP, tag)
+					if hr.PortalListenPort > 0 {
+						fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -p tcp --dport %d -m comment --comment %s -j REJECT\n",
+							hr.KernelIface, clientIP, hr.PortalListenPort, tag)
+					}
 					fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -p tcp --dport 53 -m comment --comment %s -j ACCEPT\n",
 						hr.KernelIface, clientIP, tag)
 					fmt.Fprintf(b, "        ensure_top_rule filter INPUT -i %s -s %s/32 -p udp --dport 53 -m comment --comment %s -j ACCEPT\n",

@@ -18,11 +18,10 @@ type NodeWGConfigResponse struct {
 	Kind                string   `json:"kind"`
 	Filename            string   `json:"filename"`
 	Config              string   `json:"config"`
-	QRCodeDataURL       string   `json:"qrCodeDataUrl,omitempty"`
-	PortalURL           string   `json:"portalUrl,omitempty"`
-	PortalHostURL       string   `json:"portalHostUrl,omitempty"`
-	PortalQRCodeDataURL string   `json:"portalQrCodeDataUrl,omitempty"`
-	ASCEnabled          bool     `json:"ascEnabled"`
+	QRCodeDataURL string   `json:"qrCodeDataUrl,omitempty"`
+	PortalURL     string   `json:"portalUrl,omitempty"`
+	PortalHostURL string   `json:"portalHostUrl,omitempty"`
+	ASCEnabled    bool     `json:"ascEnabled"`
 	HasPrivateKey       bool     `json:"hasPrivateKey"`
 	AllowedIPs          []string `json:"allowedIps"`
 	Warnings            []string `json:"warnings,omitempty"`
@@ -48,7 +47,7 @@ func sanitizeConfFilename(name string) string {
 }
 
 // BuildNodeWGConfig формирует `.conf`, QR-код (PNG data URL) и ссылки на портал для устройства Хаба.
-func (m *Manager) BuildNodeWGConfig(nodeID, _ string) (*NodeWGConfigResponse, error) {
+func (m *Manager) BuildNodeWGConfig(nodeID string) (*NodeWGConfigResponse, error) {
 	cfg := m.store.Get()
 	if cfg.Role != RoleHub || cfg.Hub == nil || cfg.Hub.WG == nil {
 		return nil, ErrNotConfigured
@@ -87,14 +86,11 @@ func (m *Manager) BuildNodeWGConfig(nodeID, _ string) (*NodeWGConfigResponse, er
 	}
 	portalIP := DerivePortalIP(h.HubSubnet)
 
-	var portalURL, portalHostURL, portalQR string
+	var portalURL, portalHostURL string
 	if n.AllowPortalAccess() && portalIP != "" {
 		portalURL = "http://" + portalIP
 		if ph := strings.TrimSpace(h.PortalHost); ph != "" {
 			portalHostURL = "http://" + ph
-		}
-		if png, err := qrcode.Encode(portalURL, qrcode.Medium, 220); err == nil {
-			portalQR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 		}
 	}
 
@@ -154,11 +150,10 @@ func (m *Manager) BuildNodeWGConfig(nodeID, _ string) (*NodeWGConfigResponse, er
 		Kind:                n.EffectiveKind(),
 		Filename:            sanitizeConfFilename(n.Name),
 		Config:              confStr,
-		QRCodeDataURL:       qrDataURL,
-		PortalURL:           portalURL,
-		PortalHostURL:       portalHostURL,
-		PortalQRCodeDataURL: portalQR,
-		ASCEnabled:          ascEnabled,
+		QRCodeDataURL: qrDataURL,
+		PortalURL:     portalURL,
+		PortalHostURL: portalHostURL,
+		ASCEnabled:    ascEnabled,
 		HasPrivateKey:       hasPriv,
 		AllowedIPs:          allowed,
 		Warnings:            warnings,

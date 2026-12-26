@@ -43,8 +43,11 @@
   - `nat POSTROUTING`: `MASQUERADE` подсети сервера.
   - `mangle FORWARD`: `TCPMSS --clamp-mss-to-pmtu` в обе стороны.
 - **Правила модуля «Хаб» (`KEENLOOM_HUB_<ID>`):**
-  - Нативные интерфейсы `WireguardN` (`internal/ndms/wireguard.go`) настраиваются через NDMS CLI `parse` (`wireguard asc` из 9 параметров AWG 1.0, `wireguard peer <key> !<name>`, удаление через `no wireguard peer <key>`).
+  - Нативные интерфейсы `WireguardN` (`internal/ndms/wireguard.go`) настраиваются через NDMS CLI `parse` (`wireguard asc` из 9 параметров AWG 1.0, `wireguard peer <key> !<name>`, удаление через `no wireguard peer <key>`). Локальное DNS-имя портала (`HubConfig.PortalHost` -> зарезервированный `.254` подсети Хаба) регистрируется и удаляется через `SetStaticHost` / `RemoveStaticHost` (`ip host` / `no ip host`) только при изменении имени или IP.
   - При совпадении локальных подсетей (`192.168.1.0/24`) в `nat` включается симметричный ядерный `1:1 NETMAP` (`xt_NETMAP.ko`): на Хабе `PREROUTING 10.100.1.0/24 -> LAN` (+ `MASQUERADE` к виртуальным подсетям узлов), на Узле `PREROUTING + POSTROUTING 10.100.N.0/24 <-> LAN`.
+  - Для портала Хаба добавляются `nat PREROUTING -d <PortalIP>/32 -p tcp --dport 80 -j REDIRECT --to-ports <ListenPort>` и `filter INPUT -m conntrack --ctstate DNAT -p tcp --dport <ListenPort> -j ACCEPT`.
+  - Для клиентских устройств (`HubClientPeerRule`) добавляются адресные правила `FORWARD` и `MASQUERADE` от `TunnelIP/32`; в режиме `internet_only` выше общего `ACCEPT` в `FORWARD` вставляется `REJECT` к LAN и частным сетям, а в `INPUT` — `REJECT` с исключениями для DNS (`:53` и `ctstate DNAT` для `FIRC_DNSOR`), но с явным `REJECT` на `PortalListenPort`.
+  - Клиенты локальных серверов VK TURN с режимом `full` получают доступ к подсетям узлов Хаба (`FORWARD` с `opkgtunN` в `nwgN` + `POSTROUTING MASQUERADE`), а при `AllowSpokeToSpoke` также маскарадится трафик с туннельных IP узлов к подсетям других узлов.
 
 ## Восстановление связи узла с хабом
 

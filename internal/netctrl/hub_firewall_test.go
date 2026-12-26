@@ -162,6 +162,8 @@ func TestRenderNetfilterHookHubClientPeers(t *testing.T) {
 		"ensure_top_rule nat POSTROUTING -s 10.100.0.6/32 ! -o nwg5 -m comment --comment KEENLOOM_HUB_wg -j MASQUERADE",
 		"ensure_top_rule filter FORWARD -i nwg5 -s 10.100.0.7/32 -d 192.168.0.0/16 -m comment --comment KEENLOOM_HUB_wg -j REJECT",
 		"ensure_top_rule filter INPUT -i nwg5 -s 10.100.0.7/32 -m comment --comment KEENLOOM_HUB_wg -j REJECT",
+		"ensure_top_rule filter INPUT -i nwg5 -s 10.100.0.7/32 -m conntrack --ctstate DNAT -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
+		"ensure_top_rule filter INPUT -i nwg5 -s 10.100.0.7/32 -p tcp --dport 7780 -m comment --comment KEENLOOM_HUB_wg -j REJECT",
 		"ensure_top_rule filter INPUT -i nwg5 -s 10.100.0.7/32 -p udp --dport 53 -m comment --comment KEENLOOM_HUB_wg -j ACCEPT",
 	}
 	for _, want := range wants {

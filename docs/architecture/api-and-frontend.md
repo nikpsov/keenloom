@@ -36,7 +36,7 @@ flowchart LR
 Для VK TURN запрос `DELETE /api/modules/vk-turn/instances/{id}/logs` очищает журнал существующего экземпляра в tmpfs под блокировкой RingLog. LiveLogModal вызывает переданный clearLogs и перечитывает хвост, чтобы показать новые строки. Без обработчика очистка остаётся локальной.
 
 - **Статус, логи и подбор:** `GET /status`, `GET /logs`, `GET /suggest`
-- **Хаб и узлы:** `POST|PATCH|DELETE /hub`, `POST /hub/transport/{apply,cancel}` (двухфазная миграция WG/AWG и порта; при отсутствии управляемых узлов применяется сразу), `POST /hub/nodes`, `PATCH|DELETE /hub/nodes/{id}`, `POST /hub/nodes/{id}/approve-subnets`, `GET /hub/nodes/{id}/invite`, `GET /hub/nodes/{id}/wg-config` (генерация `.conf`, PNG QR-кодов конфига и портала), `POST /hub/nodes/{id}/rotate-key` (перевыпуск ключа для `device`)
+- **Хаб и узлы:** `POST|PATCH|DELETE /hub`, `POST /hub/transport/{apply,cancel}` (двухфазная миграция WG/AWG и порта; при отсутствии управляемых узлов применяется сразу), `POST /hub/nodes`, `PATCH|DELETE /hub/nodes/{id}`, `POST /hub/nodes/{id}/approve-subnets`, `GET /hub/nodes/{id}/invite`, `GET /hub/nodes/{id}/wg-config` (генерация `.conf`, PNG QR-кода конфига и ссылок на портал), `POST /hub/nodes/{id}/rotate-key` (перевыпуск ключа для `device`)
 - **Узел (Spoke):** `POST /invite/decode`, `POST /spoke/connect`, `PATCH|DELETE /spoke`, `POST /spoke/toggle`, `POST /spoke/checkin`
 - **Прокси управления** — `/nodes/{id}/proxy/{target}` и `/nodes/{id}/proxy/{target}/{rest...}` принимают запросы с сессией.
 
@@ -65,7 +65,7 @@ flowchart LR
 | `frontend/src/routes/+layout.svelte` + `lib/components/layout/` | Тонкая оболочка + `LoginScreen`, `Topbar`, `Sidebar`, `ToastHost`, `PageHeader`, глобальный `ConfirmDialog` |
 | `frontend/src/routes/+page.svelte` | «Обзор системы»: карточки роутера, активные выходы, сводка модулей |
 | `frontend/src/routes/settings/+page.svelte` + `lib/features/settings/` | 7 вкладок (`GeneralTab`, `NetworkTab`, `ComponentsTab`, `UpdatesTab`, `BackupsTab`, `AccessTab`, `SystemTab`) + `ChangelogModal` (`changelog.ts`), `CoresModal` (удаление ядра и отдельных ролей через соответствующие `MoreMenu` с подтверждением), `BackupExportModal`, `BackupRestoreModal` и общий `LiveLogModal` |
-| `frontend/src/routes/hub/+page.svelte` + `lib/features/hub/` | Выбор роли и 3-вкладочное рабочее пространство Хаба («Моя сеть», «Ссылки», «Управление») для ролей Хаб и Узел. Компоненты `HubFormModal`, `HubNodeModal`, `HubServicesEditor`, `SpokeFormModal`, `InviteModal`, `ServiceIcon`, `Uptime`, `icons.ts`, `services.ts`, `asc.ts` и общий `LiveLogModal` |
+| `frontend/src/routes/hub/+page.svelte`, `routes/portal/+page.svelte` + `lib/features/hub/` | Выбор роли и 3-вкладочное рабочее пространство Хаба (`HubWorkspace.svelte`: «Моя сеть», «Ссылки», «Управление») для ролей Хаб, Узел и read-only PWA-портала `/portal` (`static/portal.webmanifest`). Компоненты `HubFormModal`, `HubNodeModal`, `HubServicesEditor`, `SpokeFormModal`, `InviteModal`, `WGConfigModal`, `ServiceIcon`, `Uptime`, `icons.ts`, `services.ts`, `asc.ts` и общий `LiveLogModal` |
 | `frontend/src/routes/vk-turn/*/+page.svelte` + `lib/features/vkturn/` | Формы `ServerFormModal`, `ServerUserModal`, `ClientFormModal`, а также `UserLinkModal`, `VkQrModal`, `AccountImportModal`, `helpers.ts` и общий `LiveLogModal` |
 | `frontend/src/app.css` + `frontend/src/styles/` | Модульные стили (`tokens.css` с `@theme inline`, `base.css`, `forms.css`, `components.css`), светлая/тёмная темы и мобильные медиа-запросы |
 

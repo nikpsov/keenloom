@@ -38,7 +38,6 @@ export const hubApi = {
 		clientDns?: string;
 		portalAccess?: boolean;
 		portalAdminLinks?: boolean;
-		approvedSubnets?: string[];
 		wgPublicKey?: string;
 		modelOverride?: string;
 		transport?: string;
@@ -68,10 +67,8 @@ export const hubApi = {
 		}),
 	hubNodeInvite: (id: string) =>
 		request<{ invite: string }>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/invite`),
-	hubNodeWGConfig: (id: string, iface?: string) => {
-		const qs = iface ? `?iface=${encodeURIComponent(iface)}` : '';
-		return request<HubNodeWGConfig>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/wg-config${qs}`);
-	},
+	hubNodeWGConfig: (id: string) =>
+		request<HubNodeWGConfig>(`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/wg-config`),
 	hubRotateNodeKey: (id: string) =>
 		request<{ id: string; hasPrivateKey: boolean }>(
 			`/api/modules/hub/hub/nodes/${encodeURIComponent(id)}/rotate-key`,

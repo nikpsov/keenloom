@@ -106,7 +106,8 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 		fwRules = append(fwRules, fwRule)
 	}
 
-	// Синхронизируем локальное DNS-имя Хаба (например hub.keenloom.net -> 10.100.0.254) в KeeneticOS.
+	// Синхронизируем локальное DNS-имя Хаба (например hub.keenloom.net -> 10.100.0.254) в KeeneticOS
+	// только при изменении имени или IP, чтобы не писать startup-config на flash при каждом применении.
 	if m.pctx.OpkgTun != nil {
 		portalIP := DerivePortalIP(hubCfg.HubSubnet)
 		desiredHost := strings.TrimSpace(hubCfg.PortalHost)
@@ -115,12 +116,14 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 				m.logf("RemoveStaticHost(%s) error: %v", hubCfg.AppliedPortalHost, err)
 			}
 			hubCfg.AppliedPortalHost = ""
+			hubCfg.AppliedPortalIP = ""
 		}
-		if desiredHost != "" && portalIP != "" {
+		if desiredHost != "" && portalIP != "" && (hubCfg.AppliedPortalHost != desiredHost || hubCfg.AppliedPortalIP != portalIP) {
 			if err := m.pctx.OpkgTun.SetStaticHost(ctx, desiredHost, portalIP); err != nil {
 				m.logf("SetStaticHost(%s -> %s) error: %v", desiredHost, portalIP, err)
-			} else if hubCfg.AppliedPortalHost != desiredHost {
+			} else {
 				hubCfg.AppliedPortalHost = desiredHost
+				hubCfg.AppliedPortalIP = portalIP
 				m.logf("Локальное имя Хаба зарегистрировано: %s -> %s", desiredHost, portalIP)
 			}
 		}

@@ -191,9 +191,20 @@
 	}
 
 	function derivePortalIP(hubSubnet?: string): string {
-		const raw = stripMask(hubSubnet || '');
-		const parts = raw.split('.');
-		return parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}.254` : '10.100.0.254';
+		const raw = (hubSubnet || '').trim();
+		const [ipPart, maskPart] = raw.split('/');
+		const octets = (ipPart || '').split('.').map((p) => Number(p));
+		if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+			return '10.100.0.254';
+		}
+		const prefix = maskPart !== undefined && maskPart !== '' ? Number(maskPart) : 24;
+		if (!Number.isInteger(prefix) || prefix < 0 || prefix > 30) {
+			return `${octets[0]}.${octets[1]}.${octets[2]}.254`;
+		}
+		const ipNum = (((octets[0] << 24) >>> 0) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+		const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+		const portalNum = (((ipNum & mask) | (~mask >>> 0)) - 1) >>> 0;
+		return `${(portalNum >>> 24) & 255}.${(portalNum >>> 16) & 255}.${(portalNum >>> 8) & 255}.${portalNum & 255}`;
 	}
 
 	const portalIP = $derived(status?.hub ? derivePortalIP(status.hub.hubSubnet) : '');
@@ -419,7 +430,7 @@
 				parts.push(`К переходу готовы ${ready} из ${total} узлов Keenloom. Несинхронизированные узлы потребуют обновления ссылки klhub:// вручную.`);
 			}
 			if (manualCount > 0) {
-				parts.push(`Устройств и роутеров без Keenloom: ${manualCount} — для них потребуется обновить .conf или QR-код вручную.`);
+				parts.push(`Подключённых устройств (телефонов и ПК): ${manualCount} — для них потребуется обновить .conf или QR-код вручную.`);
 			}
 			const ok = await ui.confirm({
 				title: 'Применить переход сейчас?',
@@ -469,16 +480,19 @@
 	}
 
 	async function handleDeleteNode(node: HubNodeView) {
+		const device = isDeviceNode(node);
 		const ok = await ui.confirm({
-			title: `Удалить узел «${node.name}»?`,
-			message: 'Узел будет отключён от Хаба, а его маршруты — удалены.',
+			title: device ? `Удалить устройство «${node.name}»?` : `Удалить узел «${node.name}»?`,
+			message: device
+				? 'Устройство потеряет доступ к Хабу, а его ключ WireGuard перестанет работать.'
+				: 'Узел будет отключён от Хаба, а его маршруты — удалены.',
 			confirmLabel: 'Удалить',
 			danger: true
 		});
 		if (!ok) return;
 		await runBusy(async () => {
 			await api.hubDeleteNode(node.id);
-			app.notifySuccess(`Узел «${node.name}» удалён`);
+			app.notifySuccess(device ? `Устройство «${node.name}» удалено` : `Узел «${node.name}» удалён`);
 			await refreshSilent();
 		});
 	}
@@ -910,7 +924,7 @@
 			</div>
 		{/if}
 
-		{#if !isHub && !isDeviceNode(n) && (!n.online || !n.enabled || (isManagedNode(n) && n.meta?.remoteAdmin === false)) && (!isCompact || modelLabel || vers)}
+		{#if !isHub && !isDeviceNode(n) && (!n.online || !n.enabled || (isManagedNode(n) && n.meta?.remoteAdmin === false && (!portal || portalData?.showAdminLinks))) && (!isCompact || modelLabel || vers)}
 			<p class="kl-hub-notice">
 				{!n.enabled
 					? 'Включите узел в разделе «Управление».'
@@ -1142,6 +1156,8 @@
 						<span class="sub">Доступ к сетям Хаба закрыт</span>
 					{:else if !isHub && isDeviceNode(n)}
 						<span class="sub">{n.enabled ? (n.online ? 'Подключено' : 'Не в сети') : 'Отключено'}</span>
+					{:else if portal && !portalData?.showAdminLinks}
+						<span class="sub">{n.online ? 'В сети' : 'Не в сети'}</span>
 					{:else}
 						{@render adminButtons(n)}
 					{/if}
@@ -1215,11 +1231,11 @@
 						<button
 							type="button"
 							class="kl-icon-btn kl-node-act"
-							title={isDeviceNode(n) ? 'QR-код и .conf' : 'Конфиг .conf и CLI'}
+							title="QR-код и .conf"
 							aria-label="Конфиг WireGuard · {n.name}"
 							onclick={() => openNodeWGConfig(n)}
 						>
-							<Icon name="qr" size={15} /><span class="kl-mob-btn-label">{isDeviceNode(n) ? 'QR / .conf' : '.conf'}</span>
+							<Icon name="qr" size={15} /><span class="kl-mob-btn-label">QR / .conf</span>
 						</button>
 					{/if}
 					<button
@@ -1231,7 +1247,7 @@
 					>
 						<Icon name="edit" size={15} /><span class="kl-mob-btn-label">Изменить</span>
 					</button>
-					<MoreMenu label="Ещё · {n.name}">
+					<MoreMenu label="Ещё действия для {isDeviceNode(n) ? 'устройства' : 'узла'} {n.name}">
 						{#snippet children(close)}
 							<button type="button" class="kl-more-menu-item" onclick={() => { close(); void handleToggleNodeEnabled(n); }}>
 								{n.enabled ? (isDeviceNode(n) ? 'Отключить устройство' : 'Отключить узел') : isDeviceNode(n) ? 'Включить устройство' : 'Включить узел'}
@@ -1252,8 +1268,8 @@
 						class="kl-row-switch"
 						checked={n.enabled}
 						disabled={busy}
-						title={n.enabled ? 'Отключить узел' : 'Включить узел'}
-						aria-label="Переключить узел {n.name}"
+						title={n.enabled ? (isDeviceNode(n) ? 'Отключить устройство' : 'Отключить узел') : isDeviceNode(n) ? 'Включить устройство' : 'Включить узел'}
+						aria-label="Переключить {isDeviceNode(n) ? 'устройство' : 'узел'} {n.name}"
 						onchange={() => void handleToggleNodeEnabled(n)}
 					/>
 				</div>
@@ -1671,7 +1687,7 @@
 													</span>
 												</div>
 												<div class="text-[12px] text-muted">
-													Онлайн-узлы получают новые параметры через check-in. После нажатия «Применить переход» они переподключатся автоматически.{manualNodesCount > 0 ? ` Для ${manualNodesCount} устройств/роутеров без Keenloom потребуется обновить .conf или QR-код вручную.` : ''}
+													Онлайн-узлы получают новые параметры через check-in. После нажатия «Применить переход» они переподключатся автоматически.{manualNodesCount > 0 ? ` Для ${manualNodesCount} подключённых устройств (телефонов и ПК) потребуется обновить .conf или QR-код вручную.` : ''}
 												</div>
 											</div>
 											<div class="flex items-center gap-2 shrink-0">
@@ -3035,6 +3051,7 @@
 		text-overflow: ellipsis;
 	}
 	.kl-portal-main {
+		container: panel / inline-size;
 		width: 100%;
 		max-width: 1120px;
 		margin: 0 auto;

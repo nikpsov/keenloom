@@ -64,13 +64,12 @@ func validateServices(services []NodeService) error {
 type AddNodeRequest struct {
 	Services          []NodeService `json:"services,omitempty"`
 	Name              string        `json:"name"`
-	Kind              string        `json:"kind,omitempty"`        // "keenloom" | "device" | "manual_router"
-	ClientScope       string        `json:"clientScope,omitempty"` // для device: "hub_lan" | "all_hub" | "internet"
+	Kind              string        `json:"kind,omitempty"`        // "keenloom" | "device"
+	ClientScope       string        `json:"clientScope,omitempty"` // для device: "internet_only" | "hub_lan" | "all_hub" | "internet"
 	ClientDNS         string        `json:"clientDns,omitempty"`   // для device: опциональный DNS IPv4
 	PortalAccess      *bool         `json:"portalAccess,omitempty"`
 	PortalAdminLinks  *bool         `json:"portalAdminLinks,omitempty"`
-	ApprovedSubnets   []string      `json:"approvedSubnets,omitempty"`
-	WGPublicKey       string        `json:"wgPublicKey,omitempty"` // опциональный внешний публичный ключ (для device / manual_router)
+	WGPublicKey       string        `json:"wgPublicKey,omitempty"` // опциональный внешний публичный ключ (для device)
 	ModelOverride     string        `json:"modelOverride,omitempty"`
 	Transport         string        `json:"transport,omitempty"`
 	Profile           string        `json:"profile,omitempty"`
@@ -289,7 +288,7 @@ func (m *Manager) UpdateNode(ctx context.Context, nodeID string, req UpdateNodeR
 	return saved, nil
 }
 
-// RotateNodeKey перевыпускает ключевую пару WireGuard для устройства или ручного роутера,
+// RotateNodeKey перевыпускает ключевую пару WireGuard для устройства (телефон / ПК),
 // немедленно отзывая старый публичный ключ на интерфейсе Хаба.
 func (m *Manager) RotateNodeKey(ctx context.Context, nodeID string) (HubNode, error) {
 	cfg := m.store.Get()

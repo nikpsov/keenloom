@@ -92,7 +92,7 @@ func TestDeviceWGConfigAndFirewall(t *testing.T) {
 		t.Fatalf("unexpected device: %+v", dev)
 	}
 
-	wgCfg, err := mgr.BuildNodeWGConfig(dev.ID, "")
+	wgCfg, err := mgr.BuildNodeWGConfig(dev.ID)
 	if err != nil {
 		t.Fatalf("BuildNodeWGConfig(device): %v", err)
 	}
@@ -166,7 +166,7 @@ func TestDeviceInternetOnlyAndCustomPubKey(t *testing.T) {
 		t.Fatalf("internet_only device must NOT have portal access")
 	}
 
-	wgCfg, err := mgr.BuildNodeWGConfig(dev.ID, "")
+	wgCfg, err := mgr.BuildNodeWGConfig(dev.ID)
 	if err != nil {
 		t.Fatalf("BuildNodeWGConfig: %v", err)
 	}
@@ -257,5 +257,25 @@ func TestPortalViewAccessAndScoping(t *testing.T) {
 	viewAdmin, code, _ := mgr.GetPortalView(ctx, "192.168.1.50:54321", true)
 	if code != 200 || viewAdmin == nil || !viewAdmin.ShowAdminLinks || len(viewAdmin.Nodes) != 1 {
 		t.Fatalf("unexpected viewAdmin: %+v", viewAdmin)
+	}
+}
+
+func TestDerivePortalIP(t *testing.T) {
+	cases := []struct {
+		subnet string
+		want   string
+	}{
+		{"10.100.0.1/24", "10.100.0.254"},
+		{"10.200.5.1/24", "10.200.5.254"},
+		{"10.100.0.1/25", "10.100.0.126"},
+		{"10.100.0.129/26", "10.100.0.190"},
+		{"10.100.0.1/16", "10.100.255.254"},
+		{"10.100.0.1", "10.100.0.254"},
+		{"", "10.100.0.254"},
+	}
+	for _, tc := range cases {
+		if got := DerivePortalIP(tc.subnet); got != tc.want {
+			t.Errorf("DerivePortalIP(%q) = %q, want %q", tc.subnet, got, tc.want)
+		}
 	}
 }

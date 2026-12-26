@@ -506,22 +506,6 @@ export interface HubRemotePeerInfo {
 	observedMin?: (number | null)[];
 }
 
-export interface HubNodeWGConfig {
-	nodeId: string;
-	name: string;
-	kind: HubNodeKind | string;
-	filename: string;
-	config: string;
-	qrCodeDataUrl?: string;
-	keeneticCli?: string;
-	keeneticCliFull?: string;
-	keeneticIface?: string;
-	ascEnabled: boolean;
-	hasPrivateKey: boolean;
-	allowedIps: string[];
-	warnings?: string[];
-}
-
 export interface HubPendingTransport {
 	version: string;
 	listenPort: number;
@@ -580,7 +564,6 @@ export interface HubNodeWGConfig {
 	qrCodeDataUrl?: string;
 	portalUrl?: string;
 	portalHostUrl?: string;
-	portalQrCodeDataUrl?: string;
 	ascEnabled: boolean;
 	hasPrivateKey: boolean;
 	allowedIps: string[];

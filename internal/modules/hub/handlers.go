@@ -218,8 +218,7 @@ func (h *apiHandlers) NodeInvite(w http.ResponseWriter, r *http.Request) {
 
 func (h *apiHandlers) NodeWGConfig(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	iface := r.URL.Query().Get("iface")
-	res, err := h.mgr.BuildNodeWGConfig(id, iface)
+	res, err := h.mgr.BuildNodeWGConfig(id)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, ErrNodeNotFound) || errors.Is(err, ErrNotConfigured) {
