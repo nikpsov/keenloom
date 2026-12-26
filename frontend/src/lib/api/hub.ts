@@ -1,5 +1,6 @@
 import { request } from './client';
 import type {
+	ExitDescriptor,
 	HubDecodedInvite,
 	HubNodeView,
 	HubNodeWGConfig,
@@ -13,6 +14,7 @@ export const hubApi = {
 	hubStatus: () => request<HubStatusView>('/api/modules/hub/status'),
 	hubLogs: (tail = 200) => request<{ lines: string[] | null }>(`/api/modules/hub/logs?tail=${tail}`),
 	hubSuggest: () => request<HubSuggestView>('/api/modules/hub/suggest'),
+	hubExits: () => request<ExitDescriptor[]>('/api/modules/hub/exits'),
 
 	hubCreate: (payload: Record<string, unknown>) =>
 		request<HubStatusView>('/api/modules/hub/hub', {

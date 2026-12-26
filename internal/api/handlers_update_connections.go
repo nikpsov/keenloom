@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/ndms"
@@ -96,10 +97,60 @@ func sortUpdateInterfaces(ifaces []net.Interface, labels map[string]string) {
 
 // Third-party TUN and WireGuard devices can exist outside NDMS.
 func isUpdateConnection(iface net.Interface, label string) bool {
-	// Keenetic EasyConfig is a local service, even when marked point-to-point.
-	if iface.Name == "ezcfg0" {
+	if isAlwaysIgnoredKernelIface(iface.Name) {
 		return false
 	}
-	return iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 &&
-		(label != "" || iface.Flags&net.FlagPointToPoint != 0)
+	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		return false
+	}
+	if label != "" {
+		return true
+	}
+	if iface.Flags&net.FlagPointToPoint == 0 || isUnlabeledModemOrStubIface(iface.Name) {
+		return false
+	}
+	// On real Linux interfaces (Index > 0), require an IPv4 address for unlabeled P2P devices
+	// so inactive/internal kernel stubs do not leak into the dropdown.
+	if iface.Index > 0 && !ifaceHasIPv4(iface) {
+		return false
+	}
+	return true
+}
+
+func isAlwaysIgnoredKernelIface(name string) bool {
+	for _, prefix := range []string{"ezcfg", "qmi_br", "sit", "ip6tnl", "gretap", "erspan", "teql", "ifb"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnlabeledModemOrStubIface(name string) bool {
+	for _, prefix := range []string{"wwan", "rmnet", "cdc_", "gre"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func ifaceHasIPv4(iface net.Interface) bool {
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip != nil && ip.To4() != nil && !ip.IsLoopback() {
+			return true
+		}
+	}
+	return false
 }

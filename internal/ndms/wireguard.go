@@ -181,6 +181,9 @@ func canonicalKernelName(ndmsName string) string {
 	if strings.HasPrefix(ndmsName, "Wireguard") {
 		return "nwg" + strings.TrimPrefix(ndmsName, "Wireguard")
 	}
+	if strings.HasPrefix(ndmsName, "Proxy") {
+		return "t2s" + strings.TrimPrefix(ndmsName, "Proxy")
+	}
 	return strings.ToLower(ndmsName)
 }
 

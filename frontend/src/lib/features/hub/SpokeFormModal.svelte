@@ -48,6 +48,12 @@
 	const localSubnets = $derived(isEdit ? (status?.localSubnets ?? []) : (decoded?.localSubnets ?? []));
 	const conflictCidrs = $derived(isEdit ? (spoke?.hubSubnets ?? []) : (decoded?.conflictingCidrs ?? []));
 	const availableExits = $derived(isEdit ? exits : (decoded?.availableExits ?? []));
+	const keenloomExits = $derived(availableExits.filter((x) => x.engine !== 'ndms'));
+	const ndmsExits = $derived(availableExits.filter((x) => x.engine === 'ndms'));
+	const savedViaMissing = $derived(
+		Boolean(isEdit && spoke?.viaExitIface) &&
+			!availableExits.some((x) => x.ndmsIface === spoke?.viaExitIface)
+	);
 	const hubHost = $derived(isEdit ? (spoke?.hubHost ?? '') : (decoded?.invite.host ?? ''));
 	const selectedExit = $derived(availableExits.find((x) => x.ndmsIface === viaExitIface) ?? null);
 	const selectedExitGateway = $derived(
@@ -70,7 +76,7 @@
 	}
 
 	function defaultViaModeForExit(ex: ExitDescriptor | null): HubViaMode {
-		if (!ex) return 'transit';
+		if (!ex || ex.engine === 'ndms') return 'transit';
 		const gw = ex.gatewayIp || deriveGatewayFromLocal(ex.localAddr);
 		return gw ? 'gateway' : 'transit';
 	}
@@ -81,7 +87,9 @@
 			viaExitIface = availableExits[0].ndmsIface;
 		}
 		const ex = availableExits.find((x) => x.ndmsIface === viaExitIface) ?? null;
-		if (viaMode === 'gateway' && !ex?.gatewayIp && !deriveGatewayFromLocal(ex?.localAddr)) {
+		if (ex?.engine === 'ndms' && viaMode === 'gateway') {
+			viaMode = 'transit';
+		} else if (viaMode === 'gateway' && !ex?.gatewayIp && !deriveGatewayFromLocal(ex?.localAddr)) {
 			viaMode = 'transit';
 		}
 	}
@@ -89,6 +97,12 @@
 	function handleExitChange() {
 		const ex = availableExits.find((x) => x.ndmsIface === viaExitIface) ?? null;
 		const gw = ex?.gatewayIp || deriveGatewayFromLocal(ex?.localAddr);
+		if (ex?.engine === 'ndms') {
+			if (viaMode === 'gateway') {
+				viaMode = 'transit';
+			}
+			return;
+		}
 		if (viaMode === 'gateway' && !gw) {
 			viaMode = 'transit';
 		} else if (viaMode === 'transit' && gw && (!ex?.remoteHost || ex.remoteHost === hubHost)) {
@@ -97,15 +111,20 @@
 	}
 
 	async function loadExitsForEdit() {
-		const cached = app.systemInfo?.exits ?? [];
-		if (cached.length > 0) {
-			exits = cached.filter((x) => x.ndmsIface);
-		} else {
-			try {
-				const info = await api.systemInfo();
-				exits = (info.exits ?? []).filter((x) => x.ndmsIface);
-			} catch {
-				// ignore
+		try {
+			const list = await api.hubExits();
+			exits = (list ?? []).filter((x) => x.ndmsIface);
+		} catch {
+			const cached = app.systemInfo?.exits ?? [];
+			if (cached.length > 0) {
+				exits = cached.filter((x) => x.ndmsIface);
+			} else {
+				try {
+					const info = await api.systemInfo();
+					exits = (info.exits ?? []).filter((x) => x.ndmsIface);
+				} catch {
+					// ignore
+				}
 			}
 		}
 		if (!viaExitIface && exits.length > 0) {
@@ -439,11 +458,29 @@
 								<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
 									<div class="flex flex-col gap-1.5">
 										<label for="spokeViaExit" class="kl-label">Туннель</label>
-										{#if availableExits.length > 0}
+										{#if availableExits.length > 0 || savedViaMissing}
 											<select id="spokeViaExit" class="kl-select" bind:value={viaExitIface} onchange={handleExitChange} required>
-												{#each availableExits as ex (ex.ndmsIface)}
-													<option value={ex.ndmsIface}>{ex.name} ({ex.ndmsIface})</option>
-												{/each}
+												{#if savedViaMissing && spoke?.viaExitIface}
+													<option value={spoke.viaExitIface}>
+														{spoke.viaExitName ? `${spoke.viaExitName} (${spoke.viaExitIface})` : spoke.viaExitIface}
+													</option>
+												{/if}
+												{#if keenloomExits.length > 0 && ndmsExits.length > 0}
+													<optgroup label="Keenloom">
+														{#each keenloomExits as ex (ex.ndmsIface)}
+															<option value={ex.ndmsIface}>{ex.name} ({ex.ndmsIface})</option>
+														{/each}
+													</optgroup>
+													<optgroup label="Другие туннели Keenetic">
+														{#each ndmsExits as ex (ex.ndmsIface)}
+															<option value={ex.ndmsIface}>{ex.name} ({ex.ndmsIface})</option>
+														{/each}
+													</optgroup>
+												{:else}
+													{#each availableExits as ex (ex.ndmsIface)}
+														<option value={ex.ndmsIface}>{ex.name} ({ex.ndmsIface})</option>
+													{/each}
+												{/if}
 											</select>
 										{:else}
 											<input id="spokeViaExit" class="kl-input mono" type="text" placeholder="OpkgTun5" bind:value={viaExitIface} required />
@@ -461,6 +498,12 @@
 										</select>
 									</FormField>
 								</div>
+
+								{#if selectedExit?.kind === 'proxy'}
+									<span class="kl-hint">
+										Для подключения Proxy нужен протокол SOCKS5 с поддержкой UDP — через HTTP-прокси WireGuard не подключится.
+									</span>
+								{/if}
 
 								{#if viaMode === 'custom'}
 									<div class="flex flex-col gap-1.5 pt-1">

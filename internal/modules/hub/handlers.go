@@ -51,6 +51,10 @@ func (h *apiHandlers) Suggest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.mgr.Suggest(r.Context()))
 }
 
+func (h *apiHandlers) Exits(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, h.mgr.AvailableExits(r.Context()))
+}
+
 func (h *apiHandlers) CreateHub(w http.ResponseWriter, r *http.Request) {
 	var req CreateHubRequest
 	if err := decodeJSON(r, &req); err != nil {

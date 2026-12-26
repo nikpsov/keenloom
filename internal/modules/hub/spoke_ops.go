@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
@@ -33,9 +34,7 @@ func (m *Manager) DecodeInviteWithCheck(ctx context.Context, raw string) (*Decod
 		Invite:       inv,
 		HasWireGuard: true,
 	}
-	if m.pctx.Exits != nil {
-		res.AvailableExits = m.pctx.Exits.List()
-	}
+	res.AvailableExits = m.AvailableExits(ctx)
 	var allUsed []string
 	allUsed = append(allUsed, inv.HubSubnets...)
 	if m.pctx.OpkgTun != nil {
@@ -322,12 +321,86 @@ func (m *Manager) DisconnectSpoke(ctx context.Context) error {
 	return nil
 }
 
+// AvailableExits возвращает все доступные туннели для подключения Узла:
+// сначала активные клиентские выходы Keenloom (exitreg), затем сторонние туннели NDMS (OpkgTun, Wireguard, OpenVPN, SSTP, L2TP, PPTP, Proxy).
+func (m *Manager) AvailableExits(ctx context.Context) []exitreg.ExitDescriptor {
+	out := make([]exitreg.ExitDescriptor, 0)
+	seen := make(map[string]bool)
+
+	if m.pctx.Exits != nil {
+		for _, ex := range m.pctx.Exits.List() {
+			if ex.NDMSIface == "" {
+				continue
+			}
+			seen[ex.NDMSIface] = true
+			out = append(out, ex)
+		}
+	}
+
+	// Исключаем собственные интерфейсы Хаба/Узла.
+	cfg := m.store.Get()
+	if cfg.Spoke != nil && cfg.Spoke.NDMSIface != "" {
+		seen[cfg.Spoke.NDMSIface] = true
+	}
+	if cfg.Hub != nil && cfg.Hub.WG != nil && cfg.Hub.WG.NDMSIface != "" {
+		seen[cfg.Hub.WG.NDMSIface] = true
+	}
+
+	if m.pctx.OpkgTun != nil {
+		tunnels := m.pctx.OpkgTun.ListNDMSTunnels(ctx)
+		sort.Slice(tunnels, func(i, j int) bool {
+			if tunnels[i].Connected != tunnels[j].Connected {
+				return tunnels[i].Connected
+			}
+			return tunnels[i].NDMSIface < tunnels[j].NDMSIface
+		})
+		for _, t := range tunnels {
+			if t.NDMSIface == "" || seen[t.NDMSIface] {
+				continue
+			}
+			seen[t.NDMSIface] = true
+			name := t.Description
+			if name == "" {
+				name = t.NDMSIface
+			}
+			state := "down"
+			if t.Connected {
+				state = "up"
+			}
+			out = append(out, exitreg.ExitDescriptor{
+				InstanceID:  "ndms:" + t.NDMSIface,
+				Name:        name,
+				Engine:      "ndms",
+				Kind:        t.Kind,
+				KernelIface: t.KernelIface,
+				NDMSIface:   t.NDMSIface,
+				LocalAddr:   t.LocalAddr,
+				State:       state,
+			})
+		}
+	}
+	return out
+}
+
 // findExitByNDMSIface ищет активный клиентский выход в реестре по имени NDMS-интерфейса.
 func (m *Manager) findExitByNDMSIface(ndmsIface string) (exitreg.ExitDescriptor, bool) {
 	if m.pctx.Exits == nil || ndmsIface == "" {
 		return exitreg.ExitDescriptor{}, false
 	}
 	for _, ex := range m.pctx.Exits.List() {
+		if ex.NDMSIface == ndmsIface {
+			return ex, true
+		}
+	}
+	return exitreg.ExitDescriptor{}, false
+}
+
+// findAnyExitByNDMSIface ищет выход сначала в exitreg, а затем среди сторонних туннелей NDMS.
+func (m *Manager) findAnyExitByNDMSIface(ctx context.Context, ndmsIface string) (exitreg.ExitDescriptor, bool) {
+	if ex, ok := m.findExitByNDMSIface(ndmsIface); ok {
+		return ex, true
+	}
+	for _, ex := range m.AvailableExits(ctx) {
 		if ex.NDMSIface == ndmsIface {
 			return ex, true
 		}
@@ -369,7 +442,7 @@ func (m *Manager) resolveViaTunnelConfig(ctx context.Context, viaIface, requeste
 
 	switch reqMode {
 	case ViaModeGateway:
-		if ex, ok := m.findExitByNDMSIface(viaIface); ok {
+		if ex, ok := m.findAnyExitByNDMSIface(ctx, viaIface); ok {
 			if gw := deriveExitGateway(ex); gw != "" {
 				return ViaModeGateway, gw, nil
 			}

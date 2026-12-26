@@ -7,6 +7,25 @@ import (
 	"strings"
 )
 
+// NDMTunnelInfo описывает сторонний или системный туннель из NDMS /show/interface/.
+type NDMTunnelInfo struct {
+	NDMSIface   string
+	KernelIface string
+	Description string
+	LocalAddr   string
+	Connected   bool
+	Kind        string // "tun" | "proxy"
+}
+
+func isNDMSTunnelPrefix(id string) bool {
+	for _, prefix := range []string{"Wireguard", "OpkgTun", "OpenVPN", "Proxy", "SSTP", "L2TP", "PPTP"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // UpdateConnectionLabels returns WAN and VPN labels keyed by Linux device name.
 func (m *OpkgTunManager) UpdateConnectionLabels(ctx context.Context) map[string]string {
 	ifaces, _ := m.ListInterfaces(ctx)
@@ -16,10 +35,18 @@ func (m *OpkgTunManager) UpdateConnectionLabels(ctx context.Context) map[string]
 func updateConnectionLabels(ifaces map[string]map[string]any) map[string]string {
 	labels := make(map[string]string, len(ifaces))
 	for id, item := range ifaces {
-		if item["global"] != true && item["defaultgw"] != true &&
-			!strings.HasPrefix(id, "Wireguard") && !strings.HasPrefix(id, "OpkgTun") &&
-			!strings.HasPrefix(id, "OpenVPN") {
+		isTunnel := isNDMSTunnelPrefix(id)
+		isWAN := item["global"] == true || item["defaultgw"] == true
+		if !isTunnel && !isWAN {
 			continue
+		}
+		if state, _ := item["state"].(string); state == "down" {
+			continue
+		}
+		if !isTunnel {
+			if conn, _ := item["connected"].(string); conn == "no" {
+				continue
+			}
 		}
 		label, _ := item["description"].(string)
 		if label == "" {
@@ -33,6 +60,69 @@ func updateConnectionLabels(ifaces map[string]map[string]any) map[string]string 
 		}
 	}
 	return labels
+}
+
+// ListNDMSTunnels возвращает активные туннельные интерфейсы NDMS (OpkgTun, Wireguard, OpenVPN, SSTP, L2TP, PPTP, Proxy),
+// исключая служебные интерфейсы Хаба/Узла и серверные VK TURN.
+func (m *OpkgTunManager) ListNDMSTunnels(ctx context.Context) []NDMTunnelInfo {
+	ifaces, err := m.ListInterfaces(ctx)
+	if err != nil {
+		return nil
+	}
+	return listNDMSTunnels(ifaces)
+}
+
+func listNDMSTunnels(ifaces map[string]map[string]any) []NDMTunnelInfo {
+	out := make([]NDMTunnelInfo, 0)
+	for id, item := range ifaces {
+		if !isNDMSTunnelPrefix(id) {
+			continue
+		}
+		if state, _ := item["state"].(string); state == "down" {
+			continue
+		}
+		desc, _ := item["description"].(string)
+		desc = strings.TrimSpace(desc)
+		if strings.HasPrefix(desc, DescHub+" // ") ||
+			strings.HasPrefix(desc, DescNode+" // ") ||
+			strings.HasPrefix(desc, DescTunServer+" // ") {
+			continue
+		}
+		kernel := canonicalKernelName(id)
+		for _, key := range []string{"system-name", "interface-name"} {
+			if v, _ := item[key].(string); v != "" && !strings.EqualFold(v, id) {
+				kernel = v
+				break
+			}
+		}
+		localAddr := ""
+		if addrStr, _ := item["address"].(string); addrStr != "" {
+			if ip := net.ParseIP(strings.TrimSpace(addrStr)).To4(); ip != nil {
+				localAddr = ip.String()
+				if maskStr, _ := item["mask"].(string); maskStr != "" {
+					if maskIP := net.ParseIP(strings.TrimSpace(maskStr)).To4(); maskIP != nil {
+						if ones, bits := net.IPMask(maskIP).Size(); bits == 32 && ones > 0 {
+							localAddr = fmt.Sprintf("%s/%d", ip.String(), ones)
+						}
+					}
+				}
+			}
+		}
+		conn, _ := item["connected"].(string)
+		kind := "tun"
+		if strings.HasPrefix(id, "Proxy") {
+			kind = "proxy"
+		}
+		out = append(out, NDMTunnelInfo{
+			NDMSIface:   id,
+			KernelIface: kernel,
+			Description: desc,
+			LocalAddr:   localAddr,
+			Connected:   conn == "yes",
+			Kind:        kind,
+		})
+	}
+	return out
 }
 
 func (m *OpkgTunManager) ListPolicies(ctx context.Context) ([]PolicyInfo, error) {
