@@ -77,7 +77,8 @@ tar --format=ustar --numeric-owner --owner=0 --group=0 \
 tar --format=ustar --numeric-owner --owner=0 --group=0 \
     -C "$WORK/data" -czf "$WORK/data.tar.gz" ./opt
 
-OUT_IPK="$DIST_DIR/keenloom_${VERSION}_${ARCH}.ipk"
+# GitHub Releases заменяет ~ в имени файла. В поле Version сохраняем исходный номер.
+OUT_IPK="$DIST_DIR/keenloom_${VERSION//\~/-}_${ARCH}.ipk"
 tar --format=ustar --numeric-owner --owner=0 --group=0 \
     -C "$WORK" -czf "$OUT_IPK" ./debian-binary ./data.tar.gz ./control.tar.gz
 

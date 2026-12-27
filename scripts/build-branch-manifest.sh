@@ -16,15 +16,16 @@ BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 MANIFEST="$IPK_DIR/branch-manifest.json"
 INSTALLER="$IPK_DIR/install-branch.sh"
 
-python3 - "$BRANCH" "$SLUG" "$TAG" "$VERSION" "$COMMIT" "$BUILT_AT" "$IPK_DIR" "$MANIFEST" <<'PY'
+FILE_VERSION="${VERSION//\~/-}"
+python3 - "$BRANCH" "$SLUG" "$TAG" "$VERSION" "$COMMIT" "$BUILT_AT" "$IPK_DIR" "$MANIFEST" "$FILE_VERSION" <<'PY'
 import hashlib, json, os, sys
 
-branch, slug, tag, version, commit, built_at, ipk_dir, out_path = sys.argv[1:9]
+branch, slug, tag, version, commit, built_at, ipk_dir, out_path, file_version = sys.argv[1:10]
 arches = ["aarch64-3.10", "mipsel-3.4", "mips-3.4"]
 packages = {}
 
 for arch in arches:
-    fname = f"keenloom_{version}_{arch}.ipk"
+    fname = f"keenloom_{file_version}_{arch}.ipk"
     fpath = os.path.join(ipk_dir, fname)
     if not os.path.isfile(fpath):
         raise SystemExit(f"ERROR: missing expected IPK: {fpath}")
@@ -87,7 +88,7 @@ ARCH="\$(detect_arch)" || {
     exit 1
 }
 
-FILE="keenloom_\${VERSION}_\${ARCH}.ipk"
+FILE="keenloom_${FILE_VERSION}_\${ARCH}.ipk"
 WORK="\$(mktemp -d /tmp/keenloom-install.XXXXXX)"
 trap 'rm -f "\$WORK/package.ipk" "\$WORK/SHA256SUMS.txt"; rmdir "\$WORK"' EXIT
 TMP_IPK="\$WORK/package.ipk"
