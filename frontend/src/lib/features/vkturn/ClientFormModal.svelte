@@ -94,6 +94,9 @@
 	let exposeInNdms = $state(true);
 	let selectedPolicies = $state<string[]>([]);
 	let bindWan = $state('');
+	const clientCore = $derived(app.getComponent('vk-turn')?.cores?.find(c => c.engine === engine));
+	const canBind = $derived(clientCore?.wanBinding?.supported === true);
+	const incompatible = $derived(!canBind && Boolean(bindWan));
 	let activationMode = $state<ActivationMode>('always');
 	let healthCheck = $state(false);
 
@@ -329,7 +332,7 @@
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
-		if (saving) return;
+		if (saving || incompatible) return;
 		if (!isEdit && !decoded) return;
 		saving = true;
 		try {
@@ -589,18 +592,19 @@
 										id="cliBindWan"
 										class="kl-select"
 										bind:value={bindWan}
-										onchange={() => {
-											if (!bindWan) activationMode = 'always';
+										disabled={!canBind && !bindWan}
+										onchange={(event) => {
+											if (!event.currentTarget.value) activationMode = 'always';
 										}}
 									>
 										<option value="">Авто (системный маршрут)</option>
 										{#each wans as w (w.id)}
-											<option value={w.id}>
+											<option value={w.id} disabled={!canBind}>
 												{w.description ? `${w.description} (${w.id})` : w.id}{w.connected === false ? ' — не в сети' : ''}
 											</option>
 										{/each}
 										{#if bindWan && !wans.some((w) => w.id === bindWan)}
-											<option value={bindWan}>{bindWan} (сохранено)</option>
+											<option value={bindWan} disabled={!canBind}>{bindWan} (сохранено)</option>
 										{/if}
 									</select>
 								</FormField>
@@ -614,7 +618,7 @@
 										id="cliActivationMode"
 										class="kl-select"
 										bind:value={activationMode}
-										disabled={!bindWan}
+										disabled={!canBind || !bindWan}
 									>
 										{#each choices.activation as [value, label] (value)}
 											<option {value}>{label}</option>
@@ -623,7 +627,22 @@
 								</FormField>
 							</div>
 
-							{#if bindWan && activationMode === 'auto'}
+							{#if !canBind}
+								<div class="text-[12px] px-3 py-2 rounded-md bg-accent-soft text-text">
+									{#if incompatible}
+										Чтобы сохранить изменения, выберите «Авто (системный маршрут)» или обновите ядро.
+									{/if}
+									Для выбора модема или другого подключения и автоматического резервирования
+									установите клиентское ядро {engine.toUpperCase()}
+									{#if clientCore?.wanBinding?.minimum}{clientCore.wanBinding.minimum} или новее{/if}.
+									{#if clientCore?.version?.startsWith('manual')}
+										Поддержку этой функции в загруженном вручную ядре подтвердить не удалось.
+									{:else if clientCore?.version && isCoreInstalled(engine, 'client')}
+										Сейчас установлена версия {clientCore.version}.
+									{/if}
+									<a class="underline" href="/settings?tab=components">Открыть компоненты</a>
+								</div>
+							{:else if bindWan && activationMode === 'auto'}
 								<div class="text-[12px] px-3 py-2 rounded-md bg-accent-soft text-text">
 									Поставьте интерфейс этого туннеля <strong>выше модема</strong> (и ниже проводного WAN, если он есть) в «Приоритетах подключений» Keenetic. Штатный Ping Check на модеме включать не нужно.
 								</div>
@@ -875,7 +894,7 @@
 				{:else}
 					<button type="button" class="kl-btn" onclick={() => (step = 1)}>← Назад</button>
 				{/if}
-				<button type="submit" class="kl-btn kl-btn-primary" disabled={saving}>
+				<button type="submit" class="kl-btn kl-btn-primary" disabled={saving || incompatible}>
 					{#if saving}
 						{isEdit ? 'Сохранение…' : 'Подключение…'}
 					{:else}

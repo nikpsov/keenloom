@@ -70,6 +70,10 @@ func (m *Manager) startLocked(ctx context.Context, id string, existingBackoff *r
 		return fmt.Errorf("движок %q не зарегистрирован", inst.Engine)
 	}
 
+	if err := m.validateBinding(inst); err != nil {
+		return err
+	}
+
 	// Проверяем наличие требуемых бинарников ядра.
 	for _, bin := range adapter.RequiredBinaries(inst.Role, inst.Config) {
 		if !m.cores.HasBinary(inst.Engine, bin) {

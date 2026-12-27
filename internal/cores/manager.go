@@ -39,6 +39,7 @@ type InstalledMeta struct {
 }
 
 type CoreStatus struct {
+	WANBinding             WANBinding   `json:"wanBinding"`
 	Engine                 string       `json:"engine"`
 	Arch                   string       `json:"arch"`
 	Installed              bool         `json:"installed"`
@@ -203,7 +204,8 @@ func (m *Manager) ListStatusFor(engines []string) []CoreStatus {
 	out := make([]CoreStatus, 0, len(engines))
 	for _, eng := range engines {
 		st := CoreStatus{Engine: eng, Arch: m.arch}
-		if meta, err := m.readInstalledMeta(eng); err == nil {
+		meta, err := m.readInstalledMeta(eng)
+		if err == nil {
 			st.Installed = true
 			st.Version = meta.Version
 			st.Binaries = meta.Binaries
@@ -228,6 +230,11 @@ func (m *Manager) ListStatusFor(engines []string) []CoreStatus {
 			}
 		}
 		st.Roles = m.roleStatus(eng, manifest)
+		for _, role := range st.Roles {
+			if role.Role == "client" {
+				st.WANBinding = wanBinding(eng, meta, role.Installed)
+			}
+		}
 		if hasFree {
 			st.FreeBytes = &free
 		}
@@ -532,7 +539,11 @@ func (m *Manager) Purge(engine string) error {
 }
 
 func (m *Manager) readInstalledMeta(engine string) (InstalledMeta, error) {
-	raw, err := os.ReadFile(filepath.Join(m.baseDir, engine, "meta.json"))
+	return readMetaFile(filepath.Join(m.baseDir, engine, "meta.json"))
+}
+
+func readMetaFile(path string) (InstalledMeta, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return InstalledMeta{}, err
 	}

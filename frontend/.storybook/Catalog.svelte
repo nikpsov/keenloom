@@ -10,6 +10,24 @@
 	import MoreMenu from '$lib/components/ui/MoreMenu.svelte';
 	import type { InstanceView } from '$lib/api';
 
+	import { app } from '$lib/app.svelte';
+	import { onMount } from 'svelte';
+
+	onMount(() => {
+		if (example !== 'edit') return;
+		const previous = app.components;
+		app.components = [{
+			id: 'vk-turn', name: 'VK TURN', description: '', category: 'tunnels',
+			status: 'available', state: 'active', enabled: true, installed: true,
+			cores: [{
+				engine: 'mrtt', arch: 'aarch64', version: '1.8.0-kl7', installed: true,
+				binaries: ['mrtt-client'], updateAvailable: false,
+				wanBinding: { supported: true, minimum: '1.8.0-kl7' }
+			}]
+		}];
+		return () => { app.components = previous; };
+	});
+
 	const sampleClient: InstanceView = {
 		id: 'demo', name: 'Домашний туннель', role: 'client', engine: 'mrtt',
 		enabled: false, ifaceMode: 'tun', exposeInNdms: true, authMode: 'vk_teams',

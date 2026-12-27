@@ -6,10 +6,21 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nikpsov/keenloom/internal/cores"
 	"github.com/nikpsov/keenloom/internal/engines"
 	"github.com/nikpsov/keenloom/internal/engines/qwdtt"
 	"github.com/nikpsov/keenloom/internal/netctrl"
 )
+
+func (m *Manager) validateBinding(inst engines.Instance) error {
+	if inst.Role != engines.RoleClient || strings.TrimSpace(inst.BindWAN) == "" {
+		return nil
+	}
+	if m.cores == nil {
+		return errors.New("не удалось проверить версию клиентского ядра")
+	}
+	return cores.RequireWANBinding(inst.Engine, m.cores.BinaryPath(inst.Engine, inst.Engine+"-client"))
+}
 
 func (m *Manager) validateInstance(ctx context.Context, inst engines.Instance, excludeID string) error {
 	name := strings.TrimSpace(inst.Name)
@@ -35,7 +46,7 @@ func (m *Manager) validateInstance(ctx context.Context, inst engines.Instance, e
 		if mode == engines.ActivationAuto && strings.TrimSpace(inst.BindWAN) == "" {
 			return errors.New("для режима «Авто (при ограничениях)» выберите базовое подключение (WAN / модем)")
 		}
-		return nil
+		return m.validateBinding(inst)
 	}
 
 	cfg := parseServerNetCfg(inst)

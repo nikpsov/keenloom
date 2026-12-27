@@ -5,13 +5,13 @@ const core = {
 	engine: 'mrtt', installed: true, updateAvailable: false, arch: 'aarch64',
 	version: '1.0', binaries: [], roles: ['client', 'server'].map(role => ({ role, installed: true, installedBytes: 1024 }))
 };
-const components = ['vk-turn', 'hub', 'demo'].map(id => ({
+export const components = ['vk-turn', 'hub', 'demo'].map(id => ({
 	id, name: id === 'vk-turn' ? 'VK TURN' : id === 'hub' ? 'Хаб' : 'Тестовый модуль',
 	description: 'Описание модуля', state: id === 'demo' ? 'not_installed' : 'active',
 	installed: id !== 'demo', enabled: id !== 'demo', category: 'vpn', status: 'available',
 	cores: id === 'vk-turn' ? [core] : id === 'demo' ? [{ ...core, installed: false, roles: [] }] : []
 }));
-const instances = ['client', 'server'].map(role => ({
+export const instances = ['client', 'server'].map(role => ({
 	id: role, name: role === 'server' ? 'Домашний сервер' : 'Домашний клиент с очень длинным названием для проверки переноса',
 	role, engine: 'mrtt', enabled: false, ifaceMode: 'tun', authMode: 'vk_teams',
 	config: { host: 'router.example', externalHost: 'router.example', subnet: '10.9.0.0/24' },

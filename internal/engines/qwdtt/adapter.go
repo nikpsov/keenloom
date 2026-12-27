@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/cores"
 	"github.com/nikpsov/keenloom/internal/engines"
 	"github.com/nikpsov/keenloom/internal/runtime"
 )
@@ -351,8 +352,8 @@ func (a *Adapter) BuildClientSpec(
 		args = append(args, "-go-dns", d)
 	}
 	if bindIface := strings.TrimSpace(engines.BindIfaceFromContext(ctx)); bindIface != "" {
-		if !SupportsBindIface(bin) {
-			return nil, errors.New("установленное ядро qWDTT не поддерживает привязку к подключению — обновите ядро в «Настройки → Компоненты»")
+		if err := cores.RequireWANBinding("qwdtt", bin); err != nil {
+			return nil, err
 		}
 		args = append(args, "-bind-iface", bindIface)
 	}
@@ -522,27 +523,6 @@ func SupportsUnixAdmin(binPath string) bool {
 		return false
 	}
 	return versionSupportsUnixAdmin(meta.Version)
-}
-
-// SupportsBindIface проверяет по meta.json рядом с бинарником qwdtt-client, поддерживает ли ядро
-// флаг -bind-iface (появился в 1.5.1-kl9).
-func SupportsBindIface(binPath string) bool {
-	if strings.TrimSpace(binPath) == "" {
-		return false
-	}
-	metaPath := filepath.Join(filepath.Dir(binPath), "meta.json")
-	raw, err := os.ReadFile(metaPath)
-	if err != nil {
-		// В тестах и при ручном запуске без meta.json не блокируем.
-		return goRuntime.GOOS != "linux"
-	}
-	var meta struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return false
-	}
-	return versionAtLeast(meta.Version, 1, 5, 1, 9)
 }
 
 func versionSupportsUnixAdmin(ver string) bool {

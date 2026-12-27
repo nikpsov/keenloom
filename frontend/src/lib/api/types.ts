@@ -346,6 +346,7 @@ export interface AccountMeta {
 }
 
 export interface CoreStatus {
+	wanBinding?: { supported: boolean; minimum: string };
 	freeBytes?: number;
 	roles?: { role: 'server' | 'client'; installed: boolean; installedBytes: number; downloadBytes?: number }[];
 	engine: string;

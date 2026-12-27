@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/cores"
 	"github.com/nikpsov/keenloom/internal/engines"
 	"github.com/nikpsov/keenloom/internal/runtime"
 	"github.com/nikpsov/keenloom/internal/turnbroker"
@@ -189,8 +190,8 @@ func (a *Adapter) BuildClientSpec(
 		args = append(args, "-native-srtp", cfg.NativeSRTP)
 	}
 	if bindIface := strings.TrimSpace(engines.BindIfaceFromContext(ctx)); bindIface != "" {
-		if !SupportsBindIface(bin) {
-			return nil, errors.New("установленное ядро MRTT не поддерживает привязку к подключению — обновите ядро в «Настройки → Компоненты»")
+		if err := cores.RequireWANBinding("mrtt", bin); err != nil {
+			return nil, err
 		}
 		args = append(args, "-bind-iface", bindIface)
 	}
@@ -522,53 +523,4 @@ func (a *Adapter) HandleControlLine(
 
 func (a *Adapter) FatalLogSignatures() []string {
 	return engines.CommonFatalLogSignatures("Подключение без авторизации отключено")
-}
-
-// SupportsBindIface проверяет по meta.json рядом с бинарником mrtt-client, поддерживает ли ядро
-// флаг -bind-iface (появился в 1.8.0-kl7).
-func SupportsBindIface(binPath string) bool {
-	if strings.TrimSpace(binPath) == "" {
-		return false
-	}
-	metaPath := filepath.Join(filepath.Dir(binPath), "meta.json")
-	raw, err := os.ReadFile(metaPath)
-	if err != nil {
-		return goRuntime.GOOS != "linux"
-	}
-	var meta struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return false
-	}
-	return versionSupportsBindIface(meta.Version)
-}
-
-func versionSupportsBindIface(ver string) bool {
-	v := strings.ToLower(strings.TrimSpace(ver))
-	if v == "" {
-		return false
-	}
-	if v == "manual" || v == "manual-upload" {
-		return true
-	}
-	base, suffix, hasDash := strings.Cut(strings.TrimPrefix(v, "v"), "-")
-	parts := strings.Split(base, ".")
-	if len(parts) < 3 {
-		return false
-	}
-	maj, err1 := strconv.Atoi(parts[0])
-	min, err2 := strconv.Atoi(parts[1])
-	pat, err3 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil {
-		return false
-	}
-	if maj > 1 || (maj == 1 && min > 8) || (maj == 1 && min == 8 && pat > 0) {
-		return true
-	}
-	if maj == 1 && min == 8 && pat == 0 && hasDash && strings.HasPrefix(suffix, "kl") {
-		n, err := strconv.Atoi(strings.TrimPrefix(suffix, "kl"))
-		return err == nil && n >= 7
-	}
-	return false
 }

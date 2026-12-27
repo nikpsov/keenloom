@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { isolate } from './fixtures.mjs';
+import { isolate, components, instances } from './fixtures.mjs';
 import { checkRecording } from './recording.mjs';
 import { checkBackground } from './background.mjs';
 
@@ -122,6 +122,41 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 	const key = width + '-' + theme;
 	test.describe(key, () => {
 		test.use({ viewport: { width, height: 820 }, colorScheme: theme });
+		test('Выбор подключения зависит от установленного клиента', async ({ page }) => {
+			const supported = width === 1440;
+			const saved = width === 768;
+			const wanBinding = { supported, minimum: '1.8.0-kl7' };
+			await page.route('**/api/components', route => route.fulfill({ json: components.map(c =>
+				c.id === 'vk-turn' ? { ...c, cores: c.cores.map(core => ({ ...core, wanBinding,
+					version: supported ? '1.8.0-kl7' : saved ? 'manual-upload' : '1.8.0-kl6' })) } : c) }));
+			await page.route('**/api/ndms/policies', route => route.fulfill({ json: { policies: [], wans: [{ id: 'UsbLte0' }] } }));
+			if (saved) await page.route('**/api/modules/vk-turn/instances', route => route.fulfill({ json:
+				instances.map(i => i.role === 'client' ? { ...i, bindWan: 'UsbLte0', activationMode: 'auto' } : i) }));
+			await page.goto('http://panel.test/vk-turn/clients');
+			await page.getByRole('button', { name: /^Изменить/ }).first().click();
+			const wan = page.locator('#cliBindWan');
+			const mode = page.locator('#cliActivationMode');
+			const submit = page.locator('dialog[open] button[type=submit]');
+			await expect(wan).toBeVisible();
+			await expect(mode).toBeDisabled();
+			if (supported) {
+				await wan.selectOption('UsbLte0');
+				await expect(mode).toBeEnabled();
+			} else {
+				await expect(page.getByRole('link', {name:'Открыть компоненты'})).toHaveAttribute('href','/settings?tab=components');
+				await expect(page.locator('dialog[open]')).toContainText('1.8.0-kl7');
+				if (saved) {
+					await expect(submit).toBeDisabled();
+					await wan.selectOption('');
+					await expect(mode).toHaveValue('always');
+				}
+				await expect(wan).toBeDisabled();
+			}
+			await expect(submit).toBeEnabled();
+			await checkWidth(page);
+			await page.keyboard.press('Escape');
+			await expect(wan).toBeHidden();
+		});
 		test('Диагностика по запросу', async ({ page }) => {
 			await checkRecording(page);
 			await checkWidth(page);
