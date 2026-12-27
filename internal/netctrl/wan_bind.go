@@ -30,10 +30,11 @@ func ValidLinuxIface(name string) bool {
 }
 
 type wanBindSlot struct {
-	table  int
-	ndmsID string
-	wan    ndms.WANInfo
-	refs   map[string]struct{}
+	table               int
+	ndmsID              string
+	wan                 ndms.WANInfo
+	refs                map[string]struct{}
+	refreshing, pending bool
 }
 
 // WANBindManager поддерживает выделенные таблицы маршрутизации и правила `ip rule oif <iface> lookup <T>`
@@ -180,6 +181,41 @@ func (m *WANBindManager) releaseLocked(ctx context.Context, refID string) {
 	}
 }
 
+// RefreshEvents объединяет всплески хуков одного WAN. Пока читается RCI,
+// оставляем максимум один запрос на повторную сверку.
+func (m *WANBindManager) RefreshEvents(ctx context.Context, events []ndms.Event, fetch func(context.Context, string) (ndms.WANInfo, bool, error)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for sys, slot := range m.slots {
+		for _, ev := range events {
+			if ev.ID == "" || !strings.EqualFold(ev.ID, slot.ndmsID) || (ev.Type != "ifipchanged" && ev.Type != "iflayerchanged") {
+				continue
+			}
+			if slot.refreshing {
+				slot.pending = true
+				break
+			}
+			slot.refreshing = true
+			id := slot.ndmsID
+			go func() {
+				for {
+					rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+					m.RefreshByNDMSID(rctx, id, fetch)
+					cancel()
+					m.mu.Lock()
+					again := slot.pending && m.slots[sys] == slot && ctx.Err() == nil
+					slot.refreshing, slot.pending = again, false
+					m.mu.Unlock()
+					if !again {
+						return
+					}
+				}
+			}()
+			break
+		}
+	}
+}
+
 // RefreshByNDMSID обновляет маршрут в таблице привязки, если у отслеживаемого WAN сменился IP или шлюз
 // (вызывается по событиям NDMS ifipchanged / iflayerchanged).
 func (m *WANBindManager) RefreshByNDMSID(ctx context.Context, ndmsID string, fetchWAN func(context.Context, string) (ndms.WANInfo, bool, error)) {
@@ -193,9 +229,11 @@ func (m *WANBindManager) RefreshByNDMSID(ctx context.Context, ndmsID string, fet
 
 	m.mu.Lock()
 	var matchedSys string
+	var original *wanBindSlot
 	for sysName, slot := range m.slots {
 		if strings.EqualFold(slot.ndmsID, ndmsID) {
 			matchedSys = sysName
+			original = slot
 			break
 		}
 	}
@@ -221,7 +259,7 @@ func (m *WANBindManager) RefreshByNDMSID(ctx context.Context, ndmsID string, fet
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	slot := m.slots[matchedSys]
-	if slot == nil {
+	if slot != original || !strings.EqualFold(slot.ndmsID, ndmsID) || ctx.Err() != nil {
 		return
 	}
 	slot.wan = wan

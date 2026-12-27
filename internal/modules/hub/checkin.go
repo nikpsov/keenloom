@@ -33,7 +33,7 @@ func (m *Manager) ensureSpokeCheckinLoop() {
 		var nextRepair time.Time
 		for {
 			wait := 60 * time.Second
-			if m.hasSpokePendingTransport() {
+			if pending, _ := m.store.spokeTransportState(); pending {
 				wait = 10 * time.Second
 			}
 			if attempt < len(backoff) {
@@ -41,6 +41,7 @@ func (m *Manager) ensureSpokeCheckinLoop() {
 			}
 			m.spokeMu.Lock()
 			updated := m.spokeUpdated
+			ready := m.spokeReady
 			changed, waiting, retry := m.exitChanged, m.waitingExit, m.retrySpoke
 			m.spokeMu.Unlock()
 			var tick <-chan time.Time
@@ -63,6 +64,28 @@ func (m *Manager) ensureSpokeCheckinLoop() {
 				return
 			case <-tick:
 			}
+			// Даём KeeneticOS до 15 секунд от запуска цикла, включая первые 3 секунды.
+			// Смена выхода, пауза и повторная настройка прерывают ожидание.
+			if ready != nil && !retry {
+				select {
+				case <-loopCtx.Done():
+					return
+				case <-updated:
+					continue
+				case <-changed:
+					continue
+				case <-ready:
+				case <-time.After(12 * time.Second):
+					m.logf("Событие готовности IPv4 не получено, проверяем связь с Хабом")
+				}
+				m.spokeMu.Lock()
+				if updated != m.spokeUpdated {
+					m.spokeMu.Unlock()
+					continue
+				}
+				m.spokeReady = nil
+				m.spokeMu.Unlock()
+			}
 			if retry && time.Now().After(nextRepair) {
 				_ = m.applySpokeRuntime(loopCtx)
 				nextRepair = time.Now().Add(time.Minute)
@@ -76,13 +99,14 @@ func (m *Manager) ensureSpokeCheckinLoop() {
 				if attempt == len(backoff) {
 					attempt = 0
 				}
-				if consecErrs >= 3 && !m.hasSpokePendingTransport() && time.Now().After(nextRepair) {
+				pending, previous := m.store.spokeTransportState()
+				if consecErrs >= 3 && !pending && time.Now().After(nextRepair) {
 					m.logf("Нет связи с хабом, повторная настройка WireGuard и маршрутов")
 					_ = m.applySpokeRuntime(loopCtx)
 					nextRepair = time.Now().Add(time.Minute)
 				}
-				if m.hasSpokePendingTransport() && consecErrs >= 2 {
-					if !m.hasSpokePrevTransport() {
+				if pending && consecErrs >= 2 {
+					if !previous {
 						if m.switchSpokeToPendingTransport(loopCtx) {
 							consecErrs = 0
 							attempt = 0 // сразу пробуем check-in на новом транспорте через 3s
@@ -103,16 +127,6 @@ func (m *Manager) ensureSpokeCheckinLoop() {
 			}
 		}
 	}()
-}
-
-func (m *Manager) hasSpokePendingTransport() bool {
-	cfg := m.store.Get()
-	return cfg.Role == RoleSpoke && cfg.Spoke != nil && cfg.Spoke.IsEnabled() && cfg.Spoke.PendingTransport != nil
-}
-
-func (m *Manager) hasSpokePrevTransport() bool {
-	cfg := m.store.Get()
-	return cfg.Role == RoleSpoke && cfg.Spoke != nil && cfg.Spoke.PrevPort > 0
 }
 
 func (m *Manager) switchSpokeToPendingTransport(ctx context.Context) bool {
@@ -299,12 +313,9 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 	m.rtMu.Unlock()
 
 	if !equalRemotePeers(sp.RemotePeers, storedPeers) {
-		prevPeerCount := len(sp.RemotePeers)
+		routesChanged = routesChanged || (sp.AllowSpokeToSpoke && !samePeerRoutes(sp.RemotePeers, storedPeers))
 		sp.RemotePeers = storedPeers
 		metaChanged = true
-		if len(storedPeers) != prevPeerCount {
-			routesChanged = true
-		}
 	}
 	needTransportAck := false
 	if resp.PendingTransport != nil {

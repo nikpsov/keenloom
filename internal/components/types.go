@@ -70,6 +70,7 @@ type PlatformContext struct {
 	Settings     *config.SettingsStore
 	NDMS         *ndms.Client
 	OpkgTun      *ndms.OpkgTunManager
+	IPv4Gate     *ndms.IPv4Gate
 	Exits        *exitreg.Registry
 	Firewall     *netctrl.FirewallManager
 	WANBind      *netctrl.WANBindManager

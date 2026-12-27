@@ -294,3 +294,42 @@ func TestRCITokenRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveSpoolAndGate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events")
+	if err := os.WriteFile(path, []byte("type=ifdestroyed&id=Wireguard5\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewLiveSpoolReader(path)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("type=iflayerchanged&id=Wireguard5&layer=ipv4&level=running&t=42.01\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.Drain()
+	if err != nil || len(events) != 1 || events[0].Uptime != "42.01" {
+		t.Fatal(events, err)
+	}
+	var gate IPv4Gate
+	old := gate.Arm("Wireguard4")
+	ready := gate.Arm("Wireguard5")
+	gate.Observe([]Event{events[0], {ID: "Wireguard5", Type: "ifdestroyed"}, {ID: "Wireguard4", Type: "iflayerchanged", Layer: "ipv4", Level: "running"}, {ID: "Wireguard5", Type: "iflayerchanged", Layer: "ipv6", Level: "running"}})
+	select {
+	case <-old:
+		t.Fatal("old waiter")
+	case <-ready:
+		t.Fatal("obsolete event")
+	default:
+	}
+	gate.Observe(events)
+	gate.Observe(events)
+	select {
+	case <-ready:
+	default:
+		t.Fatal("waiter did not wake up")
+	}
+}

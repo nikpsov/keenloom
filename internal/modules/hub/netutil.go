@@ -144,6 +144,18 @@ func equalStringMap(a, b map[string]string) bool {
 	return maps.Equal(a, b)
 }
 
+func samePeerRoutes(a, b []RemotePeerInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].TunnelIP != b[i].TunnelIP {
+			return false
+		}
+	}
+	return true
+}
+
 func equalRemotePeers(a, b []RemotePeerInfo) bool {
 	if len(a) != len(b) {
 		return false

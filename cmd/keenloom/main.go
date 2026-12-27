@@ -110,22 +110,21 @@ func main() {
 	opkgMgr := ndms.NewOpkgTunManager(rci, netctrl.IsTUNHeld)
 	wanBindMgr := netctrl.NewWANBindManager(netctrl.WANBindDeps{})
 
+	var ipv4Gate *ndms.IPv4Gate
 	hooksInstalled := false
 	spoolPath := filepath.Join(paths.HooksDir(), "ndm-hooks")
 	if runtime.GOOS == "linux" {
 		if err := os.MkdirAll(paths.HooksDir(), 0o755); err == nil {
 			if err := ndms.InstallHooks(spoolPath); err == nil {
 				hooksInstalled = true
-				spool := ndms.NewSpoolReader(spoolPath)
-				go spool.Watch(rootCtx, func(ev ndms.Event) {
-					log.Printf("[ndm-hook] type=%s id=%s layer=%s level=%s", ev.Type, ev.ID, ev.Layer, ev.Level)
-					if ev.ID != "" && (ev.Type == "ifipchanged" || ev.Type == "iflayerchanged") {
-						go func(ndmsID string) {
-							rctx, cancel := context.WithTimeout(rootCtx, 8*time.Second)
-							defer cancel()
-							wanBindMgr.RefreshByNDMSID(rctx, ndmsID, opkgMgr.GetWAN)
-						}(ev.ID)
+				spool := ndms.NewLiveSpoolReader(spoolPath)
+				ipv4Gate = &ndms.IPv4Gate{}
+				go spool.Watch(rootCtx, func(events []ndms.Event) {
+					ipv4Gate.Observe(events)
+					for _, ev := range events {
+						log.Printf("[ndm-hook] type=%s id=%s layer=%s level=%s uptime=%s", ev.Type, ev.ID, ev.Layer, ev.Level, ev.Uptime)
 					}
+					wanBindMgr.RefreshEvents(rootCtx, events, opkgMgr.GetWAN)
 				})
 			}
 		}
@@ -160,6 +159,7 @@ func main() {
 		Settings:     settings,
 		NDMS:         rci,
 		OpkgTun:      opkgMgr,
+		IPv4Gate:     ipv4Gate,
 		Exits:        exits,
 		Firewall:     fwMgr,
 		WANBind:      wanBindMgr,

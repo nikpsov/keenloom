@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/config"
@@ -112,6 +113,61 @@ func NewSpoolReader(path string) *SpoolReader {
 	return &SpoolReader{path: path}
 }
 
+// NewLiveSpoolReader пропускает события, записанные до запуска службы.
+// Активное состояние восстанавливается из конфигурации, а не из истории хуков.
+func NewLiveSpoolReader(path string) *SpoolReader {
+	s := NewSpoolReader(path)
+	if info, err := os.Stat(path); err == nil {
+		s.offset = info.Size()
+	}
+	return s
+}
+
+// IPv4Gate хранит одно ожидание первого подключения узла. Повторная настройка
+// заменяет ожидание, без фоновых задач и опроса RCI.
+type IPv4Gate struct {
+	mu    sync.Mutex
+	iface string
+	ready chan struct{}
+}
+
+func (g *IPv4Gate) Arm(iface string) <-chan struct{} {
+	if g == nil || iface == "" {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.iface = iface
+	g.ready = make(chan struct{})
+	return g.ready
+}
+
+func (g *IPv4Gate) Observe(events []Event) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ready == nil {
+		return
+	}
+	running := false
+	for _, ev := range events {
+		if ev.ID != g.iface {
+			continue
+		}
+		switch ev.Type {
+		case "ifcreated", "ifdestroyed":
+			running = false
+		case "iflayerchanged":
+			if ev.Layer == "ipv4" {
+				running = ev.Level == "running"
+			}
+		}
+	}
+	if running {
+		close(g.ready)
+		g.ready = nil
+	}
+}
+
 // Drain считывает новые строки с последнего offset и ротирует файл при превышении 256 КБ.
 func (s *SpoolReader) Drain() ([]Event, error) {
 	f, err := os.Open(s.path)
@@ -155,13 +211,14 @@ func (s *SpoolReader) Drain() ([]Event, error) {
 
 	if s.offset >= spoolCap {
 		_ = f.Close()
-		_ = os.Rename(s.path, s.path+".1")
-		s.offset = 0
+		if err := os.Rename(s.path, s.path+".1"); err == nil {
+			s.offset = 0
+		}
 	}
 	return events, nil
 }
 
-// The spool is for diagnostics only. Back off while idle, keeping a bounded delay.
+// Между сериями событий читаем спул реже.
 func nextSpoolDelay(previous time.Duration, active bool) time.Duration {
 	if active {
 		return 500 * time.Millisecond
@@ -170,7 +227,7 @@ func nextSpoolDelay(previous time.Duration, active bool) time.Duration {
 }
 
 // Watch запускает фоновый цикл чтения спула до отмены контекста.
-func (s *SpoolReader) Watch(ctx context.Context, onEvent func(Event)) {
+func (s *SpoolReader) Watch(ctx context.Context, onBatch func([]Event)) {
 	delay := 500 * time.Millisecond
 	ticker := time.NewTimer(delay)
 	defer ticker.Stop()
@@ -182,8 +239,8 @@ func (s *SpoolReader) Watch(ctx context.Context, onEvent func(Event)) {
 			events, err := s.Drain()
 			delay = nextSpoolDelay(delay, err == nil && len(events) > 0)
 			ticker.Reset(delay)
-			for _, ev := range events {
-				onEvent(ev)
+			if len(events) > 0 {
+				onBatch(events)
 			}
 		}
 	}

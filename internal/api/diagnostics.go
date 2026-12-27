@@ -20,6 +20,10 @@ import (
 )
 
 var (
+	reAuthUser       = regexp.MustCompile(`(?im)(\[auth\][^\r\n"]*?)"(?:\\.|[^"\\\r\n])*"`)
+	reHubName        = regexp.MustCompile(`(?im)(\[hub\] (?:Хаб|Узел|входящий check-in от узла) )[^\r\n]+( \([^()\r\n]*\)(?: применён| отключился|: model=|$)| приостановлен \()`)
+	reSessionName    = regexp.MustCompile(`(?i)(\b(?:session[_-]?id|user(?:name)?|login)|сессия)(?:["']?[ \t]*[:=][ \t]*|[ \t]+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^ \t\r\n,;)\]]+)`)
+	reHubSession     = regexp.MustCompile(`(?i)\bkl-[^\s,()]+-(?:qwdtt|mrtt)-[cs]\d+\b`)
 	reHeaderSecret   = regexp.MustCompile(`(?im)(\b(?:authorization|proxy-authorization|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n]+`)
 	reCommandSecret  = regexp.MustCompile(`(?i)((?:^|\s)--?(?:pass|password|token|key|secret)[ \t]+)(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|\S+)`)
 	reSensitiveValue = regexp.MustCompile(`(?i)(\b(?:private[-_]?key|preshared[-_]?key|authorization|cookie|password|pass|token|secret|access_token|vk_token|x-ndm-[a-z-]+|auth|key)"?[ \t]*(?:[:=]|[ \t])[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|(?:Bearer[ \t]+|Basic[ \t]+)?[^\s,)}&\]]+)`)
@@ -30,6 +34,14 @@ var (
 
 // SanitizeLogText маскирует пароли, токены, куки и ссылки подключения в логах перед экспортом.
 func SanitizeLogText(s string) string {
+	if strings.Contains(s, "[auth]") {
+		s = reAuthUser.ReplaceAllString(s, `$1"[user]"`)
+	}
+	if strings.Contains(s, "[hub]") {
+		s = reHubName.ReplaceAllString(s, "$1[name]$2")
+	}
+	s = reSessionName.ReplaceAllString(s, "$1 [hidden]")
+	s = reHubSession.ReplaceAllString(s, "[session]")
 	s = reHeaderSecret.ReplaceAllString(s, "$1***")
 	s = reCommandSecret.ReplaceAllString(s, "$1***")
 	s = reSensitiveValue.ReplaceAllString(s, "$1***")

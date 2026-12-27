@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -154,4 +155,94 @@ func TestSpokeRepairAfterThreeFailuresAndCooldown(t *testing.T) {
 			t.Fatal("repair did not resume after cooldown")
 		}
 	})
+}
+
+func TestInitialCheckinWaitsForIPv4(t *testing.T) {
+	for _, signal := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			gate := &ndms.IPv4Gate{}
+			m := NewManager(components.PlatformContext{}, &Store{cfg: Config{Role: RoleSpoke, Spoke: &SpokeConfig{HubTunIP: "invalid host"}}}, "")
+			m.spokeReady = gate.Arm("Wireguard5")
+			m.ensureSpokeCheckinLoop()
+			defer m.Stop(context.Background())
+			count := func() uint64 {
+				synctest.Wait()
+				m.checkinError.mu.Lock()
+				defer m.checkinError.mu.Unlock()
+				return m.checkinError.count
+			}
+			time.Sleep(8 * time.Second)
+			if count() != 0 {
+				t.Fatal("check-in before IPv4")
+			}
+			if signal {
+				gate.Observe([]ndms.Event{{Type: "iflayerchanged", ID: "Wireguard5", Layer: "ipv4", Level: "running"}})
+			} else {
+				time.Sleep(7 * time.Second)
+			}
+			if count() != 1 {
+				t.Fatalf("signal=%t: first request absent", signal)
+			}
+			time.Sleep(5 * time.Second)
+			if count() != 2 {
+				t.Fatal("retry must not wait for another event")
+			}
+		})
+	}
+}
+
+func TestSamePeerRoutes(t *testing.T) {
+	peers := []RemotePeerInfo{{Name: "first", TunnelIP: "192.0.2.1"}}
+	next := []RemotePeerInfo{{Name: "second", TunnelIP: "192.0.2.1"}}
+	if !samePeerRoutes(peers, next) {
+		t.Fatal("metadata should not reconfigure WG")
+	}
+	next[0].TunnelIP = "192.0.2.2"
+	if samePeerRoutes(peers, next) {
+		t.Fatal("address replacement missed")
+	}
+}
+
+func TestRuntimeSnapshotFeedsCheckin(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/rci/show/interface/":
+			w.Write([]byte(`{"Bridge0":{"address":"192.0.2.1","mask":"255.255.255.0"}}`))
+		case "/rci/show/running-config":
+			w.Write([]byte(`{"message":["ip http port 8080"]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	mgr := NewManager(components.PlatformContext{OpkgTun: ndms.NewOpkgTunManager(ndms.NewClient(ndms.ClientOptions{BaseURL: srv.URL + "/rci"}), nil)}, &Store{}, "")
+	lan, err := mgr.refreshLAN(t.Context())
+	if err != nil || len(lan) != 1 || mgr.refreshHTTPPort(t.Context()) != 8080 {
+		t.Fatal(lan, err)
+	}
+	lan[0].CIDR = "modified"
+	for range 4 {
+		cached := mgr.cachedLAN(t.Context())
+		if len(cached) != 1 || cached[0].CIDR != "192.0.2.0/24" || mgr.cachedNDMSHTTPPort(t.Context()) != 8080 {
+			t.Fatal(cached)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("RCI calls %d", calls.Load())
+	}
+	if _, err = mgr.refreshLAN(t.Context()); err != nil || calls.Load() != 3 {
+		t.Fatal("reapply must read current state")
+	}
+}
+
+func TestSpokeTimerAvoidsConfigCopies(t *testing.T) {
+	store := &Store{cfg: Config{Role: RoleSpoke, Spoke: &SpokeConfig{RemotePeers: make([]RemotePeerInfo, 20), PrevPort: 1234}}}
+	if pending, previous := store.spokeTransportState(); pending || !previous {
+		t.Fatal(pending, previous)
+	}
+	if got := testing.AllocsPerRun(100, func() { store.spokeTransportState() }); got != 0 {
+		t.Fatalf("timer allocated %v", got)
+	}
 }

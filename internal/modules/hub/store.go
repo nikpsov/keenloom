@@ -24,6 +24,17 @@ func NewStore(path string) (*Store, error) {
 	return s, nil
 }
 
+// Проверка таймера связи не требует копирования списка узлов, сетей и сервисов.
+func (s *Store) spokeTransportState() (pending, previous bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sp := s.cfg.Spoke
+	if s.cfg.Role != RoleSpoke || sp == nil {
+		return false, false
+	}
+	return sp.IsEnabled() && sp.PendingTransport != nil, sp.PrevPort > 0
+}
+
 func (s *Store) Get() Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

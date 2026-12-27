@@ -102,7 +102,7 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 			fwRule.PortalListenPort = listenPort
 		}
 		if m.pctx.OpkgTun != nil {
-			if hp, ok := m.pctx.OpkgTun.GetHTTPPort(ctx); ok && hp > 0 {
+			if hp := m.refreshHTTPPort(ctx); hp > 0 {
 				fwRule.AdminPorts = append(fwRule.AdminPorts, hp)
 			}
 		}
@@ -156,6 +156,7 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 		return nil
 	}
 	sp := cfg.Spoke
+	m.spokeReady = nil
 	m.setRoutePlans()
 
 	// Если узел поставлен на паузу (тумблер выключен) — останавливаем check-in, гасим WG и очищаем маршруты/фаервол, сохраняя конфиг.
@@ -216,17 +217,15 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 	}
 
 	// Собираем реальные локальные LAN-подсети роутера, чтобы точно определять конфликт с Хабом.
-	var routerLANSubnets []string
-	if m.pctx.OpkgTun != nil {
-		if subs, err := m.pctx.OpkgTun.ListInterfaceSubnets(ctx); err == nil {
-			for _, s := range subs {
-				if isLANInterface(s.Name) {
-					routerLANSubnets = append(routerLANSubnets, s.CIDR)
-				}
-			}
-		}
+	lan, lanErr := m.refreshLAN(ctx)
+	if lanErr != nil {
+		m.logf("Не удалось получить локальные сети узла: %v", lanErr)
 	}
-	conflictCheckSet := append(append([]string(nil), sp.LocalSubnets...), routerLANSubnets...)
+	conflictCheckSet := make([]string, 0, len(sp.LocalSubnets)+len(lan))
+	conflictCheckSet = append(conflictCheckSet, sp.LocalSubnets...)
+	for _, s := range lan {
+		conflictCheckSet = append(conflictCheckSet, s.CIDR)
+	}
 
 	desiredRoutes := []string{sp.HubTunIP + "/32"}
 	if sp.Profile == ProfileBidirectional {
@@ -290,6 +289,12 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 			m.routeError.changed("", time.Now())
 			sp.ViaEndpointRoute = hostCIDR
 		}
+		m.mu.Lock()
+		initial := m.lastSpokeCheckin.IsZero()
+		m.mu.Unlock()
+		if initial {
+			m.spokeReady = m.pctx.IPv4Gate.Arm(sp.NDMSIface)
+		}
 		allowed := append([]string(nil), desiredRoutes...)
 		if err := m.ensureWGUp(ctx, &sp.NDMSIface, ndms.WireGuardSpec{
 			Name:        sp.NDMSIface,
@@ -342,7 +347,7 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 			}
 		}
 		if m.pctx.OpkgTun != nil {
-			if hp, ok := m.pctx.OpkgTun.GetHTTPPort(ctx); ok && hp > 0 {
+			if hp := m.refreshHTTPPort(ctx); hp > 0 {
 				adminPorts = append(adminPorts, hp)
 			}
 		}
@@ -363,22 +368,13 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 	if sp.VirtualSubnet != "" {
 		netmapVirt = sp.VirtualSubnet
 		// Для 1:1 NETMAP берём именно конфликтующий с Хабом LAN-сегмент (обычно Bridge0 192.168.1.0/24).
-		if m.pctx.OpkgTun != nil {
-			if subs, err := m.pctx.OpkgTun.ListInterfaceSubnets(ctx); err == nil {
-				for _, s := range subs {
-					if isLANInterface(s.Name) && overlapsAny(s.CIDR, sp.HubSubnets) {
-						netmapReal = s.CIDR
-						break
-					}
-				}
-				if netmapReal == "" {
-					for _, s := range subs {
-						if s.Name == "Bridge0" {
-							netmapReal = s.CIDR
-							break
-						}
-					}
-				}
+		for _, s := range lan {
+			if overlapsAny(s.CIDR, sp.HubSubnets) {
+				netmapReal = s.CIDR
+				break
+			}
+			if s.Name == "Bridge0" {
+				netmapReal = s.CIDR
 			}
 		}
 		if netmapReal == "" && len(sp.LocalSubnets) > 0 {

@@ -34,12 +34,22 @@ type routeKey struct{ iface, cidr string }
 func compareRoutes(r io.Reader, plans []RoutePlan, order binary.ByteOrder) []string {
 	// Храним только интересующие нас префиксы, даже при большой таблице.
 	hits := map[routeKey]int{}
-	targets := map[string]bool{}
+	// Нумерация действует в пределах снимка. Сырые имена и адреса не выводятся.
+	targets := map[string]string{}
+	nets := map[string]int{}
+	devices := map[string]int{}
+	alias := func(index map[string]int, key string) int {
+		if index[key] == 0 {
+			index[key] = len(index) + 1
+		}
+		return index[key]
+	}
 	for _, p := range plans {
 		for _, routes := range [][]string{p.Desired, p.Applied} {
 			for _, cidr := range routes {
 				hits[routeKey{p.Interface, cidr}] = 0
-				targets[cidr] = false
+				targets[cidr] = ""
+				alias(nets, cidr)
 			}
 		}
 	}
@@ -72,7 +82,9 @@ func compareRoutes(r io.Reader, plans []RoutePlan, order binary.ByteOrder) []str
 		if _, ok := targets[cidr]; !ok {
 			continue
 		}
-		targets[cidr] = true
+		if targets[cidr] == "" {
+			targets[cidr] = f[0]
+		}
 		k := routeKey{f[0], cidr}
 		if _, ok := hits[k]; ok {
 			hits[k]++
@@ -93,6 +105,22 @@ func compareRoutes(r io.Reader, plans []RoutePlan, order binary.ByteOrder) []str
 			scope = "endpoint"
 		}
 		var matched, missing, other, duplicates, stale int
+		var details []string
+		problems := 0
+		detail := func(cidr, reason, actual string) {
+			problems++
+			if len(details) >= 16 {
+				return
+			}
+			_, mask, _ := strings.Cut(cidr, "/")
+			if prefix, err := strconv.Atoi(mask); err == nil && prefix >= 0 && prefix <= 32 {
+				got := "none"
+				if actual != "" {
+					got = fmt.Sprintf("if-%d", alias(devices, actual))
+				}
+				details = append(details, fmt.Sprintf("routes#%d %s net-%d/%d expected=if-%d actual=%s", i+1, reason, nets[cidr], prefix, alias(devices, p.Interface), got))
+			}
+		}
 		for _, cidr := range p.Desired {
 			if desired[cidr] {
 				continue
@@ -102,18 +130,28 @@ func compareRoutes(r io.Reader, plans []RoutePlan, order binary.ByteOrder) []str
 			if n > 0 {
 				matched++
 				duplicates += n - 1
-			} else if targets[cidr] {
+				if n > 1 {
+					detail(cidr, "duplicate", p.Interface)
+				}
+			} else if targets[cidr] != "" {
 				other++
+				detail(cidr, "other_interface", targets[cidr])
 			} else {
 				missing++
+				detail(cidr, "missing", "")
 			}
 		}
 		for _, cidr := range p.Applied {
 			if !desired[cidr] && hits[routeKey{p.Interface, cidr}] > 0 {
 				stale++
+				detail(cidr, "stale", p.Interface)
 			}
 		}
 		lines = append(lines, fmt.Sprintf("routes#%d scope=%s table=main expected=%d matched=%d missing=%d other_interface=%d duplicates=%d stale=%d", i+1, scope, len(desired), matched, missing, other, duplicates, stale))
+		lines = append(lines, details...)
+		if problems > len(details) {
+			lines = append(lines, fmt.Sprintf("routes#%d omitted=%d", i+1, problems-len(details)))
+		}
 	}
 	return lines
 }

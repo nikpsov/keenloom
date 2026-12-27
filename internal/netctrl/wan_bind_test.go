@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/nikpsov/keenloom/internal/ndms"
 )
@@ -165,4 +166,38 @@ func TestWANBindManagerResolvesLogicalNDMSName(t *testing.T) {
 	if len(cmds) < 2 || cmds[0] != "ip route replace default dev wwan0 src 100.80.75.154 table 1097" {
 		t.Fatalf("unexpected cmds: %v", cmds)
 	}
+}
+
+func TestRefreshEventsMergesBurst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewWANBindManager(WANBindDeps{})
+		m.slots["eth1"] = &wanBindSlot{ndmsID: "UsbLte0"}
+		events := []ndms.Event{{ID: "UsbLte0", Type: "iflayerchanged"}, {ID: "UsbLte0", Type: "ifipchanged"}}
+		calls := 0
+		hold := make(chan struct{})
+		fetch := func(context.Context, string) (ndms.WANInfo, bool, error) {
+			calls++
+			<-hold
+			return ndms.WANInfo{}, false, nil
+		}
+		m.RefreshEvents(t.Context(), []ndms.Event{{ID: "UsbLte0", Type: "ifdestroyed"}, {ID: "Wireguard5", Type: "ifipchanged"}}, fetch)
+		synctest.Wait()
+		if calls != 0 {
+			t.Fatal(calls)
+		}
+		m.RefreshEvents(t.Context(), events, fetch)
+		synctest.Wait()
+		for range 20 {
+			m.RefreshEvents(t.Context(), events, fetch)
+		}
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatal(calls)
+		}
+		close(hold)
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatal(calls)
+		}
+	})
 }

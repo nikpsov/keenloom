@@ -75,12 +75,32 @@ func TestRouteSnapshot(t *testing.T) {
 		}
 		row("eth1", []byte{192, 0, 2, 0}, []byte{255, 255, 255, 0})
 		row("nwg5", []byte{10, 0, 0, 3}, []byte{255, 255, 255, 255})
-		line := compareRoutes(strings.NewReader(table.String()), plans, order)[0]
+		lines := compareRoutes(strings.NewReader(table.String()), plans, order)
+		line := lines[0]
+		if len(lines) != 5 || !strings.Contains(lines[1], "duplicate net-1/32") || !strings.Contains(lines[2], "other_interface net-2/24") || !strings.Contains(lines[3], "actual=none") || !strings.Contains(lines[4], "stale net-4/32") {
+			t.Fatal(lines)
+		}
+		for _, secret := range []string{"nwg5", "eth1", "10.0.", "192.0."} {
+			if strings.Contains(strings.Join(lines, " "), secret) {
+				t.Fatal(lines)
+			}
+		}
 		if !strings.Contains(line, "expected=3 matched=1 missing=1 other_interface=1 duplicates=1 stale=1") || strings.Contains(line, "10.0.") {
 			t.Fatal(line)
 		}
 	}
 	if !strings.Contains(compareRoutes(strings.NewReader("Iface\nbad"), plans, binary.NativeEndian)[0], "incomplete") {
 		t.Fatal("truncated table")
+	}
+}
+
+func TestRouteDetailLimit(t *testing.T) {
+	p := RoutePlan{Interface: "private"}
+	for i := 1; i <= 20; i++ {
+		p.Desired = append(p.Desired, fmt.Sprintf("192.0.2.%d/32", i))
+	}
+	lines := compareRoutes(strings.NewReader("Iface Destination\n"), []RoutePlan{p}, binary.NativeEndian)
+	if len(lines) != 18 || lines[17] != "routes#1 omitted=4" {
+		t.Fatal(lines)
 	}
 }

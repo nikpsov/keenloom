@@ -87,6 +87,7 @@ type Manager struct {
 	spokeMu          sync.Mutex
 	spokeFirewall    *netctrl.HubFirewallRule
 	spokeUpdated     chan struct{}
+	spokeReady       <-chan struct{}
 	exitChanged      <-chan struct{}
 	waitingExit      bool
 	retrySpoke       bool

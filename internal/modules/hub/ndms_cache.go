@@ -27,15 +27,24 @@ func (m *Manager) cachedLAN(ctx context.Context) []ndms.IfaceSubnet {
 	}
 	m.mu.Unlock()
 
+	lan, err := m.refreshLAN(ctx)
+	if err == nil {
+		return lan
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]ndms.IfaceSubnet(nil), m.cachedLANSubnets...)
+}
+
+// Для применения маршрутов всегда читаем актуальные сети. Снимок можно
+// использовать повторно в статусе и ближайшей отправке данных узла.
+func (m *Manager) refreshLAN(ctx context.Context) ([]ndms.IfaceSubnet, error) {
 	if m.pctx.OpkgTun == nil {
-		return nil
+		return nil, nil
 	}
 	subs, err := m.pctx.OpkgTun.ListInterfaceSubnets(ctx)
 	if err != nil {
-		m.mu.Lock()
-		out := append([]ndms.IfaceSubnet(nil), m.cachedLANSubnets...)
-		m.mu.Unlock()
-		return out
+		return nil, err
 	}
 	var lan []ndms.IfaceSubnet
 	for _, s := range subs {
@@ -47,7 +56,7 @@ func (m *Manager) cachedLAN(ctx context.Context) []ndms.IfaceSubnet {
 	m.cachedLANSubnets = lan
 	m.cachedLANAt = time.Now()
 	m.mu.Unlock()
-	return append([]ndms.IfaceSubnet(nil), lan...)
+	return append([]ndms.IfaceSubnet(nil), lan...), nil
 }
 
 func (m *Manager) cachedNDMSHTTPPort(ctx context.Context) int {
@@ -62,6 +71,10 @@ func (m *Manager) cachedNDMSHTTPPort(ctx context.Context) int {
 	if m.pctx.OpkgTun == nil {
 		return 0
 	}
+	return m.refreshHTTPPort(ctx)
+}
+
+func (m *Manager) refreshHTTPPort(ctx context.Context) int {
 	if hp, ok := m.pctx.OpkgTun.GetHTTPPort(ctx); ok && hp > 0 {
 		m.mu.Lock()
 		m.cachedHTTPPort = hp

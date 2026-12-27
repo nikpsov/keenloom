@@ -175,7 +175,7 @@ func (m *Manager) UpdateSpoke(ctx context.Context, req UpdateSpokeRequest) error
 		return ErrNotConfigured
 	}
 	sp := cfg.Spoke
-	inviteUpdated := false
+
 	if rawInv := strings.TrimSpace(req.Invite); rawInv != "" {
 		inv, err := DecodeInvite(rawInv)
 		if err != nil {
@@ -200,7 +200,7 @@ func (m *Manager) UpdateSpoke(ctx context.Context, req UpdateSpokeRequest) error
 		sp.PendingTransport = nil
 		sp.PrevPort = 0
 		sp.PrevASC = nil
-		inviteUpdated = true
+
 		m.logf("Параметры подключения узла обновлены по ссылке klhub:// (%s:%d, asc=%v)", sp.HubHost, sp.Port, sp.ASC.IsSet())
 	}
 	if req.HasLocalSubnets || req.LocalSubnets != nil {
@@ -266,13 +266,7 @@ func (m *Manager) UpdateSpoke(ctx context.Context, req UpdateSpokeRequest) error
 	if err := m.applySpokeRuntime(ctx); err != nil {
 		return err
 	}
-	if inviteUpdated {
-		go func() {
-			tctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = m.TriggerSpokeCheckin(tctx)
-		}()
-	}
+	// applySpokeRuntime уже разбудил цикл проверки, вторая отправка здесь не нужна.
 	m.publish("hub.updated", map[string]any{"role": RoleSpoke})
 	return nil
 }

@@ -56,6 +56,8 @@ go run ./cmd/keenloom -data-dir ./.dev-data -run-dir ./.dev-run -listen 127.0.0.
 
 ## Проверки
 
+Для проверки перехода на 0.2.9 выполните `bash scripts/test-opkg-upgrade.sh /path/to/opkg.ipk`. Нужны Docker для Linux amd64, локальный образ `golang:1.26.4-bookworm` и пакет `opkg` из [репозитория Entware x64](https://bin.entware.net/x64-k3.2/). Сверьте SHA-256 пакета с полем `SHA256sum` индекса `Packages`. Контейнер запускается без сети.
+
 ### Панель и Storybook
 
 Выполните из `frontend/` после `npm ci`. Для интерактивного просмотра используйте `npm run storybook`. [Карта интерфейса](docs/architecture/keenloom-ui.md) содержит образцы и правила выбора компонентов.

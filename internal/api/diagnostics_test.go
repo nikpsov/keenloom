@@ -86,3 +86,28 @@ func TestDiagnosticsDownloadAndServiceLogs(t *testing.T) {
 		t.Fatalf("secrets leaked into diagnostic download:\n%s", body)
 	}
 }
+
+func TestDiagnosticsMasksIdentity(t *testing.T) {
+	text := strings.Join([]string{
+		`[auth] ndw2 failed for "user-test" via http://[ip-5]/auth: invalid credentials`,
+		`[auth] ndw4 phase 1: 401 without data for "user-test"`,
+		`[hub] Хаб test-name // office (Wireguard5 :51823, asc=true, peers=3) применён`,
+		`[hub] входящий check-in от узла test-name (дом) ([ip-6]): model=KN-0000 reported=[] virt=[ip-1]/24`,
+		`[hub] Узел test-name (Wireguard5 -> [ip-2]:51823, ip=[ip-3], asc=true) применён`,
+		`[hub] узел test-name (10.1.1.2) отключился (goodbye)`,
+		`[hub] Узел test-name приостановлен (тумблер выключен)`,
+		`[RAW] Сессия kl-test-name-qwdtt-c1 зарегистрирована (ip=[ip-22], getConf=false)`,
+		`{"username":"user-test","session_id":"private-id"}`,
+	}, "\n")
+	got := SanitizeLogText(text)
+	for _, secret := range []string{"user-test", "test-name", "private-id", "office", "дом"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("unmasked %s: %s", secret, got)
+		}
+	}
+	for _, expected := range []string{"ndw2 failed", "peers=3", "model=KN-0000", "getConf=false", "Wireguard5", "goodbye"} {
+		if !strings.Contains(got, expected) {
+			t.Fatal(got)
+		}
+	}
+}
