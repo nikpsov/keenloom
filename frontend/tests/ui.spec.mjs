@@ -244,6 +244,16 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 			}
 		});
 
+		test('Вход из быстрого доступа после прямого перехода', async ({ page }) => {
+			await page.route('**/api/auth/status', route => route.fulfill({ json: { authenticated: false } }));
+			await page.route('**/api/portal/hub/data', route => route.fulfill({ status: 403, json: { error: 'Нет доступа' } }));
+			for (const name of ['Войти в Keenloom', 'Вход для администратора Keenloom']) {
+				await page.goto('http://panel.test/portal');
+				await page.getByRole('link', { name, exact: true }).click();
+				await expect(page.getByLabel('Логин роутера')).toBeVisible();
+				await expect(page).toHaveURL('http://panel.test/?admin=1');
+			}
+		});
 		test('Вход и ошибка загрузки бэкапа', async ({ page }) => {
 			await page.route('**/api/auth/status', route => route.fulfill({ json: { authenticated: false } }), { times: 1 });
 			await page.goto('http://panel.test/?admin=1');

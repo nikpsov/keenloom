@@ -1955,7 +1955,7 @@
 						<Icon name={theme.effective === 'dark' ? 'sun' : 'moon'} size={16} />
 					</button>
 					<a
-						href="/?admin=1"
+						href="/?admin=1" data-sveltekit-reload
 						class="kl-icon-btn"
 						title="Вход для администратора Keenloom"
 						aria-label="Вход для администратора Keenloom"
@@ -1975,7 +1975,7 @@
 					</p>
 					<div class="flex flex-wrap gap-2 pt-1">
 						<button type="button" class="kl-btn kl-btn-primary" onclick={() => void loadPortal(false)}>Повторить</button>
-						<a href="/?admin=1" class="kl-btn">Войти в Keenloom</a>
+						<a href="/?admin=1" data-sveltekit-reload class="kl-btn">Войти в Keenloom</a>
 					</div>
 				</div>
 			{:else}

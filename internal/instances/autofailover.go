@@ -79,9 +79,7 @@ func (m *Manager) StartAutoFailover(_ context.Context) {
 			case <-timer.C:
 			}
 
-			stepCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			m.runAutoFailoverStep(stepCtx, time.Now())
-			cancel()
+			m.runAutoFailoverStep(ctx, time.Now())
 
 			m.retryDue(ctx, time.Now())
 			timer.Reset(tick)
@@ -139,20 +137,18 @@ func (m *Manager) listWANsForAuto(ctx context.Context) ([]ndms.WANInfo, error) {
 	return m.opkgTun.ListWANs(ctx)
 }
 
-func (m *Manager) startForAuto(ctx context.Context, id string) error {
+func (m *Manager) startForAutoLocked(ctx context.Context, id string) error {
 	if m.autoStartFn != nil {
 		return m.autoStartFn(ctx, id)
 	}
-	defer m.lockOperation(id)()
 	return m.startLocked(ctx, id, nil, true)
 }
 
-func (m *Manager) stopForAuto(ctx context.Context, id string) {
+func (m *Manager) stopForAutoLocked(ctx context.Context, id string) {
 	if m.autoStopFn != nil {
 		m.autoStopFn(ctx, id)
 		return
 	}
-	defer m.lockOperation(id)()
 	m.stopUnlocked(ctx, id, "auto-failover")
 }
 
@@ -186,7 +182,6 @@ func (s *Store) autoClients() map[string]autoClient {
 
 // runAutoFailoverStep выполняет один проход проверки для всех клиентов в режиме ActivationAuto.
 func (m *Manager) runAutoFailoverStep(ctx context.Context, now time.Time) {
-	_, failThreshold, recoverDelay, otherGWDelay := m.autoFailoverConfig()
 
 	activeAuto := m.store.autoClients()
 
@@ -212,7 +207,9 @@ func (m *Manager) runAutoFailoverStep(ctx context.Context, now time.Time) {
 		return
 	}
 
-	wans, err := m.listWANsForAuto(ctx)
+	listCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	wans, err := m.listWANsForAuto(listCtx)
+	cancel()
 	if err != nil {
 		return
 	}
@@ -222,152 +219,189 @@ func (m *Manager) runAutoFailoverStep(ctx context.Context, now time.Time) {
 	}
 
 	for id, inst := range activeAuto {
-		running := m.isRunningForAuto(id)
+		if ctx.Err() != nil {
+			return
+		}
+		clientCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		m.checkAutoClient(clientCtx, now, id, inst, wans, wanByID[inst.BindWAN])
+		cancel()
+	}
+}
+
+func (m *Manager) checkAutoClient(ctx context.Context, now time.Time, id string, inst autoClient, wans []ndms.WANInfo, wan ndms.WANInfo) {
+	_, failThreshold, recoverDelay, otherGWDelay := m.autoFailoverConfig()
+	unlock := m.lockOperation(id)
+	defer func() { unlock() }()
+	current := func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		m.store.mu.RLock()
+		defer m.store.mu.RUnlock()
+		v, ok := m.store.items[id]
+		return ok && v.Enabled && v.Role == engines.RoleClient && v.EffectiveActivationMode() == engines.ActivationAuto &&
+			v.BindWAN == inst.BindWAN && v.NDMSIface == inst.NDMSIface
+	}
+	if !current() {
+		return
+	}
+	running := m.isRunningForAuto(id)
+	m.mu.Lock()
+	st := m.autoStateLocked(id)
+	managed := st.managed
+	entry := m.running[id]
+	m.mu.Unlock()
+
+	// Если пользователь запустил клиент вручную — автоматика его не трогает.
+	if running && !managed {
+		m.setAutoReason(id, "Запущен вручную")
+		return
+	}
+
+	if wan.ID == "" || !wan.Connected || strings.TrimSpace(wan.SystemName) == "" {
+		m.releaseAutoProbe(ctx, id)
 		m.mu.Lock()
 		st := m.autoStateLocked(id)
-		managed := st.managed
-		m.mu.Unlock()
-
-		// Если пользователь запустил клиент вручную — автоматика его не трогает.
-		if running && !managed {
-			m.setAutoReason(id, "Запущен вручную")
-			continue
-		}
-
-		wan, found := wanByID[inst.BindWAN]
-		if !found || !wan.Connected || strings.TrimSpace(wan.SystemName) == "" {
-			m.releaseAutoProbe(ctx, id)
-			m.mu.Lock()
-			st := m.autoStateLocked(id)
-			st.failStreak = 0
-			st.okSince = time.Time{}
-			st.otherGWSince = time.Time{}
-			m.mu.Unlock()
-			if running && managed {
-				log.Printf("[auto] %s: подключение %s не активно — останавливаю резервный туннель", id, inst.BindWAN)
-				m.stopForAuto(ctx, id)
-			}
-			m.setAutoReason(id, "Ожидание подключения "+inst.BindWAN)
-			continue
-		}
-
-		// Проверка мульти-WAN: активен ли сейчас более приоритетный интерфейс (не BindWAN и не сам OpkgTunN).
-		otherGW := hasOtherDefaultGW(wans, inst.BindWAN, inst.NDMSIface)
-		if !running && (!wan.DefaultGW && otherGW) {
-			m.mu.Lock()
-			st := m.autoStateLocked(id)
-			st.failStreak = 0
-			st.okSince = time.Time{}
-			m.mu.Unlock()
-			m.setAutoReason(id, "Активно более приоритетное подключение")
-			continue
-		}
-		if running && managed && otherGW {
-			m.mu.Lock()
-			st := m.autoStateLocked(id)
-			if st.otherGWSince.IsZero() {
-				st.otherGWSince = now
-			}
-			elapsed := now.Sub(st.otherGWSince)
-			m.mu.Unlock()
-			if elapsed >= otherGWDelay {
-				log.Printf("[auto] %s: активно более приоритетное подключение (%s) — останавливаю резервный туннель", id, elapsed.Round(time.Second))
-				m.stopForAuto(ctx, id)
-				m.setAutoReason(id, "Активно более приоритетное подключение")
-				continue
-			}
-			m.setAutoReason(id, "Восстановлено основное подключение — ожидание")
-			continue
-		}
-
-		m.mu.Lock()
-		m.autoStateLocked(id).otherGWSince = time.Time{}
-		m.mu.Unlock()
-
-		// Гарантируем таблицу ip rule oif <modem_if>, чтобы прямая проба шла строго через модем.
-		sysName := wan.SystemName
-		if m.wanBind != nil {
-			acquiredSys, berr := m.wanBind.Acquire(ctx, "probe:"+id, wan)
-			if berr != nil {
-				m.setAutoReason(id, "Ошибка маршрута привязки: "+berr.Error())
-				continue
-			}
-			sysName = acquiredSys
-			m.mu.Lock()
-			m.autoStateLocked(id).probeHeld = true
-			m.mu.Unlock()
-		}
-
-		directOK := m.probeIface(ctx, sysName, defaultProbeTargets)
-		if !directOK {
-			m.mu.Lock()
-			st := m.autoStateLocked(id)
-			st.okSince = time.Time{}
-			st.failStreak++
-			streak := st.failStreak
-			m.mu.Unlock()
-
-			if !running {
-				if streak >= failThreshold {
-					log.Printf("[auto] %s: обнаружены ограничения на %s (%d/%d) — запускаю резервный туннель", id, inst.BindWAN, streak, failThreshold)
-					if rl := m.getRingLog(id); rl != nil {
-						rl.Append(fmt.Sprintf("[auto] ограничения на %s — автоматический запуск туннеля", inst.BindWAN))
-					}
-					m.mu.Lock()
-					st := m.autoStateLocked(id)
-					st.managed = true
-					st.reason = "Включён из-за ограничений на " + inst.BindWAN
-					m.mu.Unlock()
-					if serr := m.startForAuto(ctx, id); serr != nil {
-						log.Printf("[auto] %s: ошибка запуска: %v", id, serr)
-						m.mu.Lock()
-						m.autoStateLocked(id).managed = false
-						m.mu.Unlock()
-						m.setAutoReason(id, "Ошибка запуска: "+serr.Error())
-					} else {
-						m.setAutoReason(id, "Включён из-за ограничений на "+inst.BindWAN)
-					}
-				} else {
-					m.setAutoReason(id, fmt.Sprintf("Проверка ограничений (%d/%d)", streak, failThreshold))
-				}
-			} else if managed {
-				m.setAutoReason(id, "Активен из-за ограничений на "+inst.BindWAN)
-			}
-			continue
-		}
-
-		// Прямой доступ на BindWAN работает.
-		m.mu.Lock()
-		st = m.autoStateLocked(id)
 		st.failStreak = 0
+		st.okSince = time.Time{}
+		st.otherGWSince = time.Time{}
+		m.mu.Unlock()
 		if running && managed {
-			justRecovered := st.okSince.IsZero()
-			if justRecovered {
-				st.okSince = now
-			}
-			elapsed := now.Sub(st.okSince)
-			m.mu.Unlock()
-			if justRecovered {
-				log.Printf("[auto] %s: прямой доступ на %s восстановлен — жду стабильности %s", id, inst.BindWAN, recoverDelay)
-				if rl := m.getRingLog(id); rl != nil {
-					rl.Append(fmt.Sprintf("[auto] прямой доступ восстановлен — ожидание стабильности %s", recoverDelay))
-				}
-			}
-			if elapsed >= recoverDelay {
-				log.Printf("[auto] %s: прямой доступ стабилен (%s) — останавливаю резервный туннель", id, elapsed.Round(time.Second))
-				if rl := m.getRingLog(id); rl != nil {
-					rl.Append("[auto] прямой доступ стабилен — туннель переведён в режим ожидания")
-				}
-				m.stopForAuto(ctx, id)
-				m.setAutoReason(id, "Ожидание: прямой доступ работает")
-			} else {
-				m.setAutoReason(id, "Прямой доступ восстановлен — ожидание стабильности")
-			}
-		} else {
-			st.okSince = time.Time{}
-			m.mu.Unlock()
-			m.setAutoReason(id, "Ожидание: прямой доступ работает")
+			log.Printf("[auto] %s: подключение %s не активно — останавливаю резервный туннель", id, inst.BindWAN)
+			m.stopForAutoLocked(ctx, id)
 		}
+		m.setAutoReason(id, "Ожидание подключения "+inst.BindWAN)
+		return
+	}
+
+	// Проверка мульти-WAN: активен ли сейчас более приоритетный интерфейс (не BindWAN и не сам OpkgTunN).
+	otherGW := hasOtherDefaultGW(wans, inst.BindWAN, inst.NDMSIface)
+	if !running && (!wan.DefaultGW && otherGW) {
+		m.mu.Lock()
+		st := m.autoStateLocked(id)
+		st.failStreak = 0
+		st.okSince = time.Time{}
+		m.mu.Unlock()
+		m.setAutoReason(id, "Активно более приоритетное подключение")
+		return
+	}
+	if running && managed && otherGW {
+		m.mu.Lock()
+		st := m.autoStateLocked(id)
+		if st.otherGWSince.IsZero() {
+			st.otherGWSince = now
+		}
+		elapsed := now.Sub(st.otherGWSince)
+		m.mu.Unlock()
+		if elapsed >= otherGWDelay {
+			log.Printf("[auto] %s: активно более приоритетное подключение (%s) — останавливаю резервный туннель", id, elapsed.Round(time.Second))
+			m.stopForAutoLocked(ctx, id)
+			m.setAutoReason(id, "Активно более приоритетное подключение")
+			return
+		}
+		m.setAutoReason(id, "Восстановлено основное подключение — ожидание")
+		return
+	}
+
+	m.mu.Lock()
+	m.autoStateLocked(id).otherGWSince = time.Time{}
+	m.mu.Unlock()
+
+	// Гарантируем таблицу ip rule oif <modem_if>, чтобы прямая проба шла строго через модем.
+	sysName := wan.SystemName
+	if m.wanBind != nil {
+		acquiredSys, berr := m.wanBind.Acquire(ctx, "probe:"+id, wan)
+		if berr != nil {
+			m.setAutoReason(id, "Ошибка маршрута привязки: "+berr.Error())
+			return
+		}
+		sysName = acquiredSys
+		m.mu.Lock()
+		m.autoStateLocked(id).probeHeld = true
+		m.mu.Unlock()
+	}
+
+	// Не задерживаем ручные действия на время сетевого запроса.
+	unlock()
+	directOK := m.probeIface(ctx, sysName, defaultProbeTargets)
+	unlock = m.lockOperation(id)
+	if !current() || running != m.isRunningForAuto(id) {
+		return
+	}
+	m.mu.Lock()
+	unchanged := m.running[id] == entry && m.autoStates[id] == st && st.managed == managed
+	m.mu.Unlock()
+	if !unchanged {
+		return
+	}
+	if !directOK {
+		m.mu.Lock()
+		st := m.autoStateLocked(id)
+		st.okSince = time.Time{}
+		st.failStreak++
+		streak := st.failStreak
+		m.mu.Unlock()
+
+		if !running {
+			if streak >= failThreshold {
+				log.Printf("[auto] %s: обнаружены ограничения на %s (%d/%d) — запускаю резервный туннель", id, inst.BindWAN, streak, failThreshold)
+				if rl := m.getRingLog(id); rl != nil {
+					rl.Append(fmt.Sprintf("[auto] ограничения на %s — автоматический запуск туннеля", inst.BindWAN))
+				}
+				m.mu.Lock()
+				st := m.autoStateLocked(id)
+				st.managed = true
+				st.reason = "Включён из-за ограничений на " + inst.BindWAN
+				m.mu.Unlock()
+				if serr := m.startForAutoLocked(ctx, id); serr != nil {
+					log.Printf("[auto] %s: ошибка запуска: %v", id, serr)
+					m.mu.Lock()
+					m.autoStateLocked(id).managed = false
+					m.mu.Unlock()
+					m.setAutoReason(id, "Ошибка запуска: "+serr.Error())
+				} else {
+					m.setAutoReason(id, "Включён из-за ограничений на "+inst.BindWAN)
+				}
+			} else {
+				m.setAutoReason(id, fmt.Sprintf("Проверка ограничений (%d/%d)", streak, failThreshold))
+			}
+		} else if managed {
+			m.setAutoReason(id, "Активен из-за ограничений на "+inst.BindWAN)
+		}
+		return
+	}
+
+	// Прямой доступ на BindWAN работает.
+	m.mu.Lock()
+	st = m.autoStateLocked(id)
+	st.failStreak = 0
+	if running && managed {
+		justRecovered := st.okSince.IsZero()
+		if justRecovered {
+			st.okSince = now
+		}
+		elapsed := now.Sub(st.okSince)
+		m.mu.Unlock()
+		if justRecovered {
+			log.Printf("[auto] %s: прямой доступ на %s восстановлен — жду стабильности %s", id, inst.BindWAN, recoverDelay)
+			if rl := m.getRingLog(id); rl != nil {
+				rl.Append(fmt.Sprintf("[auto] прямой доступ восстановлен — ожидание стабильности %s", recoverDelay))
+			}
+		}
+		if elapsed >= recoverDelay {
+			log.Printf("[auto] %s: прямой доступ стабилен (%s) — останавливаю резервный туннель", id, elapsed.Round(time.Second))
+			if rl := m.getRingLog(id); rl != nil {
+				rl.Append("[auto] прямой доступ стабилен — туннель переведён в режим ожидания")
+			}
+			m.stopForAutoLocked(ctx, id)
+			m.setAutoReason(id, "Ожидание: прямой доступ работает")
+		} else {
+			m.setAutoReason(id, "Прямой доступ восстановлен — ожидание стабильности")
+		}
+	} else {
+		st.okSince = time.Time{}
+		m.mu.Unlock()
+		m.setAutoReason(id, "Ожидание: прямой доступ работает")
 	}
 }
 

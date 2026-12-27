@@ -76,17 +76,17 @@ func TestWANBindManagerLifecycle(t *testing.T) {
 
 	// Снятие последнего инстанса удаляет правило и таблицу.
 	mgr.Release(ctx, "inst-2")
-	var sawDel, sawFlush bool
+	var sawDel, sawRouteDel bool
 	for _, c := range cmds {
 		if c == "ip rule del oif eth3 lookup 1097 pref 1097" {
 			sawDel = true
 		}
-		if c == "ip route flush table 1097" {
-			sawFlush = true
+		if c == "ip route del default dev eth3 table 1097 proto 242" {
+			sawRouteDel = true
 		}
 	}
-	if !sawDel || !sawFlush {
-		t.Fatalf("expected del and flush on last Release, got cmds=%v", cmds)
+	if !sawDel || !sawRouteDel {
+		t.Fatalf("expected rule and route deletion on last Release, got cmds=%v", cmds)
 	}
 }
 
@@ -99,6 +99,9 @@ func TestWANBindManagerRefreshByNDMSID(t *testing.T) {
 			return nil
 		},
 		Output: func(_ context.Context, _ string, _ ...string) (string, error) {
+			if len(cmds) == 0 {
+				return "", nil
+			}
 			return "1097:\tfrom all oif eth3 lookup 1097\n", nil
 		},
 		EnsureRPFilter: func(string) {},
@@ -126,7 +129,7 @@ func TestWANBindManagerRefreshByNDMSID(t *testing.T) {
 			Connected:  true,
 		}, true, nil
 	})
-	if len(cmds) != 1 || cmds[0] != "ip route replace default via 10.12.0.2 dev eth3 src 10.12.0.99 table 1097" {
+	if len(cmds) != 1 || cmds[0] != "ip route replace default via 10.12.0.2 dev eth3 src 10.12.0.99 table 1097 proto 242" {
 		t.Fatalf("unexpected refresh cmds: %v", cmds)
 	}
 }
@@ -163,7 +166,7 @@ func TestWANBindManagerResolvesLogicalNDMSName(t *testing.T) {
 	if sys != "wwan0" {
 		t.Fatalf("got sys=%q, want wwan0", sys)
 	}
-	if len(cmds) < 2 || cmds[0] != "ip route replace default dev wwan0 src 100.80.75.154 table 1097" {
+	if len(cmds) < 2 || cmds[0] != "ip route replace default dev wwan0 src 100.80.75.154 table 1097 proto 242" {
 		t.Fatalf("unexpected cmds: %v", cmds)
 	}
 }
@@ -200,4 +203,44 @@ func TestRefreshEventsMergesBurst(t *testing.T) {
 			t.Fatal(calls)
 		}
 	})
+}
+
+func TestWANBindCleanupOwnership(t *testing.T) {
+	const rules = "1097: from all lookup 2000\n1098: from all oif eth1 lookup 1098\n1099: from all oif eth2 lookup 1099\n1100: from all oif eth3 lookup 1100\n1113: from all oif eth4 lookup 1113"
+	for _, tc := range []struct{ name, routes, want string }{
+		{"foreign", "default dev eth1 table 1098 proto static\ndefault dev eth9 table 1099 proto 242\ndefault dev eth4 table 1113 proto 242", ""},
+		{"owned", "default via 10.1.1.1 dev eth3 table 1100 proto 242\n10.0.0.0/8 dev eth5 table 1100 proto static", "rule del oif eth3 lookup 1100 pref 1100\nroute del default dev eth3 table 1100 proto 242"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			m := NewWANBindManager(WANBindDeps{ForceLinux: true,
+				Run: func(_ context.Context, _ string, a ...string) error {
+					got = append(got, strings.Join(a, " "))
+					return nil
+				},
+				Output: func(_ context.Context, _ string, a ...string) (string, error) {
+					if a[0] == "rule" {
+						return rules, nil
+					}
+					return tc.routes, nil
+				},
+			})
+			m.CleanupAll(t.Context())
+			if strings.Join(got, "\n") != tc.want {
+				t.Fatalf("cleanup: %v", got)
+			}
+		})
+	}
+}
+
+func TestWANBindSkipsOccupiedTables(t *testing.T) {
+	m := NewWANBindManager(WANBindDeps{ForceLinux: true, Output: func(_ context.Context, _ string, a ...string) (string, error) {
+		if a[0] == "rule" {
+			return "1097: from all lookup 1098", nil
+		}
+		return "default dev eth2 table 1099 proto static", nil
+	}})
+	if n, err := m.allocTableLocked(t.Context()); err != nil || n != 1100 {
+		t.Fatalf("table=%d err=%v", n, err)
+	}
 }

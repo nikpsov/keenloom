@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nikpsov/keenloom/internal/config"
@@ -202,4 +203,83 @@ func TestAutoFailoverRespectsManualStartAndMultiWAN(t *testing.T) {
 	if stopCount != 0 {
 		t.Fatalf("expected manual start not to be stopped by auto failover, got %d stops", stopCount)
 	}
+}
+
+func reviewAutoManager(t *testing.T, ids ...string) *Manager {
+	t.Helper()
+	store, err := NewStore(filepath.Join(t.TempDir(), "instances.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		_, err = store.Save(engines.Instance{ID: id, Name: id, Role: engines.RoleClient, Engine: "qwdtt", Enabled: true, BindWAN: "USB", ActivationMode: engines.ActivationAuto})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Manager{store: store, paths: config.Paths{RunDir: t.TempDir()}, autoFailoverFailCount: 1,
+		listWANsFn: func(context.Context) ([]ndms.WANInfo, error) {
+			return []ndms.WANInfo{{ID: "USB", SystemName: "eth3", Connected: true, DefaultGW: true}}, nil
+		},
+		autoStartFn: func(context.Context, string) error { t.Fatal("unexpected automatic start"); return nil },
+		autoStopFn:  func(context.Context, string) { t.Fatal("unexpected automatic stop") },
+	}
+}
+
+func TestAutoFailoverDiscardsStaleProbe(t *testing.T) {
+	for _, scenario := range []string{"manual-start", "change-mode", "cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			m := reviewAutoManager(t, "c1")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			up := scenario == "change-mode"
+			m.autoIsRunningFn = func(string) bool { return up }
+			state := m.autoStateLocked("c1")
+			state.managed = up
+			state.okSince = time.Now().Add(-time.Hour)
+			m.probeIfaceFn = func(context.Context, string, []string) bool {
+				defer m.lockOperation("c1")()
+				switch scenario {
+				case "manual-start":
+					up = true
+				case "change-mode":
+					inst, _ := m.store.Get("c1")
+					inst.ActivationMode = engines.ActivationAlways
+					if _, err := m.store.Save(inst); err != nil {
+						t.Fatal(err)
+					}
+					return true
+				case "cancel":
+					cancel()
+				}
+				return false
+			}
+			m.runAutoFailoverStep(ctx, time.Now())
+			if state.failStreak != 0 {
+				t.Fatal("discarded probe counted as failure")
+			}
+		})
+	}
+}
+
+func TestAutoFailoverIndependentDeadlines(t *testing.T) {
+	m := reviewAutoManager(t, "c1", "c2")
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		m.probeIfaceFn = func(ctx context.Context, _ string, _ []string) bool {
+			calls++
+			if calls == 1 {
+				<-ctx.Done()
+				return false
+			}
+			if ctx.Err() != nil {
+				t.Fatal("second client inherited expired deadline")
+			}
+			return true
+		}
+		m.runAutoFailoverStep(t.Context(), time.Now())
+		if calls != 2 {
+			t.Fatalf("probes=%d", calls)
+		}
+	})
 }

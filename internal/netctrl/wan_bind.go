@@ -20,6 +20,7 @@ const (
 	// Следует сразу за keendnscloud (1096) и не пересекается с awg-manager (1095) и политиками NDMS.
 	WANBindTableStart = 1097
 	WANBindTableEnd   = 1112
+	wanRouteProto     = "242" // локальная метка маршрутов привязки Keenloom
 )
 
 var validLinuxIfaceRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
@@ -121,7 +122,7 @@ func (m *WANBindManager) Acquire(ctx context.Context, refID string, wan ndms.WAN
 
 	slot := m.slots[sysName]
 	if slot == nil {
-		tbl, err := m.allocTableLocked()
+		tbl, err := m.allocTableLocked(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -286,16 +287,38 @@ func (m *WANBindManager) Shutdown(ctx context.Context) {
 	m.instToSys = make(map[string]string)
 }
 
-// CleanupAll удаляет все правила и таблицы из диапазона WANBindTableStart..WANBindTableEnd
-// (используется при keenloom -cleanup).
+// CleanupAll после остановки демона признаёт привязку только по паре
+// помеченного маршрута и точного правила для того же интерфейса и таблицы.
 func (m *WANBindManager) CleanupAll(ctx context.Context) {
 	if m == nil || !m.isLinux {
 		return
 	}
-	for t := WANBindTableStart; t <= WANBindTableEnd; t++ {
-		tStr := strconv.Itoa(t)
-		_ = m.run(ctx, "ip", "rule", "del", "pref", tStr)
-		_ = m.run(ctx, "ip", "route", "flush", "table", tStr)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rules, err := m.output(ctx, "ip", "rule", "show")
+	if err != nil {
+		return
+	}
+	routes, err := m.output(ctx, "ip", "route", "show", "table", "all")
+	if err != nil {
+		return
+	}
+	for line := range strings.SplitSeq(rules, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 7 || !ValidLinuxIface(f[4]) {
+			continue
+		}
+		table, err := strconv.Atoi(f[6])
+		if err != nil || table < WANBindTableStart || table > WANBindTableEnd || !hasWANRule(line, f[4], table) {
+			continue
+		}
+		for route := range strings.SplitSeq(routes, "\n") {
+			r := strings.Fields(route)
+			if len(r) > 0 && r[0] == "default" && hasField(r, "table", f[6]) && hasField(r, "dev", f[4]) && hasField(r, "proto", wanRouteProto) {
+				m.removeSlotLocked(ctx, f[4], table)
+				break
+			}
+		}
 	}
 }
 
@@ -304,8 +327,28 @@ func CleanupWANBinds(ctx context.Context) {
 	NewWANBindManager(WANBindDeps{}).CleanupAll(ctx)
 }
 
-func (m *WANBindManager) allocTableLocked() (int, error) {
+func (m *WANBindManager) allocTableLocked(ctx context.Context) (int, error) {
 	used := make(map[int]bool, len(m.slots))
+	if m.isLinux {
+		rules, err := m.output(ctx, "ip", "rule", "show")
+		if err != nil {
+			return 0, fmt.Errorf("ip rule show: %w", err)
+		}
+		routes, err := m.output(ctx, "ip", "route", "show", "table", "all")
+		if err != nil {
+			return 0, fmt.Errorf("ip route show table all: %w", err)
+		}
+		for line := range strings.SplitSeq(rules+"\n"+routes, "\n") {
+			f := strings.Fields(line)
+			for i, word := range f {
+				if i == 0 && strings.HasSuffix(word, ":") || i > 0 && (f[i-1] == "lookup" || f[i-1] == "table") {
+					if n, err := strconv.Atoi(strings.TrimSuffix(word, ":")); err == nil {
+						used[n] = true
+					}
+				}
+			}
+		}
+	}
 	for _, s := range m.slots {
 		used[s.table] = true
 	}
@@ -327,7 +370,7 @@ func (m *WANBindManager) applySlotLocked(ctx context.Context, sysName string, sl
 	if ip := strings.TrimSpace(slot.wan.Address); ip != "" && net.ParseIP(ip) != nil {
 		routeArgs = append(routeArgs, "src", ip)
 	}
-	routeArgs = append(routeArgs, "table", tStr)
+	routeArgs = append(routeArgs, "table", tStr, "proto", wanRouteProto)
 
 	if err := m.run(ctx, "ip", routeArgs...); err != nil {
 		return fmt.Errorf("ip %s: %w", strings.Join(routeArgs, " "), err)
@@ -357,7 +400,7 @@ func hasWANRule(out, sysName string, table int) bool {
 	id := strconv.Itoa(table)
 	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) > 0 && f[0] == id+":" && hasField(f, "oif", sysName) && hasField(f, "lookup", id) {
+		if len(f) == 7 && f[0] == id+":" && f[1] == "from" && f[2] == "all" && f[3] == "oif" && f[4] == sysName && f[5] == "lookup" && f[6] == id {
 			return true
 		}
 	}
@@ -418,7 +461,7 @@ func (m *WANBindManager) removeSlotLocked(ctx context.Context, sysName string, t
 	if err := m.run(ctx, "ip", "rule", "del", "oif", sysName, "lookup", tStr, "pref", tStr); err != nil {
 		log.Printf("[wan-bind] remove rule %d: %v", table, err)
 	}
-	if err := m.run(ctx, "ip", "route", "flush", "table", tStr); err != nil {
-		log.Printf("[wan-bind] flush table %d: %v", table, err)
+	if err := m.run(ctx, "ip", "route", "del", "default", "dev", sysName, "table", tStr, "proto", wanRouteProto); err != nil {
+		log.Printf("[wan-bind] remove default in table %d: %v", table, err)
 	}
 }
