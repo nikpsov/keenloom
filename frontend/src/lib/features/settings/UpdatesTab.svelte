@@ -26,7 +26,7 @@
 
 	let checkingUpd = $state(false);
 	let applyingUpd = $state(false);
-	let updProgress = $state(0);
+	let downloadRoute = $state('');
 	let updStage = $state('');
 	let updInfo = $state<UpdateInfo | null>(null);
 	let updErr = $state('');
@@ -44,7 +44,7 @@
 			(conn ? (app.settings?.updateFallbackOnly ? 'auto' : 'always') : 'off');
 		if (mode === 'off' || !conn) return 'напрямую';
 		const label = conn.startsWith('proxy:') ? 'прокси' : conn.slice(conn.indexOf(':') + 1);
-		return mode === 'auto' ? `${label} (авто)` : label;
+		return mode === 'auto' ? `напрямую, при сбое — ${label}` : label;
 	});
 
 	$effect(() => {
@@ -96,12 +96,11 @@
 	}
 
 	async function applyUpdate(force = false) {
-		const targetVer = updInfo?.latestVersion ?? '';
+		downloadRoute = '';
 		const prevVer = updInfo?.currentVersion ?? app.systemInfo?.version ?? '';
 		const branchToInstall = effectiveBranch;
 		applyingUpd = true;
 		updErr = '';
-		updProgress = 15;
 		updStage = `Скачивание .ipk из ветки ${branchToInstall} и проверка SHA-256…`;
 		try {
 			const res = await api.applySelfUpdate({
@@ -111,52 +110,65 @@
 			});
 			if (destroyed) return;
 			if (!res.updated) {
-				updProgress = 0;
 				updStage = '';
 				applyingUpd = false;
 				app.notify(res.message);
 				return;
 			}
-			updProgress = 45;
-			updStage = 'Установка через opkg и перезапуск keenloom…';
-
-			let sawOffline = false;
-			for (let i = 0; i < 40; i++) {
-				await new Promise((r) => setTimeout(r, 1500));
+			downloadRoute = res.route ? { direct: 'напрямую', tunnel: 'через туннель', proxy: 'через прокси' }[res.route] : '';
+			updStage = 'Пакет проверен. Ожидаем запуска установки…';
+			const deadline = Date.now() + 120_000;
+			while (Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 1500));
 				if (destroyed) return;
-				updProgress = Math.min(92, 45 + Math.round((i / 40) * 45));
+				let info: {
+					version?: string;
+					commit?: string;
+					started?: string;
+					install?: { id: string; state: string; exitCode: number };
+				};
 				try {
-					const r = await fetch('/api/system/info', { credentials: 'same-origin', cache: 'no-store' });
+					const r = await fetch('/api/system/info?update=1', {
+						credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000)
+					});
 					if (destroyed) return;
-					if (r.ok) {
-						const info = (await r.json()) as { version?: string };
-						const ver = info.version ?? '';
-						if (
-							(targetVer && ver === targetVer && sawOffline) ||
-							(targetVer && ver === targetVer && ver !== prevVer) ||
-							(sawOffline && i >= 3)
-						) {
-							updProgress = 100;
-							updStage = `Установлено (${ver || targetVer})! Перезагрузка интерфейса…`;
-							reloadTimer = setTimeout(() => location.reload(), 600);
-							return;
-						}
-					} else if (r.status === 401 && sawOffline) {
-						updProgress = 100;
-						updStage = 'Панель перезапустилась! Перезагрузка интерфейса…';
-						reloadTimer = setTimeout(() => location.reload(), 600);
+					if (r.status === 401) {
+						location.reload();
 						return;
 					}
+					if (!r.ok) continue;
+					info = await r.json();
 				} catch {
-					sawOffline = true;
-					updStage = 'Перезапуск сервиса keenloom на роутере…';
+					updStage = 'Ждём восстановления связи с панелью…';
+					continue;
 				}
+				if (destroyed) return;
+				const status = info.install;
+				const target = res.version && info.version === res.version && (!res.commit || info.commit === res.commit);
+				if (status?.id && status.id === res.attempt) {
+					if (status.state === 'log-error') throw new Error('Не удалось создать журнал установки. Проверьте свободную память роутера.');
+					if (status.state === 'failed') {
+						const reason = status.exitCode < 0 ? 'Не удалось запустить или завершить opkg.' : 'Установщик opkg вернул код ' + status.exitCode + '.';
+						throw new Error(reason + ' Скачайте диагностику в разделе «Система» и проверьте upgrade.log.');
+					}
+					if (status.state !== 'installed') {
+						updStage = 'Установка пакета через opkg…';
+						continue;
+					}
+					updStage = 'Пакет установлен. Ждём запуска новой версии…';
+					if (!info.started || info.started === res.started) continue;
+					if (!target) throw new Error('После установки запущена другая сборка. Проверьте версию и журнал upgrade.log.');
+				} else if (info.started || !target || info.version === prevVer) {
+					// Предыдущие версии при откате возвращают только обычную информацию о системе.
+					continue;
+				}
+				updStage = 'Запущена версия ' + info.version + '. Обновляем страницу…';
+				reloadTimer = setTimeout(() => location.reload(), 600);
+				return;
 			}
-			updStage = 'Таймаут ожидания — обновите страницу вручную.';
-			applyingUpd = false;
+			throw new Error('Не удалось подтвердить установку. Обновите страницу и проверьте версию перед повторной попыткой.');
 		} catch (err) {
 			if (destroyed) return;
-			updProgress = 0;
 			updStage = '';
 			applyingUpd = false;
 			updErr = getErrorMessage(err, 'Ошибка обновления');
@@ -205,9 +217,11 @@
 				id="selBranch"
 				name="updateBranch"
 				class="kl-select mono w-full min-w-0 overflow-hidden !whitespace-nowrap truncate @[480px]:col-start-2 @[480px]:row-start-1 @[480px]:row-span-2 @[480px]:!w-[280px]"
+				disabled={checkingUpd || applyingUpd}
 				bind:value={selectedBranch}
 				onchange={() => {
 					updInfo = null;
+					downloadRoute = '';
 					updErr = '';
 				}}
 			>
@@ -281,16 +295,11 @@
 			{/if}
 		</div>
 
-		{#if applyingUpd || updStage}
-			<div class="flex flex-col gap-1.5">
-				<div class="w-full h-2 rounded-full overflow-hidden bg-input border border-border">
-					<div class="h-full transition-all duration-300 bg-accent" style="width: {updProgress}%;"></div>
-				</div>
-				<div class="text-[12.5px] flex items-center justify-between text-muted gap-2">
-					<span>{updStage}</span>
-					<span class="mono tabular">{updProgress}%</span>
-				</div>
-			</div>
+		{#if updStage}
+			<div class="text-muted text-sm" role="status">{updStage}</div>
+		{/if}
+		{#if downloadRoute}
+			<div class="text-muted text-sm">Пакет скачан {downloadRoute}</div>
 		{/if}
 
 		<div class="pt-3.5 border-t border-border flex flex-col gap-2 text-[12px] text-muted">
@@ -342,7 +351,7 @@
 					<button
 						type="button"
 						class="kl-btn kl-btn-sm kl-btn-primary"
-						disabled={applyingUpd}
+						disabled={checkingUpd || applyingUpd}
 						onclick={() => void applyUpdate(!updInfo?.updateAvailable)}
 					>
 						{#if applyingUpd}

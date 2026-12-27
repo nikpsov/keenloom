@@ -57,7 +57,8 @@ func TestUpdateTransportFallbackOnly(t *testing.T) {
 
 	// 1. Прямой канал работает -> запрос уходит напрямую, прокси не трогаем.
 	req, _ := http.NewRequest(http.MethodGet, "http://example.invalid/manifest.json", nil)
-	resp, err := tr.RoundTrip(req)
+	capture, route := CaptureUpdateRoute(req.Context())
+	resp, err := tr.RoundTrip(req.WithContext(capture))
 	if err != nil {
 		t.Fatalf("RoundTrip direct ok: %v", err)
 	}
@@ -85,6 +86,9 @@ func TestUpdateTransportFallbackOnly(t *testing.T) {
 		t.Fatalf("unexpected tracker status (proxy fallback): %+v", status)
 	}
 
+	if *route != "direct" {
+		t.Fatalf("unrelated proxy request changed package route: %s", *route)
+	}
 	// 3. Повторный запрос в пределах кэша не ждёт повторно прямой таймаут.
 	prevCalls := directCalls
 	resp, err = tr.RoundTrip(req)

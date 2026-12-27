@@ -47,9 +47,16 @@ func main() {
 	devNoAuth := flag.Bool("dev-no-auth", false, "отключить проверку /auth роутера (только для локальной разработки)")
 	doCleanup := flag.Bool("cleanup", false, "очистить системные ресурсы при удалении пакета (prerm remove)")
 	doSnapshotPreUpdate := flag.Bool("snapshot-pre-update", false, "создать авто-снапшот конфигов перед обновлением пакета (prerm upgrade)")
+	installUpdate := flag.String("install-update", "", "внутренний запуск установщика пакета")
 	showVersion := flag.Bool("version", false, "показать версию и выйти")
 	flag.Parse()
 
+	if *installUpdate != "" {
+		if err := updater.RunInstaller(*installUpdate); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *showVersion {
 		fmt.Printf("keenloom %s (commit %s, built %s)\n", version.Version, version.Commit, version.BuildDate)
 		return
@@ -187,24 +194,24 @@ func main() {
 	}
 
 	apiSrv := api.NewServer(api.ServerConfig{
-		UpdateProxies:     proxies,
-		Settings:          settings,
-		Authenticator:     auth.NewKeeneticClient(opkgMgr.GetHTTPPort),
-		RouterLimiterFile: paths.RouterLimiterFile(),
-		DevNoAuth:         *devNoAuth,
-		MemInfoFn:         readSystemMemoryMB,
-		NDMS:              rci,
-		OpkgTun:           opkgMgr,
-		Exits:             exits,
-		HooksInstalled:    hooksInstalled,
-		Components:        compMgr,
-		Updater:           ipkUpdater,
+		UpdateProxies:      proxies,
+		Settings:           settings,
+		Authenticator:      auth.NewKeeneticClient(opkgMgr.GetHTTPPort),
+		RouterLimiterFile:  paths.RouterLimiterFile(),
+		DevNoAuth:          *devNoAuth,
+		MemInfoFn:          readSystemMemoryMB,
+		NDMS:               rci,
+		OpkgTun:            opkgMgr,
+		Exits:              exits,
+		HooksInstalled:     hooksInstalled,
+		Components:         compMgr,
+		Updater:            ipkUpdater,
 		Backups:            backupMgr,
 		KeenDNSCloud:       kdnsMgr,
 		UpdateRouteTracker: updateRouteTracker,
 		SSE:                sseHub,
-		LogsDir:           paths.LogsDir(),
-		EntwareArch:       coreMgr.Arch(),
+		LogsDir:            paths.LogsDir(),
+		EntwareArch:        coreMgr.Arch(),
 	})
 
 	// WriteTimeout намеренно не задан: SSE-поток (/api/events) держит соединение открытым долго.

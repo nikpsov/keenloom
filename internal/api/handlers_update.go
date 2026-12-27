@@ -11,6 +11,7 @@ import (
 
 	"github.com/nikpsov/keenloom/internal/backup"
 	"github.com/nikpsov/keenloom/internal/config"
+	"github.com/nikpsov/keenloom/internal/netctrl"
 	"github.com/nikpsov/keenloom/internal/updater"
 )
 
@@ -216,7 +217,9 @@ func (h *SystemHandlers) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.updater.DownloadAndApply(r.Context(), info); err != nil {
+	downloadCtx, route := netctrl.CaptureUpdateRoute(r.Context())
+	attempt, err := h.updater.DownloadAndApply(downloadCtx, info)
+	if err != nil {
 		if errors.Is(err, updater.ErrBusy) {
 			writeError(w, http.StatusConflict, err.Error(), "UPDATE_BUSY")
 			return
@@ -226,6 +229,10 @@ func (h *SystemHandlers) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{
 		"updated": true,
+		"attempt": attempt,
+		"started": h.startedAt.UTC().Format(time.RFC3339Nano),
+		"commit":  info.LatestCommit,
+		"route":   *route,
 		"version": info.LatestVersion,
 		"branch":  info.Branch,
 		"message": "обновление запущено, панель перезапустится через несколько секунд",

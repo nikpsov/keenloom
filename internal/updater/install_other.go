@@ -7,6 +7,10 @@ import (
 	"os/exec"
 )
 
-func prepareInstaller(*exec.Cmd) error {
+func installerCommand(string) (*exec.Cmd, error) {
+	return nil, errors.New("установка доступна только на Linux")
+}
+
+func RunInstaller(string) error {
 	return errors.New("установка доступна только на Linux")
 }

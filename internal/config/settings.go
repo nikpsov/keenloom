@@ -262,14 +262,15 @@ func BranchSlug(branch string) string {
 	return slug
 }
 
-// inferPreReleaseBranchSlug извлекает slug ветки из версии формата X.Y.Z-<slug>.<N>
+// inferPreReleaseBranchSlug извлекает slug ветки из версии формата X.Y.Z~<slug>.<N> и старого X.Y.Z-<slug>.<N>
 // (например, "0.0.19-dev.6" -> "dev"). Локальная "0.1.0-dev" без ".<N>" не считается CI-веткой.
 func inferPreReleaseBranchSlug(ver string) string {
 	ver = strings.TrimSpace(strings.TrimPrefix(ver, "v"))
-	_, rest, ok := strings.Cut(ver, "-")
-	if !ok || rest == "" {
+	i := strings.IndexAny(ver, "~-")
+	if i <= 0 {
 		return ""
 	}
+	rest := ver[i+1:]
 	dot := strings.LastIndexByte(rest, '.')
 	if dot <= 0 || dot == len(rest)-1 {
 		return ""

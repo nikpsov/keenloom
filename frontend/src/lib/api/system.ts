@@ -124,6 +124,10 @@ export const systemApi = {
 	applySelfUpdate: (opts?: { branch?: string; force?: boolean; saveBranch?: boolean }) =>
 		request<{
 			updated: boolean;
+			attempt?: string;
+			started?: string;
+			commit?: string;
+			route?: UpdateRouteStatus['lastRoute'];
 			version?: string;
 			branch?: string;
 			snapshotId?: string;

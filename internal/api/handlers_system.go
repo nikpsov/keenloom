@@ -34,28 +34,28 @@ type cachedChangelog struct {
 }
 
 type SystemHandlers struct {
-	proxies        updateproxy.Registry
-	settings       *config.SettingsStore
-	sse            *SSEHub
-	ndmsClient     *ndms.Client
-	opkgTun        *ndms.OpkgTunManager
-	exits          *exitreg.Registry
-	updater        *updater.Updater
+	proxies            updateproxy.Registry
+	settings           *config.SettingsStore
+	sse                *SSEHub
+	ndmsClient         *ndms.Client
+	opkgTun            *ndms.OpkgTunManager
+	exits              *exitreg.Registry
+	updater            *updater.Updater
 	backups            *backup.Manager
 	keenDNSCloud       *keendnscloud.Manager
 	updateRouteTracker *netctrl.UpdateRouteTracker
 	components         *components.Manager
-	logsDir        string
-	entwareArch    string
-	hooksInstalled bool
-	startedAt      time.Time
-	memInfoFn      func() (totalMB, freeMB int)
-	sampler        *sysmon.Sampler
-	recorder       sysmon.Recorder
-	checks         statuscache.Cache[updater.UpdateInfo]
-	cacheMu        sync.Mutex
-	updateCache    map[string]cachedUpdateCheck
-	changelogCache map[string]cachedChangelog
+	logsDir            string
+	entwareArch        string
+	hooksInstalled     bool
+	startedAt          time.Time
+	memInfoFn          func() (totalMB, freeMB int)
+	sampler            *sysmon.Sampler
+	recorder           sysmon.Recorder
+	checks             statuscache.Cache[updater.UpdateInfo]
+	cacheMu            sync.Mutex
+	updateCache        map[string]cachedUpdateCheck
+	changelogCache     map[string]cachedChangelog
 }
 
 func (h *SystemHandlers) SetBackups(mgr *backup.Manager) {
@@ -126,6 +126,16 @@ func NewSystemHandlers(
 }
 
 func (h *SystemHandlers) Info(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" && r.URL.Query().Get("update") == "1" {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"version": version.Version,
+			"commit":  version.Commit,
+			"started": h.startedAt.UTC().Format(time.RFC3339Nano),
+			"install": updater.LastInstall(config.DefaultPaths()),
+		})
+		return
+	}
 	hostname, _ := os.Hostname()
 	var totalMB, freeMB int
 	if h.memInfoFn != nil {

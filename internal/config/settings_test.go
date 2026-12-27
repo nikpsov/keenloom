@@ -176,3 +176,11 @@ func TestUpdateModeCompatibilityAndValidation(t *testing.T) {
 		t.Fatal("expected error for invalid updateMode")
 	}
 }
+
+func TestBranchVersionFormats(t *testing.T) {
+	for version, want := range map[string]string{"0.2.8~dev.20": "dev", "0.2.8-dev.19": "dev", "v0.2.8~test-ui.1": "test-ui", "0.2.8": "", "0.2.8~dev": ""} {
+		if got := inferPreReleaseBranchSlug(version); got != want {
+			t.Errorf("%s: %q, want %q", version, got, want)
+		}
+	}
+}

@@ -88,15 +88,23 @@ ARCH="\$(detect_arch)" || {
 }
 
 FILE="keenloom_\${VERSION}_\${ARCH}.ipk"
-TMP_IPK="/tmp/\${FILE}"
+WORK="\$(mktemp -d /tmp/keenloom-install.XXXXXX)"
+trap 'rm -f "\$WORK/package.ipk" "\$WORK/SHA256SUMS.txt"; rmdir "\$WORK"' EXIT
+TMP_IPK="\$WORK/package.ipk"
 
 echo "Ветка: ${BRANCH} | Версия: \${VERSION} | Архитектура: \${ARCH}"
 echo "Скачивание \${BASE_URL}/\${FILE}..."
 wget -qO "\$TMP_IPK" "\${BASE_URL}/\${FILE}"
 
+wget -qO "\$WORK/SHA256SUMS.txt" "\$BASE_URL/SHA256SUMS.txt"
+SUM="\$(awk -v file="\$FILE" '\$2 == file || \$2 == "*" file { print \$1 }' "\$WORK/SHA256SUMS.txt")"
+[ -n "\$SUM" ] && echo "\$SUM  \$TMP_IPK" | sha256sum -c - || {
+    echo "Ошибка проверки SHA-256 пакета. Установка отменена." >&2
+    exit 1
+}
+
 echo "Установка пакета через opkg..."
 /opt/bin/opkg install --force-reinstall --force-downgrade "\$TMP_IPK"
-rm -f "\$TMP_IPK"
 
 echo "Готово! Установлена сборка ветки ${BRANCH} (\${VERSION})."
 echo "Далее можно переключать ветки прямо в Web UI: Настройки -> Обновления."

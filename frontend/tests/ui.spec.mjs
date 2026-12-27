@@ -13,6 +13,37 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(({ page }) => expect(errors.get(page)).toEqual([]));
 
+for (const result of ['failed', 'installed', 'wrong-version']) {
+	test('Обновление панели · ' + result, async ({ page }) => {
+		const version = '0.2.8~dev.20';
+		await page.route('**/api/system/update{,?*}', route => route.fulfill({ json: {
+			branch: 'main', latestVersion: version, currentVersion: 'demo', updateAvailable: true
+		} }));
+		await page.route('**/api/system/update/apply', route => route.fulfill({ json: {
+			updated: true, attempt: 'new', started: 'old', version, route: 'direct', commit: 'abc'
+		} }));
+		let polls = 0;
+		await page.route('**/api/system/info?update=1', route => {
+			polls++;
+			if (polls === 1) return route.fulfill({ json: {
+				version, started: 'old', commit: 'abc', install: { id: 'old', state: 'failed', exitCode: 8 }
+			} });
+			return route.fulfill({ json: {
+				version: result === 'wrong-version' ? 'demo' : version, commit: 'abc', started: 'new',
+				install: { id: 'new', state: result === 'failed' ? 'failed' : 'installed', exitCode: 42 }
+			} });
+		});
+		await page.goto('http://panel.test/settings');
+		await page.locator('#set-tab-updates').click();
+		const panel = page.locator('#set-panel-updates');
+		await panel.getByText('Проверить обновления', { exact: true }).click();
+		await panel.getByText('Установить', { exact: true }).click();
+		await expect(panel).toContainText('Пакет скачан напрямую');
+		await expect(panel).toContainText(result === 'failed' ? 'код 42' : result === 'installed' ? 'Запущена версия ' + version : 'запущена другая сборка', { timeout: 9000 });
+		expect(polls).toBeGreaterThanOrEqual(2);
+	});
+}
+
 test('Фоновые события объединяются при возвращении во вкладку', async ({ page }) => {
 	await checkBackground(page);
 });
@@ -174,7 +205,7 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 
 		test('Вход и ошибка загрузки бэкапа', async ({ page }) => {
 			await page.route('**/api/auth/status', route => route.fulfill({ json: { authenticated: false } }), { times: 1 });
-			await page.goto('http://panel.test/');
+			await page.goto('http://panel.test/?admin=1');
 			await expect(page.getByLabel('Логин роутера')).toBeVisible();
 			await checkWidth(page);
 			await page.route('**/api/system/backups/sections', route => route.fulfill({

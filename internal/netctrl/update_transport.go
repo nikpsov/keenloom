@@ -134,12 +134,28 @@ func (t UpdateTransport) directFast() http.RoundTripper {
 		return t.DirectRoundTripper
 	}
 	return &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		DisableKeepAlives:   true,
-		TLSHandshakeTimeout: directProbeTimeout,
+		Proxy:                 http.ProxyFromEnvironment,
+		DisableKeepAlives:     true,
+		TLSHandshakeTimeout:   directProbeTimeout,
 		ResponseHeaderTimeout: directProbeTimeout,
-		DialContext:         (&net.Dialer{Timeout: directProbeTimeout}).DialContext,
+		DialContext:           (&net.Dialer{Timeout: directProbeTimeout}).DialContext,
 	}
+}
+
+type updateRouteKey struct{}
+
+// CaptureUpdateRoute сохраняет маршрут последнего перехода конкретного запроса.
+// Параллельные проверки ядер обновляют только общий индикатор.
+func CaptureUpdateRoute(ctx context.Context) (context.Context, *string) {
+	route := new(string)
+	return context.WithValue(ctx, updateRouteKey{}, route), route
+}
+
+func (t UpdateTransport) recordRoute(req *http.Request, route, detail string, directOK *bool) {
+	if dest, ok := req.Context().Value(updateRouteKey{}).(*string); ok {
+		*dest = route
+	}
+	t.Tracker.record(route, detail, directOK)
 }
 
 func (t UpdateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -149,7 +165,7 @@ func (t UpdateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp, err := t.roundTripDirectDefault(req)
 		if err == nil {
 			ok := true
-			t.Tracker.record("direct", "Системное подключение", &ok)
+			t.recordRoute(req, "direct", "Системное подключение", &ok)
 		}
 		return resp, err
 	}
@@ -160,7 +176,7 @@ func (t UpdateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			resp, err := t.directFast().RoundTrip(req)
 			if err == nil {
 				ok := true
-				t.Tracker.record("direct", "Доступно напрямую", &ok)
+				t.recordRoute(req, "direct", "Доступно напрямую", &ok)
 				return resp, nil
 			}
 			t.Tracker.recordDirectFail()
@@ -208,7 +224,7 @@ func (t UpdateTransport) roundTripConfigured(req *http.Request, cfg config.Setti
 			if cfg.EffectiveUpdateMode() == "auto" {
 				detail = "Прямой доступ недоступен — через прокси"
 			}
-			t.Tracker.record("proxy", detail, nil)
+			t.recordRoute(req, "proxy", detail, nil)
 		}
 		return resp, err
 	}
@@ -255,6 +271,6 @@ func (t UpdateTransport) roundTripConfigured(req *http.Request, cfg config.Setti
 	if cfg.EffectiveUpdateMode() == "auto" {
 		detail = "Прямой доступ недоступен — через " + name
 	}
-	t.Tracker.record("tunnel", detail, nil)
+	t.recordRoute(req, "tunnel", detail, nil)
 	return resp, nil
 }

@@ -62,19 +62,19 @@ func TestUpdaterListAndCheckBranch(t *testing.T) {
 			})
 		case "/repos/nikpsov/keenloom/releases":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"tag_name": "branch-dev", "name": "Branch dev (0.0.9-dev.5)", "published_at": "2026-12-06T15:00:00Z"},
+				{"tag_name": "branch-dev", "name": "Branch dev (0.0.9~dev.5)", "published_at": "2026-12-06T15:00:00Z"},
 			})
 		case "/nikpsov/keenloom/releases/download/branch-dev/branch-manifest.json":
 			_ = json.NewEncoder(w).Encode(BranchManifest{
 				Branch:  "dev",
 				Slug:    "dev",
 				Tag:     "branch-dev",
-				Version: "0.0.9-dev.5",
+				Version: "0.0.9~dev.5",
 				Commit:  "3333333",
 				BuiltAt: "2026-12-06T15:00:00Z",
 				Packages: map[string]BranchPackage{
 					"aarch64-3.10": {
-						Filename: "keenloom_0.0.9-dev.5_aarch64-3.10.ipk",
+						Filename: "keenloom_0.0.9~dev.5_aarch64-3.10.ipk",
 						Size:     3100000,
 						SHA256:   "cafebabe",
 					},
@@ -103,7 +103,7 @@ func TestUpdaterListAndCheckBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckBranch: %v", err)
 	}
-	if info.Branch != "dev" || info.Source != "branch" || info.LatestVersion != "0.0.9-dev.5" || info.SHA256 != "cafebabe" {
+	if info.Branch != "dev" || info.Source != "branch" || info.LatestVersion != "0.0.9~dev.5" || info.SHA256 != "cafebabe" {
 		t.Fatalf("unexpected branch UpdateInfo: %+v", info)
 	}
 }

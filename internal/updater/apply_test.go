@@ -29,10 +29,10 @@ func TestSerializedInstall(t *testing.T) {
 		return cmd
 	}
 	info := UpdateInfo{DownloadURL: srv.URL, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("ipk")))}
-	if err := u.DownloadAndApply(t.Context(), info); err != nil {
+	if _, err := u.DownloadAndApply(t.Context(), info); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.DownloadAndApply(t.Context(), info); !errors.Is(err, ErrBusy) {
+	if _, err := u.DownloadAndApply(t.Context(), info); !errors.Is(err, ErrBusy) {
 		t.Fatal(err)
 	}
 	u.applyMu.Lock()

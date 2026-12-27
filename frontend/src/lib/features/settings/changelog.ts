@@ -121,7 +121,7 @@ export function displayHeading(heading: string): string {
 	return isUnreleasedHeading(heading) ? 'В разработке (dev)' : heading;
 }
 
-/** Достаёт `X.Y.Z` из строки вида `[0.2.4] — 2026-12-15`, `0.2.4-dev.3` или `v0.2.4`; иначе `null`. */
+/** Достаёт `X.Y.Z` из строки вида `[0.2.4] — 2026-12-15`, `0.2.4~dev.3` или `v0.2.4`; иначе `null`. */
 export function parseSemver(input: string): Semver | null {
 	const m = /^\s*\[?v?(\d+)\.(\d+)\.(\d+)/.exec(input);
 	return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;

@@ -74,10 +74,10 @@
 				(connection !== '' && (connection !== 'proxy' || proxy.trim() !== '')))
 	);
 	const routeBadge = $derived.by<{ text: string; variant: 'neutral' | 'ok' | 'blue' }>(() => {
-		if (routeStatus?.lastRoute === 'direct') return { text: 'Напрямую (доступно)', variant: 'ok' };
-		if (routeStatus?.lastRoute === 'proxy') return { text: 'Через прокси', variant: 'blue' };
-		if (routeStatus?.lastRoute === 'tunnel') return { text: 'Через туннель', variant: 'blue' };
-		return { text: 'Напрямую', variant: 'neutral' };
+		if (routeStatus?.lastRoute === 'direct') return { text: 'Последний запрос напрямую', variant: 'ok' };
+		if (routeStatus?.lastRoute === 'proxy') return { text: 'Последний запрос через прокси', variant: 'blue' };
+		if (routeStatus?.lastRoute === 'tunnel') return { text: 'Последний запрос через туннель', variant: 'blue' };
+		return { text: 'Запросов ещё не было', variant: 'neutral' };
 	});
 
 	function parseMode(raw: string): KeenDNSCloudMode {

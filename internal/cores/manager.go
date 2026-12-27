@@ -572,7 +572,7 @@ func isVersionLess(current, minReq string) bool {
 
 func parseSemverTriplet(v string) ([3]int, bool) {
 	v = strings.TrimSpace(strings.TrimPrefix(v, "v"))
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
+	if i := strings.IndexAny(v, "~-+"); i >= 0 {
 		v = v[:i]
 	}
 	parts := strings.Split(v, ".")

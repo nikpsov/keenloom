@@ -74,7 +74,7 @@ jobs:
             COMMITS="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
           fi
           [ "${COMMITS:-0}" -gt 0 ] 2>/dev/null || COMMITS=1
-          VERSION="${NEXT_BASE}-${VER_SLUG}.${COMMITS}"
+          VERSION="${NEXT_BASE}~${VER_SLUG}.${COMMITS}"
           TAG="branch-${SLUG}"
           SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
           echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
@@ -99,7 +99,8 @@ jobs:
             bash ./scripts/build-backend.sh "$VER" "$ARCH"
             bash ./scripts/build-ipk.sh "$VER" "$ARCH"
           done
-          (cd dist/ipk && sha256sum *.ipk > SHA256SUMS.txt)
+          go run ./cmd/build-recovery dist/bin dist/ipk "$VER" "$BUILD_BRANCH" "${{ steps.meta.outputs.short_sha }}"
+          (cd dist/ipk && sha256sum *.ipk keenloom-recovery-*.tar.gz > SHA256SUMS.txt)
           bash ./scripts/build-branch-manifest.sh \
             "${{ steps.meta.outputs.branch }}" \
             "${{ steps.meta.outputs.slug }}" \
@@ -137,6 +138,9 @@ jobs:
           body: |
             Автоматическая тестовая сборка ветки **`${{ steps.meta.outputs.branch }}`** (коммит `${{ steps.meta.outputs.short_sha }}`, версия `${{ steps.meta.outputs.version }}`).
 
+            ### Если на dev.18 или dev.19 установка останавливается на 89%
+            Сохраните резервную копию и убедитесь, что есть доступ к роутеру без туннеля. Скачайте из этого релиза `keenloom-recovery-<архитектура>.tar.gz` для своего роутера и сверьте SHA-256 с `SHA256SUMS.txt`. В «Настройки → Бэкапы → Восстановить» выберите только «Сама программа keenloom». После перезапуска в «Обновлениях» выберите эту ветку и нажмите «Переустановить», чтобы обновить запись пакета в Entware.
+
             ### Переход с роутера (если текущая версия ещё не поддерживает выбор веток в UI)
             ```sh
             wget -qO- https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/install-branch.sh | sh
@@ -145,6 +149,7 @@ jobs:
             Если в этой ветке изменены спецификации/патчи протокольных ядер (`engines-specs/`), тестовые ядра и `cores-manifest.json` автоматически публикуются в этот же pre-release (без влияния на `cores-latest` для `main`).
           files: |
             dist/ipk/*.ipk
+            dist/ipk/keenloom-recovery-*.tar.gz
             dist/ipk/SHA256SUMS.txt
             dist/ipk/branch-manifest.json
             dist/ipk/install-branch.sh
