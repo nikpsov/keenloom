@@ -152,7 +152,8 @@ func (m *Manager) stopForAuto(ctx context.Context, id string) {
 		m.autoStopFn(ctx, id)
 		return
 	}
-	m.Stop(ctx, id)
+	defer m.lockOperation(id)()
+	m.stopUnlocked(ctx, id, "auto-failover")
 }
 
 func (m *Manager) isRunningForAuto(id string) bool {

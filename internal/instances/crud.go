@@ -199,7 +199,7 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 
 	if saved.Enabled {
 		if saved.EffectiveActivationMode() == engines.ActivationAuto {
-			m.stopUnlocked(ctx, saved.ID)
+			m.stopUnlocked(ctx, saved.ID, "configuration")
 		} else {
 			if err := m.startLocked(ctx, saved.ID, nil, false); err != nil {
 				m.queueRetry(saved.ID, err, nil)
@@ -218,7 +218,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	if !ok {
 		return ErrNotFound
 	}
-	m.stopUnlocked(ctx, id)
+	m.stopUnlocked(ctx, id, "delete")
 	if inst.NDMSIface != "" && m.opkgTun != nil {
 		_ = m.opkgTun.SafeDelete(ctx, inst.NDMSIface)
 	}

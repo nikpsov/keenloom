@@ -118,14 +118,14 @@
 		<div class="px-4 py-3.5 border-b border-border flex items-center justify-between flex-wrap gap-2">
 			<div>
 				<h2 class="text-[16px] font-semibold m-0">Диагностика окружения KeeneticOS / Entware</h2>
-				<p class="text-[13px] m-0 mt-0.5 text-muted">Параметры роутера, архитектуры, памяти и сборки keenloom для баг-репортов.</p>
+				<p class="text-[13px] m-0 mt-0.5 text-muted">Диагностика включает параметры роутера, состояние сети и журналы. Перед публикацией проверьте файл на личные данные.</p>
 			</div>
 			<div class="flex items-center gap-1.5 flex-wrap">
 				<button type="button" class="kl-btn kl-btn-primary kl-btn-sm" onclick={() => void copySystemInfoForIssue()}>
 					Копировать для Issue
 				</button>
 				<a href="/api/system/diagnostics/logs" download class="kl-btn kl-btn-sm no-underline">
-					Скачать логи
+					Скачать диагностику
 				</a>
 				<button type="button" class="kl-btn kl-btn-sm" onclick={() => (svcLogOpen = true)}>
 					Лог службы

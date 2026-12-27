@@ -62,8 +62,9 @@ func OpkgTunKernelName(ndmsName string) string {
 }
 
 type OpkgTunManager struct {
-	rci        *Client
-	isHeldFunc func(kernelName string) bool
+	routeErrors routeHistory
+	rci         *Client
+	isHeldFunc  func(kernelName string) bool
 }
 
 func NewOpkgTunManager(rci *Client, isHeldFunc func(string) bool) *OpkgTunManager {

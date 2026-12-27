@@ -224,10 +224,6 @@ func (m *Manager) UpdateSpoke(ctx context.Context, req UpdateSpokeRequest) error
 			nextIface = strings.TrimSpace(*req.ViaExitIface)
 		}
 		if nextIface == "" {
-			if sp.ViaEndpointRoute != "" && prevIface != "" && m.pctx.OpkgTun != nil {
-				_ = m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, prevIface)
-				sp.ViaEndpointRoute = ""
-			}
 			sp.ViaExitIface = ""
 			sp.ViaExitName = ""
 			sp.ViaMode = ""
@@ -249,16 +245,19 @@ func (m *Manager) UpdateSpoke(ctx context.Context, req UpdateSpokeRequest) error
 			if err != nil {
 				return err
 			}
-			if nextIface != prevIface && sp.ViaEndpointRoute != "" && prevIface != "" && m.pctx.OpkgTun != nil {
-				_ = m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, prevIface)
-				sp.ViaEndpointRoute = ""
-			}
 			sp.ViaExitIface = nextIface
 			if req.ViaExitName != nil {
 				sp.ViaExitName = strings.TrimSpace(*req.ViaExitName)
 			}
 			sp.ViaMode = viaMode
 			sp.EndpointOverride = epOverride
+		}
+		if nextIface != prevIface && sp.ViaEndpointRoute != "" && prevIface != "" && m.pctx.OpkgTun != nil {
+			if err := m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, prevIface); err != nil {
+				m.logf("Смена выхода Хаба: %v", err)
+				return err
+			}
+			sp.ViaEndpointRoute = ""
 		}
 	}
 	if err := m.store.Save(cfg); err != nil {

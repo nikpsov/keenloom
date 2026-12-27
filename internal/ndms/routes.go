@@ -2,6 +2,7 @@ package ndms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -74,7 +75,9 @@ func (m *OpkgTunManager) EnsureRoute(ctx context.Context, cidr, ifaceName string
 		return err
 	}
 	cmd := fmt.Sprintf("ip route %s %s auto", destination, ifaceName)
-	if err := m.rci.Post(ctx, map[string]any{"parse": cmd}, nil); err != nil {
+	err = m.rci.Post(ctx, map[string]any{"parse": cmd}, nil)
+	m.routeErrors.record("add", ifaceName, cidr, err)
+	if err != nil {
 		return fmt.Errorf("add route %s via %s: %w", cidr, ifaceName, err)
 	}
 	return nil
@@ -90,7 +93,20 @@ func (m *OpkgTunManager) RemoveRoute(ctx context.Context, cidr, ifaceName string
 		return err
 	}
 	cmd := fmt.Sprintf("no ip route %s %s", destination, ifaceName)
-	if err := m.rci.Post(ctx, map[string]any{"parse": cmd}, nil); err != nil && !IsToleratedDeleteError(err) {
+	err = m.rci.Post(ctx, map[string]any{"parse": cmd}, nil)
+	var rci *RCIError
+	if errors.As(err, &rci) {
+		// Удаление отсутствующего объекта идемпотентно. Ошибка синтаксиса этого не подтверждает.
+		msg := strings.ToLower(rci.Message)
+		for _, s := range []string{"unable to find interface", "no such interface", "unknown interface", "no such route", "route not found"} {
+			if strings.Contains(msg, s) && !strings.Contains(msg, "argument parse error") {
+				err = nil
+				break
+			}
+		}
+	}
+	m.routeErrors.record("delete", ifaceName, cidr, err)
+	if err != nil {
 		return fmt.Errorf("remove route %s via %s: %w", cidr, ifaceName, err)
 	}
 	return nil
@@ -99,36 +115,58 @@ func (m *OpkgTunManager) RemoveRoute(ctx context.Context, cidr, ifaceName string
 // SyncRoutes идемпотентно синхронизирует набор статических маршрутов для указанного интерфейса NDMS:
 // удаляет устаревшие маршруты из prevCIDRs и добавляет все актуальные из desiredCIDRs.
 func (m *OpkgTunManager) SyncRoutes(ctx context.Context, ifaceName string, desiredCIDRs, prevCIDRs []string) error {
+	_, err := m.ReconcileRoutes(ctx, ifaceName, desiredCIDRs, prevCIDRs)
+	return err
+}
+
+// ReconcileRoutes возвращает подтверждённые команды, включая старые маршруты,
+// которые не удалось удалить. При частичном сбое их можно убрать следующей попыткой.
+func (m *OpkgTunManager) ReconcileRoutes(ctx context.Context, ifaceName string, desiredCIDRs, prevCIDRs []string) ([]string, error) {
 	ifaceName = strings.TrimSpace(ifaceName)
 	if ifaceName == "" {
-		return nil
+		return prevCIDRs, errors.New("не указан интерфейс для маршрутов")
 	}
+	var result []string
+	var failures error
 	desired := make(map[string]bool, len(desiredCIDRs))
 	var desiredOrdered []string
 	for _, raw := range desiredCIDRs {
 		canon, _, _, err := NormalizeNetworkCIDR(raw)
 		if err != nil {
-			continue
+			// Не снимаем рабочие маршруты при некорректном новом плане.
+			return prevCIDRs, err
 		}
 		if !desired[canon] {
 			desired[canon] = true
 			desiredOrdered = append(desiredOrdered, canon)
 		}
 	}
+	previous := make(map[string]bool, len(prevCIDRs))
 	for _, raw := range prevCIDRs {
 		canon, _, _, err := NormalizeNetworkCIDR(raw)
 		if err != nil {
+			failures = errors.Join(failures, err)
 			continue
 		}
+		if previous[canon] {
+			continue
+		}
+		previous[canon] = true
 		if !desired[canon] {
-			_ = m.RemoveRoute(ctx, canon, ifaceName)
+			if err := m.RemoveRoute(ctx, canon, ifaceName); err != nil {
+				result = append(result, canon)
+				failures = errors.Join(failures, err)
+			}
 		}
 	}
-	var firstErr error
 	for _, canon := range desiredOrdered {
-		if err := m.EnsureRoute(ctx, canon, ifaceName); err != nil && firstErr == nil {
-			firstErr = err
+		if err := m.EnsureRoute(ctx, canon, ifaceName); err != nil {
+			failures = errors.Join(failures, err)
+			if !previous[canon] {
+				continue
+			}
 		}
+		result = append(result, canon)
 	}
-	return firstErr
+	return result, failures
 }

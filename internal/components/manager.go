@@ -145,6 +145,17 @@ func (m *Manager) List() []ComponentView {
 	return out
 }
 
+func (m *Manager) NetworkDiagnostics() []string {
+	var lines []string
+	if m.pctx.Firewall != nil {
+		lines = append(lines, m.pctx.Firewall.Diagnostics())
+	}
+	if m.pctx.OpkgTun != nil {
+		lines = append(lines, m.pctx.OpkgTun.RouteFailures()...)
+	}
+	return lines
+}
+
 // Diagnostics запрашивает обезличенные данные только при экспорте отчёта.
 func (m *Manager) Diagnostics(id string) []string {
 	m.mu.RLock()

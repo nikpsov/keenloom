@@ -238,7 +238,7 @@ func (m *OpkgTunManager) EnsureWireGuardUp(ctx context.Context, spec WireGuardSp
 
 	for _, cmd := range cmds {
 		if err := m.rci.Post(ctx, map[string]any{"parse": cmd}, nil); err != nil {
-			return fmt.Errorf("configure %s (%s): %w", spec.Name, cmd, err)
+			return fmt.Errorf("configure WireGuard %s: %w", spec.Name, err)
 		}
 	}
 
@@ -301,7 +301,7 @@ func (m *OpkgTunManager) SyncWireGuardPeers(ctx context.Context, ifaceName strin
 		}
 		for _, cmd := range cmds {
 			if err := m.rci.Post(ctx, map[string]any{"parse": cmd}, nil); err != nil {
-				return fmt.Errorf("sync wg peer %s (%s): %w", pk, cmd, err)
+				return fmt.Errorf("sync WireGuard peer on %s: %w", ifaceName, err)
 			}
 		}
 		// Имя пира в KeeneticOS CLI задаётся через `wireguard peer <key> !<имя>` (fallback — RCI JSON `comment`).

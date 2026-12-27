@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,18 +20,21 @@ import (
 )
 
 var (
-	reQuerySecret = regexp.MustCompile(`(?i)(\b(?:pass|password|token|secret|key|auth|cookie|vk_token|access_token)=)([^&\s"'\]]+)`)
-	reKVSecret    = regexp.MustCompile(`(?i)("?(?:password|pass|token|secret|vk_token|cookie|authorization|x-ndm-[a-z-]+)"?\s*[:=]\s*"?)([^"\s,}\]&]+)`)
-	reFlagSecret  = regexp.MustCompile(`(?i)((?:^|\s)--?(?:pass|password|token|secret|key)\s+)(\S+)`)
-	reProtoLink   = regexp.MustCompile(`(?i)\b(mrtt|qwdtt|wdtt|klhub)://\S+`)
+	reHeaderSecret   = regexp.MustCompile(`(?im)(\b(?:authorization|proxy-authorization|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n]+`)
+	reCommandSecret  = regexp.MustCompile(`(?i)((?:^|\s)--?(?:pass|password|token|key|secret)[ \t]+)(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|\S+)`)
+	reSensitiveValue = regexp.MustCompile(`(?i)(\b(?:private[-_]?key|preshared[-_]?key|authorization|cookie|password|pass|token|secret|access_token|vk_token|x-ndm-[a-z-]+|auth|key)"?[ \t]*(?:[:=]|[ \t])[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|(?:Bearer[ \t]+|Basic[ \t]+)?[^\s,)}&\]]+)`)
+	reUserInfo       = regexp.MustCompile(`(?i)(\b(?:https?|socks5h?)://)[^/\s@]+@`)
+	reIPv4           = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
+	reProtoLink      = regexp.MustCompile(`(?i)\b(mrtt|qwdtt|wdtt|klhub)://\S+`)
 )
 
 // SanitizeLogText маскирует пароли, токены, куки и ссылки подключения в логах перед экспортом.
 func SanitizeLogText(s string) string {
+	s = reHeaderSecret.ReplaceAllString(s, "$1***")
+	s = reCommandSecret.ReplaceAllString(s, "$1***")
+	s = reSensitiveValue.ReplaceAllString(s, "$1***")
 	s = reProtoLink.ReplaceAllString(s, "$1://***")
-	s = reQuerySecret.ReplaceAllString(s, "$1***")
-	s = reKVSecret.ReplaceAllString(s, "$1***")
-	s = reFlagSecret.ReplaceAllString(s, "$1***")
+	s = reUserInfo.ReplaceAllString(s, "$1***@")
 	return s
 }
 
@@ -63,8 +68,10 @@ func readTailLines(path string, maxLines int) []string {
 		return nil
 	}
 	if maxLines > 0 && info.Size() > maxWindow {
-		if idx := strings.IndexByte(string(raw), '\n'); idx >= 0 && idx+1 < len(raw) {
+		if idx := bytes.IndexByte(raw, '\n'); idx >= 0 {
 			raw = raw[idx+1:]
+		} else {
+			return nil
 		}
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
@@ -98,7 +105,6 @@ func (h *SystemHandlers) DownloadDiagnostics(w http.ResponseWriter, r *http.Requ
 	var b strings.Builder
 	now := time.Now()
 
-	hostname, _ := os.Hostname()
 	var totalMB, freeMB int
 	if h.memInfoFn != nil {
 		totalMB, freeMB = h.memInfoFn()
@@ -123,7 +129,7 @@ func (h *SystemHandlers) DownloadDiagnostics(w http.ResponseWriter, r *http.Requ
 		version.Version, version.Commit, version.BuildDate, h.settings.Get().UpdateBranch))
 	model := routerInfo.Model
 	if model == "" {
-		model = hostname
+		model = "unknown"
 	}
 	b.WriteString(fmt.Sprintf("Router:    %s\n", model))
 	if routerInfo.Release != "" {
@@ -137,7 +143,22 @@ func (h *SystemHandlers) DownloadDiagnostics(w http.ResponseWriter, r *http.Requ
 	b.WriteString(fmt.Sprintf("NDMS:      ready=%v transport=%s hooks=%v\n", ndmsReady, routerInfo.TransportMode, h.hooksInstalled))
 	b.WriteString(fmt.Sprintf("Uptime:    %ds\n", int64(time.Since(h.startedAt).Seconds())))
 
+	b.WriteString("\n=== Network Diagnostics ===\n")
+	if ifaces, err := net.Interfaces(); err == nil {
+		up := 0
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagUp != 0 {
+				up++
+			}
+		}
+		fmt.Fprintf(&b, "interfaces total=%d up=%d\n", len(ifaces), up)
+	} else {
+		b.WriteString("interfaces unavailable\n")
+	}
 	if h.components != nil {
+		for _, line := range h.components.NetworkDiagnostics() {
+			b.WriteString(line + "\n")
+		}
 		comps := h.components.List()
 		if len(comps) > 0 {
 			b.WriteString("\n=== Components & Cores ===\n")
@@ -160,12 +181,27 @@ func (h *SystemHandlers) DownloadDiagnostics(w http.ResponseWriter, r *http.Requ
 	}
 
 	if h.logsDir != "" {
+		// Псевдонимы согласованы между журналами одного отчёта. Память ограничена.
+		aliases := map[string]string{}
+		redact := func(lines []string) string {
+			return reIPv4.ReplaceAllStringFunc(SanitizeLogText(strings.Join(lines, "\n")), func(ip string) string {
+				if name, ok := aliases[ip]; ok {
+					return name
+				}
+				if len(aliases) >= 256 {
+					return "[ip]"
+				}
+				name := fmt.Sprintf("[ip-%d]", len(aliases)+1)
+				aliases[strings.Clone(ip)] = name
+				return name
+			})
+		}
 		daemonLines := readTailLines(filepath.Join(h.logsDir, "keenloom.log"), 400)
 		b.WriteString("\n=== Service Log (keenloom.log) ===\n")
 		if len(daemonLines) == 0 {
 			b.WriteString("(empty)\n")
 		} else {
-			b.WriteString(SanitizeLogText(strings.Join(daemonLines, "\n")) + "\n")
+			b.WriteString(redact(daemonLines) + "\n")
 		}
 
 		entries, err := os.ReadDir(h.logsDir)
@@ -187,16 +223,17 @@ func (h *SystemHandlers) DownloadDiagnostics(w http.ResponseWriter, r *http.Requ
 				if len(lines) == 0 {
 					b.WriteString("(empty)\n")
 				} else {
-					b.WriteString(SanitizeLogText(strings.Join(lines, "\n")) + "\n")
+					b.WriteString(redact(lines) + "\n")
 				}
 			}
 		}
 	}
 
 	filename := fmt.Sprintf("keenloom-diagnostics-%s.txt", now.Format("20060102-1504"))
+
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(b.String()))
+	_, _ = io.WriteString(w, b.String())
 }

@@ -18,10 +18,13 @@ func TestSanitizeLogText(t *testing.T) {
 		`{"password":"myPassword123","vk_token":"vk1.a.abcdef","ok":true}`,
 		`run -pass secretFlag -host 1.2.3.4`,
 		`X-NDM-Challenge: deadbeef1234`,
+		`Authorization: Bearer bearer-secret`, `--password 'two wordSecret'`, `-password left&rightSecret`, `https://name:hiddenPass@host/`, `Cookie: auth=first; session=second`,
+		`wireguard private-key secretWG)`, `wireguard peer PUB preshared-key secretPSK`,
+		`{"password":"two words","authorization":"Bearer x-secret"}`,
 	}, "\n")
 
 	out := SanitizeLogText(in)
-	for _, forbidden := range []string{"mySecretPass", "supersecret", "myPassword123", "vk1.a.abcdef", "secretFlag", "deadbeef1234"} {
+	for _, forbidden := range []string{"mySecretPass", "supersecret", "myPassword123", "vk1.a.abcdef", "secretFlag", "deadbeef1234", "bearer-secret", "second", "secretWG", "secretPSK", "words", "x-secret", "wordSecret", "rightSecret", "hiddenPass"} {
 		if strings.Contains(out, forbidden) {
 			t.Fatalf("expected %q to be masked, got:\n%s", forbidden, out)
 		}
@@ -37,10 +40,10 @@ func TestDiagnosticsDownloadAndServiceLogs(t *testing.T) {
 	if err := os.MkdirAll(logsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(logsDir, "keenloom.log"), []byte("line1\npassword=topsecret\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(logsDir, "keenloom.log"), []byte("line1\n192.0.2.15\npassword=topsecret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(logsDir, "qwdtt-c1.log"), []byte("12:00:00 started qwdtt://host:1:2:9:secretpw\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(logsDir, "qwdtt-c1.log"), []byte("12:00:00 started 192.0.2.15 qwdtt://host:1:2:9:secretpw\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -70,8 +73,14 @@ func TestDiagnosticsDownloadAndServiceLogs(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rec2.Code)
 	}
 	body := rec2.Body.String()
+	if !strings.Contains(body, "=== Network Diagnostics ===") || !strings.Contains(body, "interfaces ") {
+		t.Fatal(body)
+	}
 	if !strings.Contains(body, "entware=mipsel-3.4") || !strings.Contains(body, "Instance Log (qwdtt-c1.log)") {
 		t.Fatalf("missing expected diagnostic sections:\n%s", body)
+	}
+	if strings.Contains(body, "192.0.2.15") || strings.Count(body, "[ip-1]") != 2 {
+		t.Fatal("address pseudonyms inconsistent")
 	}
 	if strings.Contains(body, "topsecret") || strings.Contains(body, "secretpw") {
 		t.Fatalf("secrets leaked into diagnostic download:\n%s", body)

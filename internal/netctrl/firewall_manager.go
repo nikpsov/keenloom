@@ -1,20 +1,25 @@
 package netctrl
 
 import (
+	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 // FirewallManager координирует правила netfilter.d/85-keenloom.sh между независимыми модулями.
 // Каждый модуль регистрирует свой набор правил под уникальным ownerID (например "vk-turn", "hub").
 type FirewallManager struct {
-	mu         sync.Mutex
-	hookPath   string
-	lockFile   string
-	owners     map[string][]ServerFirewallRule
-	hubOwners  map[string][]HubFirewallRule
-	applyFn    func(hookPath, lockFile string, rules []ServerFirewallRule) error
-	applyAllFn func(hookPath, lockFile string, rules []ServerFirewallRule, hubRules []HubFirewallRule) error
+	mu                        sync.Mutex
+	lastApply                 string
+	firstFailure, lastFailure time.Time
+	failures                  uint64
+	hookPath                  string
+	lockFile                  string
+	owners                    map[string][]ServerFirewallRule
+	hubOwners                 map[string][]HubFirewallRule
+	applyFn                   func(hookPath, lockFile string, rules []ServerFirewallRule) error
+	applyAllFn                func(hookPath, lockFile string, rules []ServerFirewallRule, hubRules []HubFirewallRule) error
 }
 
 func NewFirewallManager(hookPath, lockFile string) *FirewallManager {
@@ -97,7 +102,33 @@ func flattenMap[T any](m map[string][]T) []T {
 	return all
 }
 
-func (fm *FirewallManager) applyLocked() error {
+func (fm *FirewallManager) Diagnostics() string {
+	if !fm.mu.TryLock() {
+		return "firewall last_apply=busy"
+	}
+	defer fm.mu.Unlock()
+	if fm.lastApply == "" {
+		return "firewall last_apply=unknown"
+	}
+	if fm.failures == 0 {
+		return "firewall last_apply=" + fm.lastApply
+	}
+	return fmt.Sprintf("firewall last_apply=%s count=%d first=%s last=%s recovered=%t", fm.lastApply, fm.failures, fm.firstFailure.Format(time.RFC3339), fm.lastFailure.Format(time.RFC3339), fm.lastApply == "ok")
+}
+
+func (fm *FirewallManager) applyLocked() (err error) {
+	defer func() {
+		if err == nil {
+			fm.lastApply = "ok"
+			return
+		}
+		fm.lastApply = "failed"
+		fm.failures++
+		fm.lastFailure = time.Now().UTC()
+		if fm.failures == 1 {
+			fm.firstFailure = fm.lastFailure
+		}
+	}()
 	if fm.applyFn != nil {
 		return fm.applyFn(fm.hookPath, fm.lockFile, flattenMap(fm.owners))
 	}

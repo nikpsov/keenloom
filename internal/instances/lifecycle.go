@@ -82,13 +82,13 @@ func (m *Manager) startLocked(ctx context.Context, id string, existingBackoff *r
 	// Серверные ядра (mrtt-server / qwdtt-server) не могут работать без активных пользователей —
 	// останавливаемся сразу вместо входа в бесконечный цикл перезапусков с backoff.
 	if inst.Role == engines.RoleServer && !hasActiveUsers(inst) {
-		m.stopUnlocked(ctx, id)
+		m.stopUnlocked(ctx, id, "no-active-users")
 		err := errors.New("невозможно запустить сервер: нет активных пользователей")
 		m.setStatus(id, engines.RuntimeStatus{ID: id, State: "stopped", LastError: err.Error()})
 		return err
 	}
 
-	m.stopUnlocked(ctx, id)
+	m.stopUnlocked(ctx, id, "restart")
 
 	ringLog := m.getRingLog(id)
 	var bindOpts turnbroker.BindOptions
@@ -486,7 +486,7 @@ func (m *Manager) SetEnabled(ctx context.Context, id string, enabled bool) error
 			return ErrNotFound
 		}
 	} else {
-		m.stopUnlocked(ctx, id)
+		m.stopUnlocked(ctx, id, "disabled")
 	}
 	if inst.Enabled == enabled {
 		return nil
@@ -502,14 +502,13 @@ func (m *Manager) SetEnabled(ctx context.Context, id string, enabled bool) error
 }
 
 func (m *Manager) Stop(ctx context.Context, id string) {
-
 	unlock := m.lockOperation(id)
 	defer unlock()
 
-	m.stopUnlocked(ctx, id)
+	m.stopUnlocked(ctx, id, "stop")
 }
 
-func (m *Manager) stopUnlocked(ctx context.Context, id string) {
+func (m *Manager) stopUnlocked(ctx context.Context, id, reason string) {
 	m.mu.Lock()
 	m.clearRetryLocked(id)
 	entry, ok := m.running[id]
@@ -527,6 +526,7 @@ func (m *Manager) stopUnlocked(ctx context.Context, id string) {
 	m.mu.Unlock()
 
 	if ok {
+		log.Printf("[vk-turn] stop %s reason=%s", id, reason)
 		entry.proc.Stop(ctx)
 		if entry.fdServer != nil {
 			entry.fdServer.Close()
@@ -593,7 +593,9 @@ func (m *Manager) Shutdown(ctx context.Context) {
 	}
 	m.mu.Unlock()
 	for _, id := range ids {
-		m.Stop(ctx, id)
+		unlock := m.lockOperation(id)
+		m.stopUnlocked(ctx, id, "shutdown")
+		unlock()
 	}
 }
 

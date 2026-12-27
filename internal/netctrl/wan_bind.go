@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nikpsov/keenloom/internal/ndms"
 )
@@ -311,21 +312,75 @@ func (m *WANBindManager) hasRuleLocked(ctx context.Context, sysName string, tabl
 	if err != nil {
 		return false
 	}
-	tStr := strconv.Itoa(table)
-	wantPref := tStr + ":"
-	wantOIF := "oif " + sysName
-	wantLookup := "lookup " + tStr
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, wantPref) && strings.Contains(line, wantOIF) && strings.Contains(line, wantLookup) {
+	return hasWANRule(out, sysName, table)
+}
+
+func hasWANRule(out, sysName string, table int) bool {
+	id := strconv.Itoa(table)
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) > 0 && f[0] == id+":" && hasField(f, "oif", sysName) && hasField(f, "lookup", id) {
 			return true
 		}
 	}
 	return false
 }
 
+func hasField(fields []string, key, value string) bool {
+	for i := 1; i < len(fields); i++ {
+		if fields[i-1] == key && fields[i] == value {
+			return true
+		}
+	}
+	return false
+}
+
+// Diagnostics сверяет только активные привязки. Не удерживаем блокировку при запуске ip.
+func (m *WANBindManager) Diagnostics() string {
+	if !m.mu.TryLock() {
+		return "wan_bind status=busy"
+	}
+	slots := make(map[int]string, len(m.slots))
+	for name, s := range m.slots {
+		slots[s.table] = name
+	}
+	m.mu.Unlock()
+	if len(slots) == 0 {
+		return "wan_bind active=0"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rules, err := m.output(ctx, "ip", "rule", "show")
+	if err != nil {
+		return "wan_bind status=unavailable"
+	}
+	var ruleCount, routeCount, unknown int
+	for table, name := range slots {
+		if hasWANRule(rules, name, table) {
+			ruleCount++
+		}
+		routes, err := m.output(ctx, "ip", "route", "show", "table", strconv.Itoa(table), "default")
+		if err != nil {
+			unknown++
+			continue
+		}
+		for line := range strings.SplitSeq(routes, "\n") {
+			f := strings.Fields(line)
+			if len(f) > 0 && f[0] == "default" && hasField(f, "dev", name) {
+				routeCount++
+				break
+			}
+		}
+	}
+	return fmt.Sprintf("wan_bind active=%d matching_rules=%d matching_defaults=%d unknown_defaults=%d", len(slots), ruleCount, routeCount, unknown)
+}
+
 func (m *WANBindManager) removeSlotLocked(ctx context.Context, sysName string, table int) {
 	tStr := strconv.Itoa(table)
-	_ = m.run(ctx, "ip", "rule", "del", "oif", sysName, "lookup", tStr, "pref", tStr)
-	_ = m.run(ctx, "ip", "route", "flush", "table", tStr)
+	if err := m.run(ctx, "ip", "rule", "del", "oif", sysName, "lookup", tStr, "pref", tStr); err != nil {
+		log.Printf("[wan-bind] remove rule %d: %v", table, err)
+	}
+	if err := m.run(ctx, "ip", "route", "flush", "table", tStr); err != nil {
+		log.Printf("[wan-bind] flush table %d: %v", table, err)
+	}
 }

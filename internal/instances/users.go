@@ -132,7 +132,7 @@ func (m *Manager) changeUser(ctx context.Context, id, uid string, change func(*e
 			return engines.ServerUser{}, err
 		}
 		if stop {
-			m.stopUnlocked(ctx, id)
+			m.stopUnlocked(ctx, id, "users-changed")
 			m.setStatus(id, engines.RuntimeStatus{ID: id, State: "stopped", LastError: "сервер остановлен: нет активных пользователей"})
 		} else if inst.Enabled {
 			_ = m.startLocked(ctx, id, nil, false)

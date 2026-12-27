@@ -104,7 +104,7 @@ func TestAutostartRecoversAfterBuildFailure(t *testing.T) {
 	}
 	m.retryDue(t.Context(), next)
 	m.retryDue(t.Context(), next.Add(time.Hour))
-	if line := m.Diagnostics()[0]; a.calls != 3 || !strings.Contains(line, "state=connecting autostart=failed retry=false") {
+	if line := m.Diagnostics()[0]; a.calls != 3 || !strings.Contains(line, "start_failures=2 first=") || !strings.Contains(line, "state=connecting autostart=failed retry=false") {
 		t.Fatal(a.calls, line)
 	}
 }

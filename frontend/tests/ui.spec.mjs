@@ -181,6 +181,12 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 				await page.locator('#set-tab-' + id).click();
 				await expect(page.locator('#set-panel-' + id)).toBeVisible();
 				await checkWidth(page);
+				if (id === 'system') {
+					const download = page.getByRole('link', { name: 'Скачать диагностику', exact: true });
+					await expect(download).toBeVisible();
+					await expect(download).toHaveAttribute('href', '/api/system/diagnostics/logs');
+					await expect(download).toHaveAttribute('download', '');
+				}
 				if (id === 'components') {
 					await page.locator('summary[aria-label="Действия с компонентом VK TURN"]').click();
 					await page.getByText('Управление ядрами', { exact: true }).click();

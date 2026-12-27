@@ -48,14 +48,23 @@ type peerUptimeSnap struct {
 
 // Повторяющиеся ошибки проверки и маршрута не должны вытеснять журнал запуска.
 type repeatedError struct {
-	mu   sync.Mutex
-	last string
-	at   time.Time
+	mu                 sync.Mutex
+	last               string
+	at                 time.Time
+	first, lastFailure time.Time
+	count              uint64
 }
 
 func (r *repeatedError) changed(msg string, now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if msg != "" {
+		if r.count == 0 {
+			r.first = now
+		}
+		r.count++
+		r.lastFailure = now
+	}
 	if msg == r.last && now.Sub(r.at) < 5*time.Minute {
 		return false
 	}
@@ -65,6 +74,7 @@ func (r *repeatedError) changed(msg string, now time.Time) bool {
 
 type Manager struct {
 	routeError, checkinError repeatedError
+	routePlans               []ndms.RoutePlan
 	mu                       sync.Mutex
 	pctx                     components.PlatformContext
 	store                    *Store
@@ -281,18 +291,23 @@ func Cleanup(ctx context.Context, moduleDir string, opkgMgr *ndms.OpkgTunManager
 	if err != nil {
 		return
 	}
+	report := func(err error) {
+		if err != nil {
+			log.Printf("[hub] cleanup: %v", err)
+		}
+	}
 	hcfg := hstore.Get()
 	if hcfg.Hub != nil && hcfg.Hub.WG != nil && hcfg.Hub.WG.NDMSIface != "" {
-		_ = opkgMgr.SyncRoutes(ctx, hcfg.Hub.WG.NDMSIface, nil, hcfg.Hub.AppliedRoutes[hcfg.Hub.WG.NDMSIface])
-		_ = opkgMgr.SafeDeleteWireGuard(ctx, hcfg.Hub.WG.NDMSIface)
+		report(opkgMgr.SyncRoutes(ctx, hcfg.Hub.WG.NDMSIface, nil, hcfg.Hub.AppliedRoutes[hcfg.Hub.WG.NDMSIface]))
+		report(opkgMgr.SafeDeleteWireGuard(ctx, hcfg.Hub.WG.NDMSIface))
 	}
 	if hcfg.Spoke != nil {
 		if hcfg.Spoke.ViaExitIface != "" && hcfg.Spoke.ViaEndpointRoute != "" {
-			_ = opkgMgr.RemoveRoute(ctx, hcfg.Spoke.ViaEndpointRoute, hcfg.Spoke.ViaExitIface)
+			report(opkgMgr.RemoveRoute(ctx, hcfg.Spoke.ViaEndpointRoute, hcfg.Spoke.ViaExitIface))
 		}
 		if hcfg.Spoke.NDMSIface != "" {
-			_ = opkgMgr.SyncRoutes(ctx, hcfg.Spoke.NDMSIface, nil, hcfg.Spoke.AppliedRoutes)
-			_ = opkgMgr.SafeDeleteWireGuard(ctx, hcfg.Spoke.NDMSIface)
+			report(opkgMgr.SyncRoutes(ctx, hcfg.Spoke.NDMSIface, nil, hcfg.Spoke.AppliedRoutes))
+			report(opkgMgr.SafeDeleteWireGuard(ctx, hcfg.Spoke.NDMSIface))
 		}
 	}
 }
@@ -345,6 +360,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 		m.spokeCancel()
 		m.spokeCancel = nil
 	}
+	m.routePlans = nil
 	srv := m.ctrlSrv
 	m.ctrlSrv = nil
 	m.mu.Unlock()
@@ -352,26 +368,30 @@ func (m *Manager) Stop(ctx context.Context) error {
 		srv.Close()
 	}
 
+	var cleanup error
 	if m.pctx.OpkgTun != nil {
 		if cfg.Role == RoleHub && cfg.Hub != nil && cfg.Hub.WG != nil && cfg.Hub.WG.NDMSIface != "" {
-			_ = m.pctx.OpkgTun.SyncRoutes(ctx, cfg.Hub.WG.NDMSIface, nil, cfg.Hub.AppliedRoutes[cfg.Hub.WG.NDMSIface])
-			_ = m.pctx.OpkgTun.SetWireGuardDown(ctx, cfg.Hub.WG.NDMSIface)
+			cleanup = errors.Join(cleanup, m.pctx.OpkgTun.SyncRoutes(ctx, cfg.Hub.WG.NDMSIface, nil, cfg.Hub.AppliedRoutes[cfg.Hub.WG.NDMSIface]))
+			cleanup = errors.Join(cleanup, m.pctx.OpkgTun.SetWireGuardDown(ctx, cfg.Hub.WG.NDMSIface))
 		}
 		if cfg.Role == RoleSpoke && cfg.Spoke != nil {
 			if cfg.Spoke.ViaExitIface != "" && cfg.Spoke.ViaEndpointRoute != "" {
-				_ = m.pctx.OpkgTun.RemoveRoute(ctx, cfg.Spoke.ViaEndpointRoute, cfg.Spoke.ViaExitIface)
+				cleanup = errors.Join(cleanup, m.pctx.OpkgTun.RemoveRoute(ctx, cfg.Spoke.ViaEndpointRoute, cfg.Spoke.ViaExitIface))
 			}
 			if cfg.Spoke.NDMSIface != "" {
-				_ = m.pctx.OpkgTun.SyncRoutes(ctx, cfg.Spoke.NDMSIface, nil, cfg.Spoke.AppliedRoutes)
-				_ = m.pctx.OpkgTun.SetWireGuardDown(ctx, cfg.Spoke.NDMSIface)
+				cleanup = errors.Join(cleanup, m.pctx.OpkgTun.SyncRoutes(ctx, cfg.Spoke.NDMSIface, nil, cfg.Spoke.AppliedRoutes))
+				cleanup = errors.Join(cleanup, m.pctx.OpkgTun.SetWireGuardDown(ctx, cfg.Spoke.NDMSIface))
 			}
 		}
 	}
 
 	if m.pctx.Firewall != nil {
-		_ = m.pctx.Firewall.ClearOwner(ModuleID)
+		cleanup = errors.Join(cleanup, m.pctx.Firewall.ClearOwner(ModuleID))
 	}
-	return nil
+	if cleanup != nil {
+		m.logf("Ошибка очистки сети: %v", cleanup)
+	}
+	return cleanup
 }
 
 func (m *Manager) PurgeAll(ctx context.Context) error {

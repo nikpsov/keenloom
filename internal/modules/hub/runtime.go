@@ -22,6 +22,7 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 		return nil
 	}
 	hubCfg := cfg.Hub
+	m.setRoutePlans()
 	hubTunIP, hubMask, err := ndms.CIDRToIPMask(hubCfg.HubSubnet)
 	if err != nil {
 		return err
@@ -71,12 +72,14 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 
 			desiredRoutes := collectHubRoutesForTransport(hubCfg, TransportNDMSWG)
 			prevRoutes := hubCfg.AppliedRoutes[hubCfg.WG.NDMSIface]
-			if err := m.pctx.OpkgTun.SyncRoutes(ctx, hubCfg.WG.NDMSIface, desiredRoutes, prevRoutes); err != nil {
+			applied, err := m.pctx.OpkgTun.ReconcileRoutes(ctx, hubCfg.WG.NDMSIface, desiredRoutes, prevRoutes)
+			if err != nil {
 				m.logf("SyncRoutes(%s) error: %v", hubCfg.WG.NDMSIface, err)
 			} else if len(desiredRoutes) > 0 {
 				m.logf("Маршруты Хаба (%s): %s", hubCfg.WG.NDMSIface, strings.Join(desiredRoutes, ", "))
 			}
-			hubCfg.AppliedRoutes[hubCfg.WG.NDMSIface] = desiredRoutes
+			hubCfg.AppliedRoutes[hubCfg.WG.NDMSIface] = applied
+			m.setRoutePlans(ndms.RoutePlan{Interface: hubCfg.WG.KernelIface, Desired: desiredRoutes, Applied: applied})
 		}
 
 		fwRule := buildHubFirewallRule(hubCfg, "wg", hubCfg.WG.KernelIface, hubCfg.WG.ListenPort, nil, 0, TransportNDMSWG)
@@ -129,7 +132,9 @@ func (m *Manager) applyHubRuntime(ctx context.Context) error {
 		}
 	}
 
-	_ = m.store.Save(cfg)
+	if err := m.store.Save(cfg); err != nil {
+		m.logf("Сохранение маршрутов Хаба: %v", err)
+	}
 
 	if m.pctx.Firewall != nil {
 		if err := m.pctx.Firewall.SetHubRules(ModuleID, fwRules); err != nil {
@@ -151,6 +156,7 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 		return nil
 	}
 	sp := cfg.Spoke
+	m.setRoutePlans()
 
 	// Если узел поставлен на паузу (тумблер выключен) — останавливаем check-in, гасим WG и очищаем маршруты/фаервол, сохраняя конфиг.
 	if !sp.IsEnabled() {
@@ -163,22 +169,27 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 		m.lastSpokeCheckin = time.Time{}
 		m.lastSpokeErr = ""
 		m.mu.Unlock()
+		var cleanup error
 		if m.pctx.OpkgTun != nil {
 			if sp.NDMSIface != "" {
-				for _, r := range sp.AppliedRoutes {
-					_ = m.pctx.OpkgTun.RemoveRoute(ctx, r, sp.NDMSIface)
-				}
-				_ = m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, sp.NDMSIface)
+				sp.AppliedRoutes, cleanup = m.pctx.OpkgTun.ReconcileRoutes(ctx, sp.NDMSIface, nil, sp.AppliedRoutes)
+				cleanup = errors.Join(cleanup, m.pctx.OpkgTun.SafeDeleteWireGuard(ctx, sp.NDMSIface))
 			}
 			if sp.ViaEndpointRoute != "" && sp.ViaExitIface != "" {
-				_ = m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, sp.ViaExitIface)
-				sp.ViaEndpointRoute = ""
+				if err := m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, sp.ViaExitIface); err != nil {
+					cleanup = errors.Join(cleanup, err)
+				} else {
+					sp.ViaEndpointRoute = ""
+				}
 			}
 		}
-		sp.AppliedRoutes = nil
-		_ = m.store.Save(cfg)
+		cleanup = errors.Join(cleanup, m.store.Save(cfg))
 		if m.pctx.Firewall != nil {
-			_ = m.pctx.Firewall.SetHubRules(ModuleID, nil)
+			cleanup = errors.Join(cleanup, m.pctx.Firewall.SetHubRules(ModuleID, nil))
+		}
+		if cleanup != nil {
+			m.logf("Ошибка при остановке узла: %v", cleanup)
+			return cleanup
 		}
 		m.logf("Узел %s приостановлен (тумблер выключен)", sp.HubName)
 		return nil
@@ -248,6 +259,7 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 
 	if m.pctx.OpkgTun != nil && sp.NDMSIface != "" {
 		original := cloneConfig(cfg)
+		var plans []ndms.RoutePlan
 		endpointHost, routeTargetIP, mtu := m.resolveSpokeEndpoint(ctx, sp)
 		if sp.ViaExitIface != "" && routeTargetIP == "" {
 			m.logf("Не удалось определить IPv4 хаба через %s", sp.ViaExitIface)
@@ -256,10 +268,18 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 		}
 		if sp.ViaExitIface != "" {
 			hostCIDR := routeTargetIP + "/32"
+			plans = append(plans, ndms.RoutePlan{Interface: sp.ViaExitIface, ViaExit: true, Desired: []string{hostCIDR}})
 			if sp.ViaEndpointRoute != "" && sp.ViaEndpointRoute != hostCIDR {
-				_ = m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, sp.ViaExitIface)
+				if err := m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, sp.ViaExitIface); err != nil {
+					plans[0].Applied = []string{sp.ViaEndpointRoute}
+					m.setRoutePlans(plans...)
+					m.logf("Смена адреса Хаба: %v", err)
+					m.retrySpoke = true
+					return nil
+				}
 			}
 			if err := m.pctx.OpkgTun.EnsureRoute(ctx, hostCIDR, sp.ViaExitIface); err != nil {
+				m.setRoutePlans(plans...)
 				msg := fmt.Sprintf("EnsureRoute via %s (%s): %v", sp.ViaExitIface, hostCIDR, err)
 				if m.routeError.changed(msg, time.Now()) {
 					m.logf("%s", msg)
@@ -295,11 +315,12 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 			m.logf("Узел %s (%s -> %s:%d, ip=%s, asc=%v) применён", sp.HubName, sp.NDMSIface, endpointHost, sp.Port, nodeIP, sp.ASC.IsSet())
 		}
 		sp.KernelIface = m.pctx.OpkgTun.ResolveKernelName(ctx, sp.NDMSIface)
-		if err := m.pctx.OpkgTun.SyncRoutes(ctx, sp.NDMSIface, desiredRoutes, sp.AppliedRoutes); err != nil {
+		applied, err := m.pctx.OpkgTun.ReconcileRoutes(ctx, sp.NDMSIface, desiredRoutes, sp.AppliedRoutes)
+		sp.AppliedRoutes = applied
+		m.setRoutePlans(append(plans, ndms.RoutePlan{Interface: sp.KernelIface, Desired: desiredRoutes, Applied: applied})...)
+		if err != nil {
 			m.logf("SyncRoutes spoke (%s) error: %v", sp.NDMSIface, err)
 			m.retrySpoke = true
-		} else {
-			sp.AppliedRoutes = desiredRoutes
 		}
 		if err := m.store.Update(func(current *Config) (bool, error) {
 			if !reflect.DeepEqual(*current, original) || reflect.DeepEqual(original, cfg) {
