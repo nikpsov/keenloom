@@ -42,8 +42,20 @@ func (c *Client) SupportsKeenDNS(ctx context.Context) bool {
 	if c == nil {
 		return true
 	}
+	cache := &c.keendns
+	cache.supportMu.Lock()
+	defer cache.supportMu.Unlock()
+	if cache.supportKnown {
+		return cache.supported
+	}
+	cache.supported, cache.supportKnown = c.detectKeenDNS(ctx)
+	return cache.supported
+}
+
+// При временной ошибке оставляем карточку доступной и повторяем проверку позже.
+func (c *Client) detectKeenDNS(ctx context.Context) (supported, known bool) {
 	if info, ok := c.CachedInfo(); ok && len(info.Components) > 0 {
-		return hasKeenDNSComponent(info.Components)
+		return hasKeenDNSComponent(info.Components), true
 	}
 	var verResp struct {
 		NDW struct {
@@ -55,26 +67,30 @@ func (c *Client) SupportsKeenDNS(ctx context.Context) bool {
 			c.mu.Lock()
 			c.info.Components = comps
 			c.mu.Unlock()
-			return hasKeenDNSComponent(comps)
+			return hasKeenDNSComponent(comps), true
 		}
 	}
 	// Фолбэк для прошивок без ndw.components: если оба RCI-эндпоинта отвечают 404, облака нет.
 	var raw json.RawMessage
 	errNDNS := c.Get(ctx, "/show/ndns", &raw)
 	if errNDNS == nil {
-		return true
+		return true, true
 	}
 	errCloud := c.Get(ctx, "/show/cloud", &raw)
 	if errCloud == nil {
-		return true
+		return true, true
 	}
 	if isRCIStatus404(errNDNS) && isRCIStatus404(errCloud) {
-		return false
+		return false, true
 	}
-	return true
+	return true, false
 }
 
 type keendnsCache struct {
+	supportMu    sync.Mutex
+	supported    bool
+	supportKnown bool
+
 	mu               sync.Mutex
 	ndnsAbsentUntil  time.Time
 	cloudAbsentUntil time.Time

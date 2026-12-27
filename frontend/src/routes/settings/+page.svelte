@@ -118,10 +118,9 @@
 			aria-labelledby="set-tab-{activeTab}"
 			class="kl-tabpanel-body"
 		>
+			<NetworkTab active={activeTab === 'network'} />
 			{#if activeTab === 'general'}
 				<GeneralTab onOpenUpdates={() => selectTab('updates')} />
-			{:else if activeTab === 'network'}
-				<NetworkTab />
 			{:else if activeTab === 'components'}
 				<ComponentsTab />
 			{:else if activeTab === 'updates'}
@@ -130,7 +129,7 @@
 				<BackupsTab />
 			{:else if activeTab === 'access'}
 				<AccessTab />
-			{:else}
+			{:else if activeTab === 'system'}
 				<SystemTab />
 			{/if}
 		</div>

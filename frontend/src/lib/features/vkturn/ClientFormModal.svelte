@@ -612,7 +612,9 @@
 								<FormField
 									for="cliActivationMode"
 									label="Режим работы"
-									hint={choiceHint(choices.activation)}
+									hint={canBind && !bindWan
+										? 'Сейчас доступен только постоянный режим. Для автоматического запуска выберите конкретное подключение в поле «Выход через подключение». Через него роутер будет проверять доступ в интернет.'
+										: choiceHint(choices.activation)}
 								>
 									<select
 										id="cliActivationMode"

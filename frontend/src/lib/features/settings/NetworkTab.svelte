@@ -15,6 +15,8 @@
 	/**
 	 * Вкладка «Сеть»: направление облака KeenDNS через туннель и выбор подключения для обновлений.
 	 */
+	let { active }: { active: boolean } = $props();
+
 	const KDNS_MODE_TIP =
 		'• Напрямую — обычный доступ через провайдера.\n• Авто — туннель включается при сбое прямого доступа и отключается после восстановления.\n• Всегда через туннель — идёт через туннель, откатывается напрямую при сбое туннеля.\n\nПри смене маршрута облачный агент перезапускается (~15–20 с).';
 
@@ -25,7 +27,6 @@
 	let kdnsMode = $state<KeenDNSCloudMode>('off');
 	let kdnsTarget = $state('');
 	let kdnsDirty = $state(false);
-	let kdnsLoading = $state(false);
 	let kdnsSaving = $state(false);
 	let kdnsErr = $state('');
 
@@ -103,7 +104,6 @@
 	});
 
 	async function loadKeenDNSCloud() {
-		kdnsLoading = true;
 		kdnsErr = '';
 		try {
 			const data = await api.getKeenDNSCloud();
@@ -114,8 +114,6 @@
 			}
 		} catch (err) {
 			kdnsErr = getErrorMessage(err, 'Не удалось загрузить настройки KeenDNS');
-		} finally {
-			kdnsLoading = false;
 		}
 	}
 
@@ -213,8 +211,11 @@
 	});
 </script>
 
+{#if active}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-	{#if showKeenDNS}
+	{#if !kdnsData}
+		<div class="kl-card p-5" role="status">{kdnsErr || 'Загрузка настроек KeenDNS…'}</div>
+	{:else if showKeenDNS}
 		<!-- KeenDNS Cloud -->
 		<form class="kl-card p-5 min-w-0 flex flex-col gap-3.5" onsubmit={saveKeenDNSCloud}>
 			<div class="flex items-start justify-between gap-3">
@@ -259,17 +260,7 @@
 			</div>
 
 			<div class="flex flex-col gap-2 pt-3.5 border-t border-border">
-				<div class="flex items-center justify-between gap-2">
-					<label for="selKdnsTarget" class="text-[14px] font-medium">Туннель для облака</label>
-					<button
-						type="button"
-						class="kl-btn kl-btn-sm"
-						disabled={kdnsLoading || kdnsSaving || kdnsMode === 'off'}
-						onclick={() => void loadKeenDNSCloud()}
-					>
-						{kdnsLoading ? 'Обновление…' : 'Обновить список'}
-					</button>
-				</div>
+				<label for="selKdnsTarget" class="text-[14px] font-medium">Туннель для облака</label>
 				<select
 					id="selKdnsTarget"
 					name="kdnsTarget"
@@ -316,12 +307,7 @@
 				<div class="text-[13px] text-err" role="alert">{kdnsErr || kdnsData?.status.error}</div>
 			{/if}
 
-			<div class="flex items-center justify-between gap-2 pt-2">
-				<span class="text-[12.5px] text-muted min-w-0 truncate">
-					{#if kdnsData?.status.active && kdnsData.status.interface}
-						<span class="mono">{kdnsData.status.interface}</span> · адресов: {kdnsData.status.addresses}
-					{/if}
-				</span>
+			<div class="flex items-center justify-end pt-2">
 				<button
 					type="submit"
 					class="kl-btn kl-btn-primary kl-btn-sm flex-none"
@@ -379,17 +365,7 @@
 		</div>
 
 		<div class="flex flex-col gap-2 pt-3.5 border-t border-border">
-			<div class="flex items-center justify-between gap-2">
-				<label for="updateConnection" class="text-[14px] font-medium">Подключение</label>
-				<button
-					type="button"
-					class="kl-btn kl-btn-sm"
-					disabled={loadingConnections || savingConnection || updateMode === 'off'}
-					onclick={() => void loadConnections()}
-				>
-					{loadingConnections ? 'Обновление…' : 'Обновить список'}
-				</button>
-			</div>
+			<label for="updateConnection" class="text-[14px] font-medium">Подключение</label>
 			<select
 				id="updateConnection"
 				class="kl-select w-full min-w-0"
@@ -400,7 +376,7 @@
 				<option value="">Выберите подключение…</option>
 				{#if connection && connection !== 'proxy' && !connections.some((item) => item.id === connection)}
 					<option value={connection}>
-						{connection.slice(connection.indexOf(':') + 1)}{loadingConnections ? '' : ' (недоступно)'}
+						{loadingConnections ? 'Загрузка…' : connection.slice(connection.indexOf(':') + 1) + ' (недоступно)'}
 					</option>
 				{/if}
 				{#each updateGroups as group (group)}
@@ -442,12 +418,7 @@
 			<p class="text-[13px] text-err m-0" role="alert">{connectionErr}</p>
 		{/if}
 
-		<div class="flex items-center justify-between gap-2 pt-2">
-			<span class="text-[12.5px] text-muted min-w-0 truncate">
-				{#if (routeStatus?.lastRoute === 'tunnel' || routeStatus?.lastRoute === 'proxy') && routeStatus.detail}
-					{routeStatus.detail}
-				{/if}
-			</span>
+		<div class="flex items-center justify-end pt-2">
 			<button
 				type="submit"
 				class="kl-btn kl-btn-primary kl-btn-sm flex-none"
@@ -458,3 +429,4 @@
 		</div>
 	</form>
 </div>
+{/if}

@@ -124,7 +124,7 @@ func (h *SystemHandlers) listKeenDNSCloudConnections(ctx context.Context) []upda
 			options = append(options, updateConnectionOption{
 				Group:     "Keenloom",
 				ID:        "exit:" + exit.InstanceID,
-				Label:     "Keenloom · " + exit.Name,
+				Label:     clientConnectionLabel(exit.Name, exit.KernelIface),
 				Available: exit.State == "up" && up[exit.KernelIface],
 			})
 		}

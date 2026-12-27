@@ -99,6 +99,13 @@ func main() {
 		TokenFile: paths.RCITokenFile(),
 	})
 	routerInfo := rci.DetectRouter(rootCtx)
+	if runtime.GOOS == "linux" {
+		go func() {
+			ctx, cancel := context.WithTimeout(rootCtx, 2*time.Second)
+			defer cancel()
+			rci.SupportsKeenDNS(ctx)
+		}()
+	}
 	if routerInfo.Release != "" {
 		log.Printf("[keenloom] router=%s (%s) os=%s transport=%s opkgtun=%v",
 			routerInfo.Model, routerInfo.NormalizedModel, routerInfo.Release, routerInfo.TransportMode, routerInfo.SupportsOpkgTun)

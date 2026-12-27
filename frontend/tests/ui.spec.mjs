@@ -378,3 +378,29 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 		});
 	});
 }
+
+test('Возврат на вкладку Сеть сохраняет настройки без повторных запросов', async ({ page }) => {
+	const option = { id: 'exit:c1', group: 'Keenloom', available: true };
+	let requests = 0;
+	let updates = 0;
+	await page.route('**/api/system/keendns-cloud', async route => {
+		const n = ++requests;
+		await route.fulfill({ json: {
+			supported: true, mode: 'auto', target: option.id,
+			status: { enabled: true, active: true, route: 'tunnel', interface: 'opkgtun5', addresses: 17 },
+			connections: [{ ...option, label: 'Туннель ' + n }]
+		} });
+	});
+	await page.route('**/api/system/update/connections', route =>
+		route.fulfill({ json: [{ ...option, label: 'Туннель ' + ++updates }] }));
+	await page.goto('http://panel.test/settings?tab=network');
+	const selected = page.locator('#selKdnsTarget option:checked');
+	await expect(selected).toHaveText('Туннель 1');
+	await expect(page.locator('#updateConnection')).toContainText('Туннель 1');
+	await page.getByRole('tab', { name: 'Общие' }).click();
+	await page.getByRole('tab', { name: 'Сеть' }).click();
+	await expect(selected).toHaveText('Туннель 1');
+	await expect(page.locator('#updateConnection')).toContainText('Туннель 1');
+	expect([requests, updates]).toEqual([1, 1]);
+	await expect(page.getByText('Обновить список')).toHaveCount(0);
+});

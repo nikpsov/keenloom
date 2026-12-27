@@ -12,6 +12,14 @@ import (
 	"github.com/nikpsov/keenloom/internal/ndms"
 )
 
+func clientConnectionLabel(name, iface string) string {
+	label := ndms.Desc(ndms.DescTunClient, name)
+	if iface == "" {
+		return label
+	}
+	return label + " (" + iface + ")"
+}
+
 type updateConnectionOption struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
@@ -42,7 +50,7 @@ func (h *SystemHandlers) ListUpdateConnections(w http.ResponseWriter, r *http.Re
 		for _, exit := range exits {
 			managed[exit.KernelIface] = true
 			options = append(options, updateConnectionOption{
-				Group: "Keenloom", ID: "exit:" + exit.InstanceID, Label: "Keenloom · " + exit.Name,
+				Group: "Keenloom", ID: "exit:" + exit.InstanceID, Label: clientConnectionLabel(exit.Name, exit.KernelIface),
 				Available: exit.State == "up" && up[exit.KernelIface],
 			})
 		}
