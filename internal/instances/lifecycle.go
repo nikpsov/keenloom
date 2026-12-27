@@ -57,16 +57,6 @@ func (m *Manager) ensureOwnedIface(ctx context.Context, inst *engines.Instance, 
 	}
 }
 
-func (m *Manager) Start(ctx context.Context, id string) error {
-	return m.startInternal(ctx, id, nil, false)
-}
-
-func (m *Manager) startInternal(ctx context.Context, id string, existingBackoff *runtime.Backoff, autoManaged bool) error {
-	unlock := m.lockOperation(id)
-	defer unlock()
-	return m.startLocked(ctx, id, existingBackoff, autoManaged)
-}
-
 func (m *Manager) startLocked(ctx context.Context, id string, existingBackoff *runtime.Backoff, autoManaged bool) error {
 	inst, ok := m.store.Get(id)
 	if !ok {
@@ -380,7 +370,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, existingBackoff *r
 					return
 				}
 				if rerr := m.startLocked(context.Background(), id, bo, autoManaged); rerr != nil {
-					log.Printf("[watchdog] restart %s failed: %v", id, rerr)
+					m.queueRetry(id, rerr, nil)
 				}
 			}()
 		}
@@ -389,6 +379,9 @@ func (m *Manager) startLocked(ctx context.Context, id string, existingBackoff *r
 	proc = runtime.NewManagedProcess(*spec, ringLog)
 	if err := proc.Start(); err != nil {
 		close(ready)
+		if m.wanBind != nil {
+			m.wanBind.Release(ctx, id)
+		}
 		if fdSrv != nil {
 			fdSrv.Close()
 		}
@@ -518,6 +511,7 @@ func (m *Manager) Stop(ctx context.Context, id string) {
 
 func (m *Manager) stopUnlocked(ctx context.Context, id string) {
 	m.mu.Lock()
+	m.clearRetryLocked(id)
 	entry, ok := m.running[id]
 	if ok {
 		delete(m.running, id)
@@ -583,6 +577,7 @@ func (m *Manager) Shutdown(ctx context.Context) {
 	m.mu.Lock()
 	probes := m.autoStates
 	m.autoStates = nil
+	clear(m.launches)
 	m.mu.Unlock()
 	if m.wanBind != nil {
 		for id, st := range probes {

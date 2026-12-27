@@ -260,10 +260,14 @@ func (m *Manager) applySpokeRuntime(ctx context.Context) error {
 				_ = m.pctx.OpkgTun.RemoveRoute(ctx, sp.ViaEndpointRoute, sp.ViaExitIface)
 			}
 			if err := m.pctx.OpkgTun.EnsureRoute(ctx, hostCIDR, sp.ViaExitIface); err != nil {
-				m.logf("EnsureRoute via %s (%s): %v", sp.ViaExitIface, hostCIDR, err)
+				msg := fmt.Sprintf("EnsureRoute via %s (%s): %v", sp.ViaExitIface, hostCIDR, err)
+				if m.routeError.changed(msg, time.Now()) {
+					m.logf("%s", msg)
+				}
 				m.retrySpoke = true
 				return nil
 			}
+			m.routeError.changed("", time.Now())
 			sp.ViaEndpointRoute = hostCIDR
 		}
 		allowed := append([]string(nil), desiredRoutes...)

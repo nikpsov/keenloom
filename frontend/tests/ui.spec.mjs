@@ -133,6 +133,7 @@ for (const width of [390, 768, 1440]) for (const theme of ['light', 'dark']) {
 				await expect(page.getByText(text).first()).toBeVisible();
 				await checkWidth(page);
 				if (path === '/vk-turn/clients' || path === '/vk-turn/servers') {
+					await expect(page.getByRole('button', { name: /^Перезапустить Домашний/ })).toBeDisabled();
 					await page.locator('summary[aria-label^="Ещё действия"]:visible').first().click();
 					await expect(page.locator('.kl-more-menu-item:visible').first()).toContainText('Удалить');
 					await page.keyboard.press('Escape');

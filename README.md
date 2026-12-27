@@ -41,7 +41,7 @@ wget -qO- https://nikpsov.github.io/keenloom/install.sh | sh
 | Направить трафик устройств через внешний сервер | [Клиент на роутере](docs/guide/quickstart.md#клиент-на-роутере) |
 | Объединить сети или управлять удалённым роутером | [Хаб и узлы](docs/guide/hub.md) |
 | Сохранить настройки, настроить обновления через туннель или удалить пакет | [Обслуживание](docs/guide/quickstart.md#обслуживание) |
-| Проверить подключение и собрать логи | [Диагностика](docs/guide/troubleshooting.md) |
+| Проверить автозапуск туннеля, подключение и собрать логи | [Диагностика](docs/guide/troubleshooting.md) |
 
 Для разработчиков — [сборка, тесты и архитектура](DEVELOPMENT.md), [каталог интерфейса Keenloom UI](docs/architecture/keenloom-ui.md) и [правила участия](CONTRIBUTING.md).
 

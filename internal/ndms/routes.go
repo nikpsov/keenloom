@@ -52,34 +52,44 @@ func IsDangerousRouteCIDR(raw string) bool {
 	return bits != 32 || ones < 8
 }
 
-// EnsureRoute добавляет статический IPv4-маршрут в NDMS через RCI (`ip route <net> <mask> <iface> auto`).
+// Для одного адреса CLI Keenetic принимает IP без маски. Одинаково для ip route и no ip route.
+func routeDestination(cidr string) (string, error) {
+	_, ip, mask, err := NormalizeNetworkCIDR(cidr)
+	if err != nil {
+		return "", err
+	}
+	if mask == "255.255.255.255" {
+		return ip, nil
+	}
+	return ip + " " + mask, nil
+}
+
 func (m *OpkgTunManager) EnsureRoute(ctx context.Context, cidr, ifaceName string) error {
 	ifaceName = strings.TrimSpace(ifaceName)
 	if ifaceName == "" {
 		return fmt.Errorf("не указан интерфейс для маршрута %s", cidr)
 	}
-	_, netIP, maskStr, err := NormalizeNetworkCIDR(cidr)
+	destination, err := routeDestination(cidr)
 	if err != nil {
 		return err
 	}
-	cmd := fmt.Sprintf("ip route %s %s %s auto", netIP, maskStr, ifaceName)
+	cmd := fmt.Sprintf("ip route %s %s auto", destination, ifaceName)
 	if err := m.rci.Post(ctx, map[string]any{"parse": cmd}, nil); err != nil {
 		return fmt.Errorf("add route %s via %s: %w", cidr, ifaceName, err)
 	}
 	return nil
 }
 
-// RemoveRoute удаляет статический IPv4-маршрут из NDMS через RCI (`no ip route <net> <mask> <iface>`).
 func (m *OpkgTunManager) RemoveRoute(ctx context.Context, cidr, ifaceName string) error {
 	ifaceName = strings.TrimSpace(ifaceName)
 	if ifaceName == "" {
 		return nil
 	}
-	_, netIP, maskStr, err := NormalizeNetworkCIDR(cidr)
+	destination, err := routeDestination(cidr)
 	if err != nil {
 		return err
 	}
-	cmd := fmt.Sprintf("no ip route %s %s %s", netIP, maskStr, ifaceName)
+	cmd := fmt.Sprintf("no ip route %s %s", destination, ifaceName)
 	if err := m.rci.Post(ctx, map[string]any{"parse": cmd}, nil); err != nil && !IsToleratedDeleteError(err) {
 		return fmt.Errorf("remove route %s via %s: %w", cidr, ifaceName, err)
 	}

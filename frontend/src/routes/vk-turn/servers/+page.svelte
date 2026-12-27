@@ -12,7 +12,7 @@
 	import ServerFormModal from '$lib/features/vkturn/ServerFormModal.svelte';
 	import ServerUserModal from '$lib/features/vkturn/ServerUserModal.svelte';
 	import UserLinkModal, { type UserLinkModalData } from '$lib/features/vkturn/UserLinkModal.svelte';
-	import { isCoreInstalled, normalizeQwdttMode, qwdttModeLabel } from '$lib/features/vkturn/helpers';
+	import { restartAction, isCoreInstalled, normalizeQwdttMode, qwdttModeLabel } from '$lib/features/vkturn/helpers';
 	import { createPoller } from '$lib/utils/async';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { formatBytes } from '$lib/utils/format';
@@ -294,6 +294,7 @@
 					: Number(s.config?.directPort || dtlsPort + 2)}
 			{@const rawPort = Number(s.config?.rawPort || dtlsPort + 3)}
 			{@const coreReady = isCoreInstalled(s.engine, 'server')}
+			{@const restart = restartAction(s.enabled, coreReady, s.engine)}
 			{@const srvPres = s.runtime.state === 'up' ? presence[s.id] : undefined}
 			{@const extHost = String(s.config?.externalHost ?? '').trim()}
 			{@const srvSubnet = String(s.config?.subnet ?? '').trim()}
@@ -362,8 +363,7 @@
 						<button
 							type="button"
 							class="kl-icon-btn"
-							disabled={!coreReady}
-							title={coreReady ? 'Перезапустить' : `Установите ядро ${s.engine.toUpperCase()}`}
+							{...restart}
 							aria-label="Перезапустить {s.name}"
 							onclick={() => void restartServer(s)}
 						>
@@ -398,8 +398,7 @@
 						<button
 							type="button"
 							class="kl-btn kl-btn-sm kl-btn-icon-only"
-							disabled={!coreReady}
-							title="Перезапустить"
+							{...restart}
 							aria-label="Перезапустить {s.name}"
 							onclick={() => void restartServer(s)}
 						>

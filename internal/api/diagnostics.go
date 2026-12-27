@@ -144,6 +144,9 @@ func (h *SystemHandlers) DownloadDiagnostics(w http.ResponseWriter, r *http.Requ
 			for _, c := range comps {
 				b.WriteString(fmt.Sprintf("- %s (%s): state=%s installed=%v enabled=%v\n",
 					c.Name, c.ID, c.State, c.Installed, c.Enabled))
+				for _, line := range h.components.Diagnostics(c.ID) {
+					b.WriteString("    - " + SanitizeLogText(line) + "\n")
+				}
 				for _, core := range c.Cores {
 					ver := core.Version
 					if ver == "" {

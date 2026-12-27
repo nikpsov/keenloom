@@ -46,11 +46,29 @@ type peerUptimeSnap struct {
 	observedMin []*int
 }
 
+// Повторяющиеся ошибки проверки и маршрута не должны вытеснять журнал запуска.
+type repeatedError struct {
+	mu   sync.Mutex
+	last string
+	at   time.Time
+}
+
+func (r *repeatedError) changed(msg string, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if msg == r.last && now.Sub(r.at) < 5*time.Minute {
+		return false
+	}
+	r.last, r.at = msg, now
+	return true
+}
+
 type Manager struct {
-	mu       sync.Mutex
-	pctx     components.PlatformContext
-	store    *Store
-	stateDir string
+	routeError, checkinError repeatedError
+	mu                       sync.Mutex
+	pctx                     components.PlatformContext
+	store                    *Store
+	stateDir                 string
 
 	ctrlSrv         *controlServer
 	hubUptimeCancel context.CancelFunc

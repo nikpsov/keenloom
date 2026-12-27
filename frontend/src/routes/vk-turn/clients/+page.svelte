@@ -10,7 +10,7 @@
 	import ListState from '$lib/components/patterns/ListState.svelte';
 	import MoreMenu from '$lib/components/ui/MoreMenu.svelte';
 	import ClientFormModal from '$lib/features/vkturn/ClientFormModal.svelte';
-	import { archDefaultWorkers, isCoreInstalled } from '$lib/features/vkturn/helpers';
+	import { archDefaultWorkers, restartAction, isCoreInstalled } from '$lib/features/vkturn/helpers';
 	import { getErrorMessage } from '$lib/utils/errors';
 
 	const clients = $derived(vkTurn.clients);
@@ -181,6 +181,7 @@
 					</button>
 				{/snippet}
 				{@const m = clientMeta(c)}
+				{@const restart = restartAction(c.enabled, m.coreReady, c.engine)}
 
 				<div class="kl-entity-row kl-cols-vk-clients">
 					<!-- Туннель + (на мобильном: switch + IP) -->
@@ -269,8 +270,7 @@
 						<button
 							type="button"
 							class="kl-icon-btn"
-							disabled={!m.coreReady}
-							title={m.coreReady ? 'Перезапустить' : `Установите ядро ${c.engine.toUpperCase()}`}
+							{...restart}
 							aria-label="Перезапустить {c.name}"
 							onclick={() => void restartClient(c)}
 						>
@@ -305,8 +305,7 @@
 						<button
 							type="button"
 							class="kl-btn kl-btn-sm kl-btn-icon-only"
-							disabled={!m.coreReady}
-							title="Перезапустить"
+							{...restart}
 							aria-label="Перезапустить {c.name}"
 							onclick={() => void restartClient(c)}
 						>

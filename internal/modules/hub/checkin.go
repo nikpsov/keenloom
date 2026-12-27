@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -217,7 +218,10 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 		prevErr := m.lastSpokeErr
 		m.lastSpokeErr = err.Error()
 		m.mu.Unlock()
-		m.logf("check-in -> %s:%d error: %v", sp.HubTunIP, sp.CtrlPort, err)
+		msg := fmt.Sprintf("check-in -> %s:%d error: %v", sp.HubTunIP, sp.CtrlPort, err)
+		if m.checkinError.changed(msg, time.Now()) {
+			m.logf("%s", msg)
+		}
 
 		if prevErr != err.Error() {
 			m.publish("hub.updated", map[string]any{"role": RoleSpoke})
@@ -228,6 +232,7 @@ func (m *Manager) TriggerSpokeCheckin(ctx context.Context) error {
 	m.lastSpokeCheckin = time.Now()
 	m.lastSpokeErr = ""
 	m.mu.Unlock()
+	m.checkinError.changed("", time.Now())
 	m.logf("check-in -> %s:%d OK (profile=%s, hubSubnets=%v)", sp.HubTunIP, sp.CtrlPort, resp.Profile, resp.HubSubnets)
 	if wasErr {
 		m.publish("hub.updated", map[string]any{"role": RoleSpoke})

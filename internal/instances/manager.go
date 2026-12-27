@@ -85,6 +85,7 @@ type Manager struct {
 	logs             map[string]*runtime.RingLog
 	opMu             [64]sync.Mutex // ограниченный набор блокировок для изменений и запуска
 	watchdogRestarts map[string]int
+	launches         map[string]launchStatus
 	autoStates       map[string]*autoFailoverState
 	autoCancel       context.CancelFunc
 	autoDone         chan struct{}
@@ -190,6 +191,11 @@ func (m *Manager) runtimeLocked(id string) engines.RuntimeStatus {
 		if as := m.autoStates[id]; as != nil && as.reason != "" {
 			st.AutoReason = as.reason
 		}
+		return st
+	}
+	if launch := m.launches[id]; launch.retry != nil {
+		st.State = "degraded"
+		st.LastError = "Не удалось запустить подключение. Keenloom повторит попытку автоматически."
 		return st
 	}
 	if m.store != nil {

@@ -83,6 +83,7 @@ func (m *Manager) StartAutoFailover(_ context.Context) {
 			m.runAutoFailoverStep(stepCtx, time.Now())
 			cancel()
 
+			m.retryDue(ctx, time.Now())
 			timer.Reset(tick)
 		}
 	}()
@@ -142,7 +143,8 @@ func (m *Manager) startForAuto(ctx context.Context, id string) error {
 	if m.autoStartFn != nil {
 		return m.autoStartFn(ctx, id)
 	}
-	return m.startInternal(ctx, id, nil, true)
+	defer m.lockOperation(id)()
+	return m.startLocked(ctx, id, nil, true)
 }
 
 func (m *Manager) stopForAuto(ctx context.Context, id string) {

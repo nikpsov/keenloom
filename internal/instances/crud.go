@@ -202,6 +202,7 @@ func (m *Manager) Update(ctx context.Context, id string, patch InstancePatch) (e
 			m.stopUnlocked(ctx, saved.ID)
 		} else {
 			if err := m.startLocked(ctx, saved.ID, nil, false); err != nil {
+				m.queueRetry(saved.ID, err, nil)
 				return saved, fmt.Errorf("Настройки сохранены, но запустить подключение не удалось. %w", err)
 			}
 		}
@@ -230,6 +231,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		rl.Close()
 		delete(m.logs, id)
 	}
+	delete(m.launches, id)
 
 	m.mu.Unlock()
 	if err := m.store.Delete(id); err != nil {

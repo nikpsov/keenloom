@@ -96,14 +96,14 @@ func TestColdBootDelayedVKTurn(t *testing.T) {
 			}
 			ex := exitreg.ExitDescriptor{InstanceID: "client", NDMSIface: iface, State: "up", GatewayIP: "10.78.0.1"}
 			exits.Upsert(ex)
-			route := func(ip string) string { return "ip route " + ip + " 255.255.255.255 " + iface + " auto" }
+			route := func(ip string) string { return "ip route " + ip + " " + iface + " auto" }
 			endpoint := func(ip string) string { return "interface Wireguard5 wireguard peer PUB endpoint " + ip + ":51820" }
 			waitFor(route(target))
 			if mode == ViaModeTransit {
 				waitFor(route(target))
 			}
 			waitFor(endpoint(target))
-			waitFor("ip route 127.0.0.1 255.255.255.255 Wireguard5 auto")
+			waitFor("ip route 127.0.0.1 Wireguard5 auto")
 			exits.Remove(ex.InstanceID)
 			ex.GatewayIP = "10.79.0.1"
 			exits.Upsert(ex)

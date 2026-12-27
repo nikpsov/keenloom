@@ -137,7 +137,7 @@ func TestServerRequiresActiveUsersBeforeStart(t *testing.T) {
 	}
 
 	// Без пользователей запуск должен сразу вернуть ошибку без входа в цикл перезапусков.
-	if err := mgr.Start(context.Background(), inst.ID); err == nil || !strings.Contains(err.Error(), "нет активных пользователей") {
+	if err := mgr.SetEnabled(context.Background(), inst.ID, true); err == nil || !strings.Contains(err.Error(), "нет активных пользователей") {
 		t.Fatalf("expected no active users error, got: %v", err)
 	}
 
@@ -158,7 +158,7 @@ func TestServerRequiresActiveUsersBeforeStart(t *testing.T) {
 	if after.Enabled {
 		t.Fatalf("expected server Enabled=false after disabling last active user")
 	}
-	if err := mgr.Start(context.Background(), inst.ID); err == nil || !strings.Contains(err.Error(), "нет активных пользователей") {
+	if err := mgr.SetEnabled(context.Background(), inst.ID, true); err == nil || !strings.Contains(err.Error(), "нет активных пользователей") {
 		t.Fatalf("expected no active users error when all users disabled, got: %v", err)
 	}
 }

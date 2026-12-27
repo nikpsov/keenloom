@@ -3,7 +3,6 @@ package vkturn
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -102,6 +101,16 @@ func (m *Module) Init(_ context.Context, p components.PlatformContext) error {
 	return nil
 }
 
+func (m *Module) Diagnostics() []string {
+	m.mu.RLock()
+	mgr := m.instMgr
+	m.mu.RUnlock()
+	if mgr == nil {
+		return nil
+	}
+	return mgr.Diagnostics()
+}
+
 func (m *Module) Start(ctx context.Context) error {
 	m.mu.RLock()
 	instMgr := m.instMgr
@@ -111,13 +120,7 @@ func (m *Module) Start(ctx context.Context) error {
 	}
 	instMgr.SetDownIdleClientInterfaces(ctx)
 	instMgr.StartAutoFailover(ctx)
-	for _, it := range instMgr.Store().List() {
-		if it.Enabled && it.EffectiveActivationMode() == engines.ActivationAlways {
-			if err := instMgr.Start(ctx, it.ID); err != nil {
-				log.Printf("[vk-turn] autostart %s: %v", it.ID, err)
-			}
-		}
-	}
+	instMgr.Autostart(ctx)
 	return nil
 }
 

@@ -145,6 +145,20 @@ func (m *Manager) List() []ComponentView {
 	return out
 }
 
+// Diagnostics запрашивает обезличенные данные только при экспорте отчёта.
+func (m *Manager) Diagnostics(id string) []string {
+	m.mu.RLock()
+	mm := m.mods[id]
+	m.mu.RUnlock()
+	if mm == nil {
+		return nil
+	}
+	if d, ok := mm.mod.(interface{ Diagnostics() []string }); ok {
+		return d.Diagnostics()
+	}
+	return nil
+}
+
 func (m *Manager) GetView(id string) (ComponentView, bool) {
 	m.mu.RLock()
 	mm, ok := m.mods[id]

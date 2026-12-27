@@ -118,6 +118,12 @@ func TestSyncRoutesAndWireGuardRCI(t *testing.T) {
 		t.Fatalf("SyncRoutes: %v", err)
 	}
 
+	if err := mgr.SyncRoutes(ctx, "OpkgTun5", []string{"10.77.66.1/32"}, []string{"10.77.66.2/32"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(parsedCmds[len(parsedCmds)-2:], "\n"); got != "no ip route 10.77.66.2 OpkgTun5\nip route 10.77.66.1 OpkgTun5 auto" {
+		t.Fatal(got)
+	}
 	joined := strings.Join(parsedCmds, "\n")
 	if !strings.Contains(joined, "wireguard asc 4 40 70 15 20 1 2 3 4") {
 		t.Fatalf("missing asc command in %s", joined)

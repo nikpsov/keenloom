@@ -142,7 +142,7 @@ func (h *instanceHandlers) Stop(w http.ResponseWriter, r *http.Request) {
 
 func (h *instanceHandlers) Restart(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if err := h.mgr.Start(r.Context(), id); err != nil {
+	if err := h.mgr.Restart(r.Context(), id); err != nil {
 		writeError(w, instanceErrorStatus(err), err.Error(), "RESTART_FAILED")
 		return
 	}

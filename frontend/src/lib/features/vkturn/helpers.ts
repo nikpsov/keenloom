@@ -10,6 +10,14 @@ export function archDefaultWorkers(): number {
 	return app.getComponent('vk-turn')?.summary?.counts?.defaultWorkers ?? 27;
 }
 
+export function restartAction(enabled: boolean, coreReady: boolean, engine: string) {
+	return {
+		disabled: !enabled || !coreReady,
+		title: !enabled ? 'Сначала включите переключатель в списке'
+			: coreReady ? 'Перезапустить' : 'Установите ядро ' + engine.toUpperCase()
+	};
+}
+
 /**
  * Проверяет, установлен ли бинарник протокольного ядра (`mrtt` или `qwdtt`) в компоненте `vk-turn`.
  */
